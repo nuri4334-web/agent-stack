@@ -23,7 +23,7 @@ So a person can see the messages of channels where their linked Slack account is
 
 ### Jira chain (S5-01 tables; the rule itself comes with S5-09)
 
-`people` → `linked_accounts` (source `jira`, the Jira account id) → `jira_project_access` (who may browse which project, from Jira at sync) → `jira_projects` (`allowed` in the table **and** by the current `ALLOWED_JIRA_PROJECTS` / `BLOCKED_JIRA_PROJECTS`). A project is decided only by its numeric **id**; the key (`DEV`) and the name are for display and for the `@KEY` in a question and never allow anything. The blocked list always wins. In S5-01 the gate refuses every question that names a project with `@KEY` (`PROJECT_NOT_ALLOWED`) and reads no Jira item.
+`people` → `linked_accounts` (source `jira`, the Jira account id) → `jira_project_access` (who may browse which project, from Jira at sync) → `jira_projects` (`allowed` in the table **and** by the current `ALLOWED_JIRA_PROJECTS` / `BLOCKED_JIRA_PROJECTS`). A project is decided only by its numeric **id**; the key (`DEV`) and the name are for display and for the `@KEY` in a question and never allow anything. The blocked list always wins. In S5-01 the gate refuses every question that names a project with an upper case `@KEY` (`@DEV`, `@OPS2`; `@Ali`, `@dev` and e-mail addresses are plain text) (`PROJECT_NOT_ALLOWED`) and reads no Jira item.
 
 ## 1. `people`
 

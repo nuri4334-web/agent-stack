@@ -326,7 +326,7 @@ def test_k4_table_has_the_contract_columns():
 def test_k4_data_model_documents_the_table():
     text = (settings.ROOT / "docs" / "data-model.md").read_text(encoding="utf-8")
     assert "suspicious_messages" in text
-    assert "**8**" in text  # "the current version is **8**"
+    assert "**9**" in text  # "the current version is **9**" (S5-01; it was **8**)
 
 
 # --- K5: the detector does not work --------------------------------------------------------------------------------

@@ -37,9 +37,13 @@ def _ask(client, question):
 # --- the @KEY pattern
 
 @pytest.mark.parametrize("question, keys", [
-    ("@DEV'i özetle", ["DEV"]), ("@dev'i özetle", ["DEV"]), ("bak (@Ops) ve @dev", ["OPS", "DEV"]),
-    ("@DEV @dev", ["DEV"]), ("mail ali@example.com", []), ("<@U0CA5HH3M1V> ne dedi", []),
-    ("#dev'i özetle", []), ("sadece @ işareti", []), ("@1234", []),
+    ("@DEV'i özetle", ["DEV"]), ("@OPS2 ne oldu?", ["OPS2"]), ("bak (@OPS) ve @DEV", ["OPS", "DEV"]),
+    ("@DEV @DEV", ["DEV"]), ("@AB", ["AB"]), ("@ABCDEFGHIJ", ["ABCDEFGHIJ"]),
+    # plain text, never a target (K3c)
+    ("@dev'i özetle", []), ("@Dev", []), ("@Ali ne dedi?", []), ("#dev'de @Ali ne dedi?", []), ("@dEV", []),
+    ("mail ali@example.com", []), ("ali@DEV.com", []), ("1@DEV", []), ("<@U0CA5HH3M1V> ne dedi", []),
+    ("<@DEV>", []), ("#dev'i özetle", []), ("sadece @ işareti", []), ("@1234", []), ("@D", []),
+    ("@ABCDEFGHIJK", []),
 ])
 def test_jira_targets_in_question(question, keys):
     assert jira_targets_in_question(question) == keys
@@ -60,7 +64,7 @@ def test_the_empty_modules_return_safe_defaults():
 # --- K3: a Jira question is refused
 
 @pytest.mark.parametrize("who", ["ali", "ayse"])
-@pytest.mark.parametrize("question", ["@DEV'i özetle", "@dev'i özetle", "@OPS ne oldu?", "#dev ve @DEV'de ne oldu?"])
+@pytest.mark.parametrize("question", ["@DEV'i özetle", "@OPS ne oldu?", "#dev ve @DEV'de ne oldu?"])
 def test_k3_an_at_key_question_is_no_access_and_the_ai_is_not_called(client_as, sent_to_ai, who, question):
     body = _ask(client_as(who), question)
     assert body["status"] == "no_access"
@@ -92,6 +96,19 @@ def test_p2_a_jira_only_question_never_reads_slack(client_as, sent_to_ai, monkey
 def test_an_email_or_a_slack_mention_in_the_question_is_not_a_project(client_as, sent_to_ai):
     body = _ask(client_as("ali"), "#dev'i özetle, yazan: ali@example.com ve <@U0CAKNQPNKD>")
     assert body["status"] == "ok" and len(sent_to_ai) == 1
+
+
+@pytest.mark.parametrize("question", ["#dev'de @Ali ne dedi?", "#dev'de @dev ne yazmış?"])
+def test_k3c_a_name_or_a_lower_case_word_after_at_is_plain_text(client_as, sent_to_ai, question):
+    body = _ask(client_as("ali"), question)
+    assert body["status"] == "ok"
+    assert body["sources"] and {source["channel"] for source in body["sources"]} == {"dev"}
+    assert len(sent_to_ai) == 1
+
+
+def test_k3c_a_lower_case_at_word_alone_does_not_refuse_the_question(client_as, sent_to_ai):
+    body = _ask(client_as("ali"), "@dev ne yazmış?")
+    assert body["status"] == "ok"  # no target at all: the Slack rule runs as today (S5-04 changes this)
 
 
 # --- K4: Slack questions are unchanged

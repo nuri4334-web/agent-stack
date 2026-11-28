@@ -12,9 +12,10 @@ from dataclasses import dataclass, field
 from ..schemas import SourceMessage
 from .rules import AccessDecision
 
-# "@KEY": a letter, then letters or digits, right after a start, a space or an opening bracket; so an e-mail
-# address (a@b.com) is not a target. A Slack mention "<@U123>" has "<" before "@", so it is not one either.
-_JIRA_TARGET = re.compile(r"(?:^|(?<=[\s(\[{\"',;:]))@([A-Za-z][A-Za-z0-9]*)")
+# "@KEY" in UPPER CASE only (decision K3c): "@" + a capital letter + 1-9 capital letters or digits (@DEV, @OPS2).
+# Not a target: "@" right after a letter or digit (an e-mail address, a@b.com) or after "<" (a Slack mention <@U123>),
+# a key that goes on past 10 characters, and any other case ("@Ali", "@dev"): that is plain text.
+_JIRA_TARGET = re.compile(r"(?<![^\W_])(?<!<)@([A-Z][A-Z0-9]{1,9})(?![A-Z0-9])")
 
 
 @dataclass
@@ -30,13 +31,13 @@ class JiraSelection:
 
 
 def jira_targets_in_question(question: str) -> list[str]:
-    """Project keys written as "@KEY" in the question (upper case, first-seen order, no repeats).
+    """Project keys written as "@KEY" in the question (first-seen order, no repeats).
 
-    S5-01: the simple pattern above. S5-09 replaces it with the real key lookup rules.
+    Only the upper case form counts (decision K3c); the key is returned as written. S5-09 looks the key up.
     """
     keys: list[str] = []
     for match in _JIRA_TARGET.finditer(question):
-        key = match.group(1).upper()
+        key = match.group(1)
         if key not in keys:
             keys.append(key)
     return keys
