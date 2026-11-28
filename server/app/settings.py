@@ -1,5 +1,7 @@
 """Settings: values are read from the .env file. No secret lives in the code."""
 import os
+import re
+from collections.abc import Iterable
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -26,6 +28,37 @@ def parse_bool_setting(name: str, value: str) -> bool:
     if normalized == "false":
         return False
     raise ValueError(f"{name} must be true or false.")
+
+
+def parse_int_setting(name: str, value: str, minimum: int, maximum: int) -> int:
+    """A whole number from minimum to maximum, digits only (spaces around are ignored).
+
+    Anything else stops the program: ValueError. The error never contains the value.
+    """
+    text = value.strip()
+    if not (text.isascii() and text.isdigit()) or not minimum <= int(text) <= maximum:
+        raise ValueError(f"{name} must be a whole number from {minimum} to {maximum}.")
+    return int(text)
+
+
+def _int_or_default(name: str, value: str | None, default: int, minimum: int, maximum: int) -> int:
+    """A missing, empty or spaces-only value gives the default; any other invalid value stops the program."""
+    if not (value or "").strip():
+        return default
+    return parse_int_setting(name, value, minimum, maximum)
+
+
+def invalid_jira_project_ids(values: Iterable[str]) -> list[str]:
+    """The non-empty values that are not Jira project ids (ASCII digits only), in order, without repeats.
+
+    Project ids are digits (e.g. 10001); keys (DEV) and names never allow a project.
+    """
+    result: list[str] = []
+    for v in values:
+        value = v.strip()
+        if value and not re.fullmatch(r"[0-9]+", value, re.ASCII) and value not in result:
+            result.append(value)
+    return result
 
 
 # Slack bot token (xoxb-...). Only the sync command uses it; it is never written to any output.
@@ -55,3 +88,33 @@ GEMINI_MODEL = _text_or_default(os.getenv("GEMINI_MODEL"), DEFAULT_GEMINI_MODEL)
 AI_TIMEOUT_SECONDS = float(os.getenv("AI_TIMEOUT_SECONDS", "30"))
 # SQLite database file. A relative path is resolved from the repo root (empty -> default is used).
 DATABASE_PATH = ROOT / (os.getenv("DATABASE_PATH") or "server/agentstack.db")
+
+# --- Sprint 5 (S5-01) ---
+# Address of the screen: invite links and the return after "connect" point here (no trailing "/").
+PUBLIC_BASE_URL = _text_or_default(os.getenv("PUBLIC_BASE_URL"), "http://localhost:5173").rstrip("/")
+
+# Invite link lifetime in hours (1-720). An invalid value stops the server at start.
+INVITE_TTL_HOURS = _int_or_default("INVITE_TTL_HOURS", os.getenv("INVITE_TTL_HOURS"), 72, 1, 720)
+
+# "Connect Slack" (Sign in with Slack). Secrets: never logged or shown.
+SLACK_CLIENT_ID = os.getenv("SLACK_CLIENT_ID", "").strip()
+SLACK_CLIENT_SECRET = os.getenv("SLACK_CLIENT_SECRET", "").strip()
+SLACK_TEAM_ID = os.getenv("SLACK_TEAM_ID", "").strip()
+SLACK_REDIRECT_URI = _text_or_default(os.getenv("SLACK_REDIRECT_URI"), "http://localhost:8000/api/slack/callback")
+
+# Jira sync account (Basic auth). Empty JIRA_BASE_URL: Jira sync is off. The token is never logged or shown.
+JIRA_BASE_URL = os.getenv("JIRA_BASE_URL", "").strip().rstrip("/")
+JIRA_EMAIL = os.getenv("JIRA_EMAIL", "").strip()
+JIRA_API_TOKEN = os.getenv("JIRA_API_TOKEN", "").strip()
+
+# Jira project ids (digits). BLOCKED always wins over ALLOWED. Check them with invalid_jira_project_ids.
+ALLOWED_JIRA_PROJECTS = _parse_list(os.getenv("ALLOWED_JIRA_PROJECTS", ""))
+BLOCKED_JIRA_PROJECTS = _parse_list(os.getenv("BLOCKED_JIRA_PROJECTS", ""))
+
+# "Connect Jira" (Atlassian OAuth 2.0, 3LO). Secrets: never logged or shown.
+ATLASSIAN_CLIENT_ID = os.getenv("ATLASSIAN_CLIENT_ID", "").strip()
+ATLASSIAN_CLIENT_SECRET = os.getenv("ATLASSIAN_CLIENT_SECRET", "").strip()
+ATLASSIAN_REDIRECT_URI = _text_or_default(os.getenv("ATLASSIAN_REDIRECT_URI"), "http://localhost:8000/api/jira/callback")
+
+# Automatic sync period in minutes for Slack and Jira (0-1440; 0 = off). An invalid value stops the server at start.
+SYNC_INTERVAL_MINUTES = _int_or_default("SYNC_INTERVAL_MINUTES", os.getenv("SYNC_INTERVAL_MINUTES"), 5, 0, 1440)

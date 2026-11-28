@@ -442,10 +442,10 @@ def test_k7_all_suspicious_rows_and_events(client_as, sent_to_ai):
 # --- K8: schema 8 and check_db -------------------------------------------------------------------------------------
 
 def test_k8_schema_version_8():
-    assert schema.SCHEMA_VERSION == 8
+    assert schema.SCHEMA_VERSION == 9
     connection = connect(settings.DATABASE_PATH)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
     finally:
         connection.close()
 

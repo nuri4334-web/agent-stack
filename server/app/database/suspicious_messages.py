@@ -16,10 +16,18 @@ class SuspiciousMessageWriteError(Exception):
 
 
 def write_suspicious_messages(
-    connection: sqlite3.Connection, *, created_at: str, request_id: str, items: Iterable[tuple[str, str]],
+    connection: sqlite3.Connection, *, created_at: str, request_id: str, items: Iterable[tuple[str, str, str, str]],
 ) -> None:
-    """One row per removed message; items are (channel name, masked text). Does not commit (caller's transaction)."""
+    """One row per removed message; items are (source, channel name or project key, author name, masked text).
+
+    The author name is the real display name (admin only, S5-01); the text is masked. Does not commit (caller's
+    transaction).
+    """
     connection.executemany(
-        "INSERT INTO suspicious_messages (request_id, created_at, channel_name, masked_text) VALUES (?, ?, ?, ?)",
-        [(request_id, created_at, channel_name, masked_text) for channel_name, masked_text in items],
+        "INSERT INTO suspicious_messages (request_id, created_at, source, channel_name, author_name, masked_text) "
+        "VALUES (?, ?, ?, ?, ?, ?)",
+        [
+            (request_id, created_at, source, channel_name, author_name, masked_text)
+            for source, channel_name, author_name, masked_text in items
+        ],
     )

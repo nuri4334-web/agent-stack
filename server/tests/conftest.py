@@ -12,6 +12,7 @@ from app.database.schema import connect
 from app.accounts.login_limit import reset_login_attempts
 from app.accounts.rules import hash_password
 from app.audit.event_limit import reset_unauthenticated_events
+from tests import fake_jira
 from tests.auth_clients import (
     TEST_PASSWORD, TEST_PERSON, make_anonymous_client, make_client_as, write_fixture_accounts,
 )
@@ -51,6 +52,24 @@ def _channel_settings(monkeypatch):
     selection.reset_reported_warnings()
     yield
     selection.reset_reported_warnings()
+
+
+@pytest.fixture(autouse=True)
+def _sprint5_settings(monkeypatch):
+    """In every test the Sprint 5 settings have test values, never the developer's .env (no secret, no real site)."""
+    values = {
+        "PUBLIC_BASE_URL": "http://localhost:5173", "INVITE_TTL_HOURS": 72,
+        "SLACK_CLIENT_ID": "", "SLACK_CLIENT_SECRET": "", "SLACK_TEAM_ID": "",
+        "SLACK_REDIRECT_URI": "http://localhost:8000/api/slack/callback",
+        "JIRA_BASE_URL": "", "JIRA_EMAIL": "", "JIRA_API_TOKEN": "",
+        "ALLOWED_JIRA_PROJECTS": list(fake_jira.TEST_ALLOWED_JIRA_PROJECTS),
+        "BLOCKED_JIRA_PROJECTS": list(fake_jira.TEST_BLOCKED_JIRA_PROJECTS),
+        "ATLASSIAN_CLIENT_ID": "", "ATLASSIAN_CLIENT_SECRET": "",
+        "ATLASSIAN_REDIRECT_URI": "http://localhost:8000/api/jira/callback",
+        "SYNC_INTERVAL_MINUTES": 5,
+    }
+    for name, value in values.items():
+        monkeypatch.setattr(settings, name, value)
 
 
 @pytest.fixture(autouse=True)
@@ -133,12 +152,16 @@ def detector_unavailable(fake_detector):
 def fixture_accounts(_temporary_database, _fixture_password_hash):
     """Writes the five test accounts (auth_clients.FIXTURE_ACCOUNTS) to the temporary database.
 
-    Not autouse: other tests see an empty people table.
+    S5-01: also the small Jira test data (fake_jira.write_jira_test_data) and the Jira links: ali -> acc-ali and
+    ayse -> acc-ayse; admin and the others have no Jira account. Not autouse: other tests see an empty people
+    table and no Jira data.
     TEST_PERSON must be the real row of ali: the gateway writes its id to the audit log (foreign key to people).
     """
     connection = connect(_temporary_database)
     try:
         write_fixture_accounts(connection, _fixture_password_hash, "2026-10-24T00:00:00+00:00")
+        fake_jira.write_jira_test_data(connection, "2026-10-24T00:00:00+00:00")
+        fake_jira.link_jira_accounts(connection, "2026-10-24T00:00:00+00:00")
         ali_id = connection.execute("SELECT id FROM people WHERE username = 'ali'").fetchone()[0]
         assert ali_id == TEST_PERSON.id, "TEST_PERSON.id must be the id of the account ali"
     finally:
