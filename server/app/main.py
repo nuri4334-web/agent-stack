@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
-from pydantic import BaseModel, ValidationError
+from pydantic import ValidationError
 
 
 from .accounts.login import attempt_login, end_session
@@ -25,7 +25,9 @@ from .data_selection.selection import person_channel_names
 from .database.masked_texts import read_masked_texts
 from .database.schema import connect, create_tables
 from .filters.detector_check import is_ready
-from .schemas import AuditEventList, ErrorResponse, AskResponse, AskRequest, LoginRequest, PersonResponse
+from .schemas import (
+    AuditEventList, ErrorResponse, AskResponse, AskRequest, LoginRequest, MaskedTextList, PersonResponse,
+)
 
 
 log = logging.getLogger("agentstack")
@@ -60,6 +62,7 @@ def cors_options(origins: list[str]) -> dict[str, object]:
 async def lifespan(application: FastAPI):
     ready = is_ready()
     log.info("detector ready" if ready else "detector not available")
+    # S5-11: scheduler start/stop
     yield
 
 
@@ -163,6 +166,7 @@ def _person_response(person: SignedInPerson) -> PersonResponse:
         name=person.display_name,
         role=person.role,
         slack_linked=person.slack_user_id is not None,
+        jira_linked=person.jira_account_id is not None,
     )
 
 
@@ -271,18 +275,6 @@ def ask(
     return gateway.handle_question(question=body.question, person=person)
 
 
-class MaskedTextItem(BaseModel):
-    request_id: str
-    created_at: str
-    kind: str
-    channel: str | None
-    text: str
-
-
-class MaskedTextList(BaseModel):
-    items: list[MaskedTextItem]
-
-
 @app.get(
     "/api/admin/events",
     response_model=AuditEventList,
@@ -321,3 +313,21 @@ def channels(person: SignedInPerson = Depends(current_person)) -> dict:
     with _database() as connection:
         names = person_channel_names(connection, person.slack_user_id)
     return {"channels": [{"name": name} for name in names]}
+
+
+# --- S5-02 invites/people/summary ---
+
+
+# --- S5-03 connect slack ---
+
+
+# --- S5-09 jira projects ---
+
+
+# --- S5-10 connect jira ---
+
+
+# --- S5-11 sources/sync ---
+
+
+# --- S5-13 detector ---

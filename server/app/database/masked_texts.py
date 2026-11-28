@@ -25,14 +25,17 @@ def write_masked_text(connection: sqlite3.Connection, *, created_at: str, reques
 def read_masked_texts(connection: sqlite3.Connection, *, limit: int = 50) -> list[dict[str, str | None]]:
     """Reads masked texts and suspicious messages together, newest first.
 
-    Returns dicts with keys: request_id, created_at, kind, channel, text.
+    Returns dicts with keys: request_id, created_at, kind, channel, text, source, author.
+    `source` and `author` are None for `sent` items (S5-01).
     """
     cursor = connection.execute(
         """
-        SELECT request_id, created_at, 'sent' AS kind, NULL AS channel, masked_text AS text, id
+        SELECT request_id, created_at, 'sent' AS kind, NULL AS channel, masked_text AS text, id,
+               NULL AS source, NULL AS author
         FROM masked_texts
         UNION ALL
-        SELECT request_id, created_at, 'removed_suspicious' AS kind, channel_name AS channel, masked_text AS text, id
+        SELECT request_id, created_at, 'removed_suspicious' AS kind, channel_name AS channel, masked_text AS text, id,
+               source, author_name AS author
         FROM suspicious_messages
         ORDER BY created_at DESC, id DESC
         LIMIT ?
@@ -46,6 +49,8 @@ def read_masked_texts(connection: sqlite3.Connection, *, limit: int = 50) -> lis
             "kind": row[2],
             "channel": row[3],
             "text": row[4],
+            "source": row[6],
+            "author": row[7],
         }
         for row in cursor.fetchall()
     ]

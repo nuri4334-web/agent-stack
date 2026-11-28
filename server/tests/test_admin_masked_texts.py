@@ -13,7 +13,7 @@ BAD_LIMITS = [
     "limit=0", "limit=101", "limit=-1", "limit=1.5", "limit=abc", "limit=", "limit=5.0",
     "limit=%2B5", "limit=5&limit=6",
 ]
-EXPECTED_FIELDS = {"request_id", "created_at", "kind", "channel", "text"}
+EXPECTED_FIELDS = {"request_id", "created_at", "kind", "channel", "text", "source", "author"}
 
 
 def _add_masked_text(request_id: str, created_at: str, masked_text: str):

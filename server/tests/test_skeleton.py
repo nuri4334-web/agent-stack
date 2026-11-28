@@ -20,7 +20,7 @@ def test_ask_returns_contract_compliant_answer(client_as):
     assert set(body) == {"request_id", "status", "answer", "sources", "security"}
     assert body["status"] == "ok"
     assert len(body["sources"]) == 25
-    assert set(body["sources"][0]) == {"id", "channel", "author", "time", "text"}
+    assert set(body["sources"][0]) == {"id", "source", "channel", "author", "time", "text"}
     assert body["security"] == {"blocked": 0, "masked": 7, "suspicious": 2, "alarm": False}
 
 

@@ -16,7 +16,8 @@ from .accounts.rules import SignedInPerson
 from .audit.event_limit import UnauthenticatedEventLimiter, unauthenticated_event_limiter
 from .audit.log import AuditWriteError, write_ai_call, write_event
 from .audit.rules import add_counts, gateway_event, screen_masked
-from .data_selection.rules import MESSAGE_LIMIT, decide_access, named_channel_id
+from .data_selection.jira import decide_jira_access, jira_people_names, jira_targets_in_question, select_jira_items
+from .data_selection.rules import MESSAGE_LIMIT, channels_in_question, decide_access, named_channel_id
 from .data_selection.selection import member_channel_ids, people_names, question_time_channels, select_messages
 from .database.masked_texts import MaskedTextWriteError, write_masked_text
 from .database.schema import connect, create_tables
@@ -47,6 +48,7 @@ SUSPICIOUS_CHECK: Callable[[str], bool] = _detector_says_suspicious
 
 NO_ACCESS_ANSWER = "There is no channel you can ask about with this name."
 NO_MESSAGES_ANSWER = "No messages were found for this question."
+NEEDS_TARGET_ANSWER = "Which channel or project? Pick one with # or @."  # S5-04 produces this status; S5-01 only wires it
 
 DEFAULT_SYSTEM_INSTRUCTION = (
     "You are a secure assistant that summarizes internal Slack messages. "
@@ -72,8 +74,10 @@ class RequestContext:
     question: str = field(repr=False)  # as the user wrote it; used for authorization, never sent to the AI
     person: SignedInPerson | None  # only from the server session
     request_id: str = field(default_factory=_new_request_id)
-    status: str = "ok"
+    status: str = "ok"  # "ok", "no_access" or "needs_target" (S5-01 wires needs_target; S5-04 produces it)
     readable_channel_ids: tuple[str, ...] | None = None  # None: no authorization decision, so nothing is read
+    # Jira project ids (not keys) of the authorization decision; None: no decision, so no Jira item is read.
+    readable_jira_project_ids: tuple[str, ...] | None = None
     # Message texts, placeholders and (after presentation) real values: never in repr (S3-12).
     selected_messages: list[SourceMessage] = field(default_factory=list, repr=False)  # masked by the sanitization step
     sources: list[SourceMessage] = field(default_factory=list, repr=False)  # the messages really sent to the AI
@@ -106,10 +110,34 @@ def identity(c: RequestContext) -> None:
         c.stopped = True
 
 
+def _jira_only_question(c: RequestContext) -> bool:
+    """The question names only Jira projects ("@KEY") and no "#channel": the Slack rules do not run at all (S5-01)."""
+    return bool(jira_targets_in_question(c.question)) and not channels_in_question(c.question)
+
+
 # --- 2. Authorization (S2-05): only allowed channels the person's Slack account is a member of; the role plays no part.
 # Read from the database on every question, so a change counts from the next question.
+# S5-01: the Slack decision comes first as before (unless the question names only Jira projects: then Slack is not
+# looked at), then the Jira decision; the first refusal gives the reason.
 # If not authorized: c.status = "no_access", c.reason_code = the code, c.stopped = True -> the AI is never called.
 def authorization(c: RequestContext) -> None:
+    if _jira_only_question(c):
+        c.readable_channel_ids = ()  # a decision: no Slack channel is read for this question
+    else:
+        _slack_authorization(c)
+        if c.stopped:
+            return
+    jira_account_id = c.person.jira_account_id if c.person else None
+    jira_decision = decide_jira_access(c.connection, c.question, jira_account_id)
+    if jira_decision.reason_code:
+        c.status = "no_access"
+        c.reason_code = jira_decision.reason_code
+        c.stopped = True
+        return
+    c.readable_jira_project_ids = jira_decision.channel_ids  # Jira project ids, see decide_jira_access
+
+
+def _slack_authorization(c: RequestContext) -> None:
     channels = question_time_channels(c.connection)
     c.channel_id = named_channel_id(c.question, channels)
     slack_user_id = c.person.slack_user_id if c.person else None
@@ -132,6 +160,9 @@ def data_selection(c: RequestContext) -> None:
         c.status = "no_access"
         c.stopped = True
         return
+    if _jira_only_question(c):
+        _select_jira(c, [])
+        return
     selection = select_messages(
         c.connection, c.question, readable_channel_ids=c.readable_channel_ids, limit=MESSAGE_LIMIT,
     )
@@ -146,12 +177,30 @@ def data_selection(c: RequestContext) -> None:
         c.status = "no_access"
         c.reason_code = "CHANNEL_NOT_ALLOWED"
         c.stopped = True
-    elif not selection.messages:
+    else:
+        c.sync_secret_counts = selection.secret_counts
+        _select_jira(c, selection.messages)
+
+
+def _select_jira(c: RequestContext, slack_messages: list[SourceMessage]) -> None:
+    """Adds the Jira items to the Slack messages (S5-01): at most MESSAGE_LIMIT in total, the newest, oldest first.
+
+    Without a Jira decision (None) no Jira item is read. With no Jira item the Slack list stays exactly as it was.
+    """
+    jira = select_jira_items(c.connection, c.question, c.readable_jira_project_ids or (), MESSAGE_LIMIT)
+    messages = slack_messages
+    if jira.items:
+        merged = sorted(slack_messages + jira.items, key=lambda m: (datetime.fromisoformat(m.time), m.id))
+        messages = merged[-MESSAGE_LIMIT:]
+        kept_ids = {m.id for m in messages}
+        c.sync_secret_counts = c.sync_secret_counts | {
+            item_id: counts for item_id, counts in jira.secret_counts.items() if item_id in kept_ids
+        }
+    if not messages:
         c.reason_code = "NO_MESSAGES"
         c.stopped = True
-    else:
-        c.selected_messages = selection.messages
-        c.sync_secret_counts = selection.secret_counts
+        return
+    c.selected_messages = messages
 
 
 # --- 4. Sanitization (S3-08, S4-02): the question and the selected messages are masked before the AI.
@@ -167,12 +216,12 @@ def sanitization(c: RequestContext) -> None:
         c.reason_code = "SECURITY_CHECK_UNAVAILABLE"
         raise SecurityCheckUnavailable()
 
-    people = people_names(c.connection)
+    people = people_names(c.connection) + jira_people_names(c.connection)
     question_secrets = mask_secrets(c.question)
     question_vault = c.vault.mask(question_secrets.text, people)
 
     kept: list[tuple[SourceMessage, dict[str, int]]] = []
-    removed: list[SourceMessage] = []
+    removed: list[tuple[SourceMessage, str]] = []  # (masked message, the real author name: admin only, S5-01)
     for message in c.selected_messages:
         text_secrets = mask_secrets(message.text)
         text_vault = c.vault.mask(text_secrets.text, people)
@@ -188,7 +237,7 @@ def sanitization(c: RequestContext) -> None:
             c.reason_code = "SECURITY_CHECK_UNAVAILABLE"
             raise SecurityCheckUnavailable() from error
         if suspicious:
-            removed.append(masked_message)
+            removed.append((masked_message, message.author))
         else:
             kept.append((masked_message, counts))
 
@@ -207,7 +256,7 @@ def sanitization(c: RequestContext) -> None:
         c.stopped = True
 
 
-def _write_suspicious_messages(c: RequestContext, removed: list[SourceMessage]) -> None:
+def _write_suspicious_messages(c: RequestContext, removed: list[tuple[SourceMessage, str]]) -> None:
     """Writes the removed messages (masked) in their own transaction before the AI step (S4-02).
 
     If they cannot be written the request stops (500, the AI is not called). The log gets only the request id and the
@@ -221,7 +270,7 @@ def _write_suspicious_messages(c: RequestContext, removed: list[SourceMessage]) 
                 c.connection,
                 created_at=c.now().isoformat(),
                 request_id=c.request_id,
-                items=[(message.channel, message.text) for message in removed],
+                items=[(message.source, message.channel, author, message.text) for message, author in removed],
             )
     except Exception as error:
         log.error("Failed to write suspicious messages (request %s): %s", c.request_id, type(error).__name__)
@@ -454,6 +503,8 @@ def handle_question(
 
     if c.status == "no_access":
         answer = NO_ACCESS_ANSWER
+    elif c.status == "needs_target":
+        answer = NEEDS_TARGET_ANSWER
     elif not c.selected_messages:
         answer = NO_MESSAGES_ANSWER
     else:

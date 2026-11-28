@@ -56,6 +56,7 @@ class SignedInPerson:
     display_name: str
     role: str
     slack_user_id: str | None
+    jira_account_id: str | None = None  # the linked Jira account (S5-01); None: no linked Jira account
 
 
 def _normalize_password(password: str) -> str:

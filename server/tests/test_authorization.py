@@ -183,7 +183,7 @@ def test_sources_over_http_have_the_contract_fields(client_as, sent_to_ai):
     sources = client_as("ali").post(ASK, json={"question": "#dev'i özetle"}).json()["sources"]
     assert len(sources) == 25
     for source in sources:
-        assert set(source) == {"id", "channel", "author", "time", "text"}
+        assert set(source) == {"id", "source", "channel", "author", "time", "text"}
         assert source["time"].endswith("+00:00")
 
 

@@ -95,13 +95,13 @@ def test_ali_and_ayse_log_in_with_own_password(fixture_accounts, anonymous_clien
     r = _login(c, username)
     account = FIXTURE_ACCOUNTS[username]
     assert r.status_code == 200
-    assert r.json() == {"username": username, "name": account.name, "role": "user", "slack_linked": True}
+    assert r.json() == {"username": username, "name": account.name, "role": "user", "slack_linked": True, "jira_linked": True}
     assert session_cookie(c)
 
 
 def test_login_body_of_account_without_slack(fixture_accounts, anonymous_client):
     r = _login(anonymous_client(), "admin")
-    assert r.json() == {"username": "admin", "name": "Admin", "role": "admin", "slack_linked": False}
+    assert r.json() == {"username": "admin", "name": "Admin", "role": "admin", "slack_linked": False, "jira_linked": False}
 
 
 @pytest.mark.parametrize("written", [" ali ", "ALI", " Ali"])

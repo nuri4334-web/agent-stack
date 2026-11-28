@@ -192,15 +192,15 @@ def test_all_suspicious_no_ai_call_but_rows_are_written(client_as, sent_to_ai, m
 # --- K8: schema 8 and check_db
 
 def test_schema_version_and_columns():
-    assert SCHEMA_VERSION == 8
+    assert SCHEMA_VERSION == 9
     connection = connect(settings.DATABASE_PATH)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 8
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
         columns = [row[1] for row in connection.execute("PRAGMA table_info(suspicious_messages)")]
         indexes = {row[1] for row in connection.execute("PRAGMA index_list(suspicious_messages)")}
     finally:
         connection.close()
-    assert columns == ["id", "request_id", "created_at", "channel_name", "masked_text"]
+    assert columns == ["id", "request_id", "created_at", "channel_name", "masked_text", "source", "author_name"]
     assert "suspicious_messages_created_at" in indexes
 
 

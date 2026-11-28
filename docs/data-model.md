@@ -1,10 +1,10 @@
-# Data model — v3
+# Data model — v4
 
 The server's SQLite tables. Sprint 1 · S1-03; accounts and sessions: Sprint 2 · S2-02. The schema itself: `server/app/database/schema.py`.
 
 - The database is opened with Python's own `sqlite3` module; there is no extra package, ORM or migration tool.
 - The file location is the `DATABASE_PATH` setting in `.env` (a relative path is resolved from the repo root). Tests use an in-memory (`:memory:`) database or a seeded database in a temporary folder; they never touch the real file.
-- The schema version is kept in `PRAGMA user_version`; the current version is **8** (S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
+- The schema version is kept in `PRAGMA user_version`; the current version is **9** (S5-01: the Sprint 5 tables `invitations`, `oauth_states`, `jira_projects`, `jira_users`, `jira_project_access`, `jira_items`, `sync_runs`, `detector_scores`, `detector_measurements`, and the columns `source` and `author_name` of `suspicious_messages`; version 8, S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
 - All tables are `STRICT` (a value of the wrong type is rejected; at least SQLite 3.38.0 is needed: 3.37 for `STRICT`, 3.38 for the built-in JSON functions of the `secret_counts` check).
 - Time fields are ISO 8601 text (e.g. `2026-10-22T14:05:00+03:00`). The database does not fill in the time itself; the writing code always gives the time.
 - There is no cascading delete (`ON DELETE CASCADE`).
@@ -20,6 +20,10 @@ So a person can see the messages of channels where their linked Slack account is
 - The decision is the pure function `decide_access` (`server/app/data_selection/rules.py`). The role is not one of its inputs: an `admin` sees only the channels their Slack account is a member of.
 - Memberships are read from the database on every question, there is no cache: a change counts from the next question. The memberships themselves change only with a Slack sync, so a person removed from a channel can see it until the next sync.
 - Data selection reads only the channels of this decision; without a decision it reads nothing.
+
+### Jira chain (S5-01 tables; the rule itself comes with S5-09)
+
+`people` → `linked_accounts` (source `jira`, the Jira account id) → `jira_project_access` (who may browse which project, from Jira at sync) → `jira_projects` (`allowed` in the table **and** by the current `ALLOWED_JIRA_PROJECTS` / `BLOCKED_JIRA_PROJECTS`). A project is decided only by its numeric **id**; the key (`DEV`) and the name are for display and for the `@KEY` in a question and never allow anything. The blocked list always wins. In S5-01 the gate refuses every question that names a project with an upper case `@KEY` (`@DEV`, `@OPS2`; `@Ali`, `@dev` and e-mail addresses are plain text) (`PROJECT_NOT_ALLOWED`) and reads no Jira item.
 
 ## 1. `people`
 
@@ -244,12 +248,91 @@ The messages removed before the AI because the hidden instruction detector found
 | `created_at` | When the row was written (ISO 8601 in UTC, `+00:00`, given by the code); used for the 7-day deletion (index `suspicious_messages_created_at`). |
 | `channel_name` | The channel **name** of the message (for example `dev`), not the channel id. Cannot be empty. |
 | `masked_text` | The message text as it would have gone to the AI: secrets are `[REDACTED]`, personal data and names are placeholders (`EMAIL_1`, `PERSON_1`, the same masking as the sanitization step). A raw value is never written. |
+| `source` | S5-01 (schema 9): `slack` (default) or `jira`. |
+| `author_name` | S5-01 (schema 9): the **real** display name of the author (default empty); for the administrator only. `channel_name` holds the Slack channel name or the Jira project key. |
 
 - Written in `gateway.sanitization`, before the AI step, in its own committed transaction. The number of rows of a request is the same number as `security.suspicious` in the answer and `suspicious_count` of the `sanitization` event; the event carries no text.
 - The detector sees the message as stored in `messages.clean_text` (secrets are already masked there), not the question; the question is never checked.
 - No row is written for a request with no suspicious message, with no access, or with no selected message. If the detector does not work (`503 SECURITY_CHECK_UNAVAILABLE`), nothing is checked and no row is written.
 - **If the rows cannot be written, the request stops:** the AI is not called, the answer is 500 `SERVER_ERROR`. The server log gets only the request id and the error type.
 - Deleted after 7 days together with `masked_texts`, in Stage 6 (masked_texts ile birlikte Aşama 6'da 7 gün sonra silinir). No deletion code exists yet. `check_db` scans this table too.
+
+## 12. `invitations` (S5-01; used by S5-02)
+
+An invite link for a new person. Only the SHA-256 hash of the token is stored.
+
+| Field | Description |
+|---|---|
+| `id` | Number id. |
+| `person_id` | The invited person (`people.id`). |
+| `token_hash` | SHA-256 of the token as 64 hex characters; **unique**. Never the token. |
+| `created_by` | The admin who made the invite (`people.id`). |
+| `created_at`, `expires_at` | ISO 8601 UTC, given by the code. `expires_at` = created + `INVITE_TTL_HOURS`. |
+| `used_at` | NULL until the invite is accepted; the accepting update checks `used_at IS NULL`, so the link works once. |
+
+## 13. `oauth_states` (S5-01; used by S5-03 and S5-10)
+
+The one-time `state` of a "Connect Slack" / "Connect Jira" round trip. Code: `server/app/accounts/oauth_state.py`.
+
+| Field | Description |
+|---|---|
+| `id` | Number id. |
+| `person_id` | The person who started the connect (`people.id`); another person's callback is refused. |
+| `provider` | `slack` or `jira`. |
+| `state_hash` | SHA-256 of the state (hex, **unique**). The state itself (32 random bytes, URL-safe) is never stored. |
+| `created_at`, `expires_at` | ISO 8601 UTC; the state lives 10 minutes. |
+| `used_at` | NULL until used. `consume_state` is one conditional update (`used_at IS NULL`), so a state works once even under two parallel requests. |
+
+## 14. `jira_projects` (S5-01; written by S5-08)
+
+| Field | Description |
+|---|---|
+| `jira_id` | The project **id**, digits only (primary key; the table refuses anything else). This decides access. |
+| `project_key` | e.g. `DEV`. Display and question syntax only; never decides access. |
+| `name` | The project name. |
+| `status` | `allowed`, `excluded` or `blocked`; a newly found project is `excluded`. |
+
+## 15. `jira_users` (S5-01)
+
+| Field | Description |
+|---|---|
+| `account_id` | The Jira account id (primary key, not empty). |
+| `display_name` | The name; also used for name masking (S5-09). |
+| `is_active` | 1 or 0. |
+
+## 16. `jira_project_access` (S5-01)
+
+Who may browse which project, read from Jira at sync. Primary key (`project_id`, `account_id`); `project_id` → `jira_projects`, `account_id` → `jira_users`; `updated_at` is when the row was written. Index on `account_id`.
+
+## 17. `jira_items` (S5-01)
+
+Issues and comments, like `messages`: **no raw text column**, secrets are already `[REDACTED]` when the row is written.
+
+| Field | Description |
+|---|---|
+| `id` | Number id. |
+| `project_id` | The project (`jira_projects.jira_id`). |
+| `item_key` | `DEV-12` (issue) or `DEV-12#c10023` (comment); unique with `project_id`. |
+| `kind` | `issue` or `comment`. |
+| `author_id` | The author (`jira_users.account_id`). |
+| `sent_at` | Created time of the issue or comment (ISO 8601 UTC). |
+| `clean_text` | Issue: `<summary>` + a line break + `<description>`; comment: its text. Secrets masked. `check_db` scans this column with the same rules as `messages.clean_text`. |
+| `is_suspicious` | NULL, 0 or 1 (as in `messages`). |
+| `secret_counts` | JSON object kind → count of the secrets masked before writing; never a value. |
+
+The id of an item in the answer is `jira:<project_id>:<item_key>`.
+
+## 18. `sync_runs` (S5-01; written by S5-11)
+
+One row per sync run: `source` (`slack` / `jira`), `trigger` (`auto` / `admin` / `command`), `started_at`, `finished_at` (NULL while running), `result` (`ok` / `error` / `skipped` or NULL), `error_kind` (an error **type name** only, never a message or value), `ok_count` and `failed_count` (channels or projects synced without / with an error).
+
+## 19. `detector_scores` (S5-01; written by S5-13)
+
+Numbers only, never text: `request_id` (same format as `audit_events.request_id`), `created_at`, `source`, `channel_name` (channel name or project key), `score` (0–1, NULL when the model was not used), `rule_hit` (0/1), `removed` (0/1). Index on `request_id`.
+
+## 20. `detector_measurements` (S5-01; written by the measure command, S5-13)
+
+Counts only: `measured_at`, `threshold`, `total`, `injections`, `caught`, `normal_count`, `false_alarms`.
 
 ## Accounts (S2-02)
 

@@ -256,7 +256,7 @@ def test_response_has_no_secret_counts(client_as, sent_to_ai):
     sources = r.json()["sources"]
     assert len(sources) == DEV_SENT
     for source in sources:
-        assert set(source) == {"id", "channel", "author", "time", "text"}
+        assert set(source) == {"id", "source", "channel", "author", "time", "text"}
 
 
 # --- The Vault (body in S3-12): counted and used without another gateway change

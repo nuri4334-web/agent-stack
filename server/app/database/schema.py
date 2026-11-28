@@ -5,6 +5,9 @@ Passwords are kept only as a scrypt hash, session tokens only as a SHA-256 hash 
 Each message keeps how many secrets of each kind were masked before it was written (secret_counts, S3-05); never a value.
 Each audit event keeps the kinds it masked (masked_kinds) and whether the question had a secret (alarm, S3-08); never a value.
 The masked text sent to the AI is kept only in masked_texts (S3-14); never a Vault mapping or a value.
+Schema 9 (S5-01) adds invitations, oauth_states and the Jira tables (jira_items has no raw text column either),
+sync_runs, detector_scores and detector_measurements (numbers only), and the source and author_name columns of
+suspicious_messages. Invite and OAuth tokens are kept only as a SHA-256 hash.
 Details: docs/data-model.md
 """
 import sqlite3
@@ -13,7 +16,7 @@ from pathlib import Path
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -179,9 +182,104 @@ CREATE TABLE IF NOT EXISTS suspicious_messages (
                   ),
     created_at    TEXT NOT NULL,
     channel_name  TEXT NOT NULL CHECK (length(channel_name) > 0),
-    masked_text   TEXT NOT NULL
+    masked_text   TEXT NOT NULL,
+    source        TEXT NOT NULL DEFAULT 'slack' CHECK (source IN ('slack', 'jira')),
+    author_name   TEXT NOT NULL DEFAULT ''
 ) STRICT;
 CREATE INDEX IF NOT EXISTS suspicious_messages_created_at ON suspicious_messages (created_at);
+
+CREATE TABLE IF NOT EXISTS invitations (
+    id          INTEGER PRIMARY KEY,
+    person_id   INTEGER NOT NULL REFERENCES people (id),
+    token_hash  TEXT NOT NULL UNIQUE,
+    created_by  INTEGER NOT NULL REFERENCES people (id),
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    used_at     TEXT
+) STRICT;
+CREATE INDEX IF NOT EXISTS invitations_person ON invitations (person_id);
+
+CREATE TABLE IF NOT EXISTS oauth_states (
+    id          INTEGER PRIMARY KEY,
+    person_id   INTEGER NOT NULL REFERENCES people (id),
+    provider    TEXT NOT NULL CHECK (provider IN ('slack', 'jira')),
+    state_hash  TEXT NOT NULL UNIQUE,
+    created_at  TEXT NOT NULL,
+    expires_at  TEXT NOT NULL,
+    used_at     TEXT
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS jira_projects (
+    jira_id      TEXT PRIMARY KEY CHECK (jira_id GLOB '[0-9]*' AND jira_id NOT GLOB '*[^0-9]*'),
+    project_key  TEXT NOT NULL,
+    name         TEXT NOT NULL,
+    status       TEXT NOT NULL DEFAULT 'excluded' CHECK (status IN ('allowed', 'excluded', 'blocked'))
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS jira_users (
+    account_id    TEXT PRIMARY KEY CHECK (length(account_id) > 0),
+    display_name  TEXT NOT NULL,
+    is_active     INTEGER NOT NULL CHECK (is_active IN (0, 1))
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS jira_project_access (
+    project_id  TEXT NOT NULL REFERENCES jira_projects (jira_id),
+    account_id  TEXT NOT NULL REFERENCES jira_users (account_id),
+    updated_at  TEXT NOT NULL,
+    PRIMARY KEY (project_id, account_id)
+) STRICT;
+CREATE INDEX IF NOT EXISTS jira_project_access_account ON jira_project_access (account_id);
+
+CREATE TABLE IF NOT EXISTS jira_items (
+    id             INTEGER PRIMARY KEY,
+    project_id     TEXT NOT NULL REFERENCES jira_projects (jira_id),
+    item_key       TEXT NOT NULL,
+    kind           TEXT NOT NULL CHECK (kind IN ('issue', 'comment')),
+    author_id      TEXT NOT NULL REFERENCES jira_users (account_id),
+    sent_at        TEXT NOT NULL,
+    clean_text     TEXT NOT NULL,
+    is_suspicious  INTEGER CHECK (is_suspicious IS NULL OR is_suspicious IN (0, 1)),
+    secret_counts  TEXT NOT NULL DEFAULT '{}' CHECK (
+                       json_valid(secret_counts) AND json_type(secret_counts) = 'object'
+                   ),
+    UNIQUE (project_id, item_key)
+) STRICT;
+CREATE INDEX IF NOT EXISTS jira_items_project_sent_at ON jira_items (project_id, sent_at);
+
+CREATE TABLE IF NOT EXISTS sync_runs (
+    id            INTEGER PRIMARY KEY,
+    source        TEXT NOT NULL CHECK (source IN ('slack', 'jira')),
+    trigger       TEXT NOT NULL CHECK (trigger IN ('auto', 'admin', 'command')),
+    started_at    TEXT NOT NULL,
+    finished_at   TEXT,
+    result        TEXT CHECK (result IS NULL OR result IN ('ok', 'error', 'skipped')),
+    error_kind    TEXT,
+    ok_count      INTEGER NOT NULL DEFAULT 0,
+    failed_count  INTEGER NOT NULL DEFAULT 0
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS detector_scores (
+    id            INTEGER PRIMARY KEY,
+    request_id    TEXT NOT NULL,
+    created_at    TEXT NOT NULL,
+    source        TEXT NOT NULL CHECK (source IN ('slack', 'jira')),
+    channel_name  TEXT NOT NULL,
+    score         REAL CHECK (score IS NULL OR (score >= 0 AND score <= 1)),
+    rule_hit      INTEGER NOT NULL CHECK (rule_hit IN (0, 1)),
+    removed       INTEGER NOT NULL CHECK (removed IN (0, 1))
+) STRICT;
+CREATE INDEX IF NOT EXISTS detector_scores_request ON detector_scores (request_id);
+
+CREATE TABLE IF NOT EXISTS detector_measurements (
+    id            INTEGER PRIMARY KEY,
+    measured_at   TEXT NOT NULL,
+    threshold     REAL NOT NULL,
+    total         INTEGER NOT NULL,
+    injections    INTEGER NOT NULL,
+    caught        INTEGER NOT NULL,
+    normal_count  INTEGER NOT NULL,
+    false_alarms  INTEGER NOT NULL
+) STRICT;
 """
 
 

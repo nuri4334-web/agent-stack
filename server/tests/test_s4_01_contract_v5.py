@@ -133,7 +133,7 @@ def _authorization_row(request_id):
 def test_k1_contract_title_is_v5():
     first_line = _contract().splitlines()[0]
     assert first_line.startswith("# API contract")
-    assert re.search(r"\bv5\b", first_line)
+    assert re.search(r"\bv6\b", first_line)  # S5-01: the contract is v6 now (it was v5 here)
 
 
 def test_k1_version_note_v5_s4_01():
