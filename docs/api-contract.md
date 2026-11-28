@@ -1,13 +1,13 @@
-# API contract — v5
+# API contract — v6
 
-What the frontend (web) sends to the server and what it gets back. v1: Sprint 1 · S1-02; v3: Sprint 2 · S2-01; v4: Sprint 3 · S3-02; v5: Sprint 4 · S4-01.
+What the frontend (web) sends to the server and what it gets back. v1: Sprint 1 · S1-02; v3: Sprint 2 · S2-01; v4: Sprint 3 · S3-02; v5: Sprint 4 · S4-01; v6: Sprint 5 · S5-01.
 If a change is needed, first a PR that updates this document is opened; the frontend and the server follow it.
 
 Server address (development): `http://localhost:8000`. The frontend reads this address from a setting (`VITE_API_URL`).
 
 ## 0. What is in effect when
 
-v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprint 4 rows. The rows up to S3-12 are unchanged. Each section starts with an **In effect from** line; this table is the summary.
+v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprint 4 rows; v6 adds the Sprint 5 rows (Jira, invites, connect, admin screens). The rows up to S3-12 are unchanged. Each section starts with an **In effect from** line; this table is the summary.
 
 | Behaviour | In effect from |
 |---|---|
@@ -22,6 +22,16 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | `security.suspicious`: messages with hidden instructions removed before the AI; not in `sources`; if every selected message is suspicious the AI is not called; `503 SECURITY_CHECK_UNAVAILABLE` when the detector does not work; table `suspicious_messages` (schema 8) | **S4-02** |
 | `GET /api/channels` | **S4-03** |
 | `GET /api/admin/masked-texts` | **S4-10** |
+| Contract v6, schema 9, settings, `source` in `sources[]`, `jira_linked`, `source` and `author` in masked-texts, `status: "needs_target"` plumbing (never produced), `@KEY` questions refused with `PROJECT_NOT_ALLOWED` (safe default) | **S5-01** |
+| Invites: `POST /api/admin/invites`, `GET /api/invites/{token}`, `POST /api/invites/{token}/accept` (9d) | **S5-02** |
+| People and summary: `GET /api/admin/people`, `POST /api/admin/people/{username}/deactivate`, `/activate`, `GET /api/admin/summary` (9e, 9g) | **S5-02** |
+| Security screen data: `GET /api/admin/requests/{request_id}`, `/ai-calls`, `/sessions`, `/flagged` (9h) | **S5-02** |
+| Connect Slack: `GET /api/slack/connect`, `/api/slack/callback` (9f) | **S5-03** |
+| Targets in a question: Slack channel with the word "kanal"/"channel"; no target → `needs_target` (`NO_TARGET`); the new no_access sentence (9i) | **S5-04** |
+| Jira project target `@KEY`, Jira access rule, Jira sources in `/api/ask`, `GET /api/jira/projects` (9i, 9j; `NO_JIRA_ACCOUNT`, `NOT_PROJECT_MEMBER`, `NO_JIRA_DATA`) | **S5-09** |
+| Connect Jira: `GET /api/jira/connect`, `/api/jira/callback` (9f) | **S5-10** |
+| Admin sources and sync: `GET /api/admin/sources`, `POST /api/admin/sync` (9k) | **S5-11** |
+| `GET /api/admin/detector` (9h) | **S5-13** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
 
@@ -83,7 +93,7 @@ An unknown field → `422 INVALID_REQUEST`.
 ### Successful response — `200`
 `Set-Cookie: agentstack_session=…; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=28800`
 ```json
-{ "username": "ali", "name": "Ali Kaya", "role": "user", "slack_linked": true }
+{ "username": "ali", "name": "Ali Kaya", "role": "user", "slack_linked": true, "jira_linked": true }
 ```
 
 | Field | Description |
@@ -92,6 +102,7 @@ An unknown field → `422 INVALID_REQUEST`.
 | `name` | Name shown on the screen. |
 | `role` | `user` or `admin`. |
 | `slack_linked` | `true` if the person has a linked Slack account. Without one, channel questions get `no_access`. |
+| `jira_linked` | (v6, S5-01) `true` if the person has a linked Jira account. Without one, Jira questions get `no_access` (from S5-09). |
 
 ### Failed login — `401`
 The user does not exist, the account is inactive, the password is wrong, or the account has no password yet: **all four** get the same status, the same body and a similar response time, so nobody can find out which user names exist.
@@ -121,7 +132,7 @@ Without a session (or with an expired one) the answer is also `204`: logout can 
 
 `200` → the same body as login:
 ```json
-{ "username": "ali", "name": "Ali Kaya", "role": "user", "slack_linked": true }
+{ "username": "ali", "name": "Ali Kaya", "role": "user", "slack_linked": true, "jira_linked": true }
 ```
 No session, an expired session or an inactive account → `401`:
 ```json
@@ -188,9 +199,10 @@ A question that itself contained secrets (from S3-08; names and personal data fr
 | Field | Description |
 |---|---|
 | `request_id` | The request id. To match it with the audit log in the panel. |
-| `status` | `"ok"` or `"no_access"`. |
+| `status` | `"ok"`, `"no_access"` or (v6) `"needs_target"`. `needs_target`: the question names no channel or project; the answer is `Which channel or project? Pick one with # or @.`, no sources, the AI is not called, the audit reason is `NO_TARGET`. The server can answer this from S5-01, but only S5-04 produces it. |
 | `answer` | Plain text. **The frontend shows it as plain text**; links and images inside are not made active (against EchoLeak-type leaks). From S3-03 every external link or image is removed by the response check and replaced by the text `link removed`. From S3-12 the placeholders (`PERSON_1`, `EMAIL_1` …) are restored to the real names and personal data for the asking person, in the presentation step (after the response check); only placeholders created for this request are restored, so text that already looked like a placeholder stays as it was; `[REDACTED]` is never restored. |
 | `sources` | The messages really sent to the AI, in the same order (oldest to newest), at most 50. Empty in a `no_access` answer and in the "No messages were found for this question." answer. Error answers have no `sources` field. From S4-02 messages removed as suspicious are not sent to the AI, so they are not in `sources`. |
+| `sources[].source` | (v6, S5-01) `"slack"` or `"jira"`; `"slack"` if missing. Jira items (from S5-09): `id` = `jira:<project_id>:<item_key>`, `channel` = the project key, `author` = the display name, `time` = `sent_at`. They go through the same sanitization, hidden instruction check and response check as Slack messages (names include `jira_users.display_name`). At most 50 items per question in total (Slack and Jira together, the newest). |
 | `sources[].id` | `"<channel_id>:<ts>"` (Slack channel id and message `ts`). Stable (does not change when the database is loaded again), unique, contains no message text. The frontend uses it as the list key, never the array index. |
 | `sources[].time` | ISO 8601 in **UTC** (`+00:00`). The frontend converts it to local time. |
 | `sources[].text` | The message text as stored: secrets are already `[REDACTED]`. From S3-12 names and personal data are shown with their real values to the asking person (the AI saw placeholders); `[REDACTED]` is never restored. |
@@ -374,14 +386,18 @@ The texts the panel may show for control, newest first: what was sent to the AI 
       "created_at": "2026-11-24T09:12:03+00:00",
       "kind": "removed_suspicious",
       "channel": "dev",
-      "text": "…the message text after secrets and personal data were masked…"
+      "text": "…the message text after secrets and personal data were masked…",
+      "source": "slack",
+      "author": "Deniz Aydın"
     },
     {
       "request_id": "5d6e7f8a9b0c",
       "created_at": "2026-11-24T09:12:03+00:00",
       "kind": "sent",
       "channel": null,
-      "text": "…the text sent to the AI, masked…"
+      "text": "…the text sent to the AI, masked…",
+      "source": null,
+      "author": null
     }
   ]
 }
@@ -394,9 +410,11 @@ The texts the panel may show for control, newest first: what was sent to the AI 
 | `items[].created_at` | ISO 8601 in **UTC** (`+00:00`). |
 | `items[].kind` | `sent`: the text sent to the AI (`channel` is `null`). `removed_suspicious`: a message removed as suspicious (S4-02), with its channel name in `channel`. |
 | `items[].channel` | The channel **name**, or `null` for `sent`. |
+| `items[].source` | (v6, S5-01) `slack` or `jira` for a `removed_suspicious` item; `null` for `sent`. |
+| `items[].author` | (v6, S5-01) The **real** display name of the author of a removed message (admin only; the text itself stays masked); `null` for `sent`. |
 | `items[].text` | The masked text, as stored. Secrets and personal data are already masked; the stored text never holds a real secret value. |
 
-Stored data (schema 8, S4-02): the table `suspicious_messages(id, request_id, created_at, channel_name, masked_text)` holds the removed messages. Like `masked_texts`, its rows are deleted after 7 days. No text is ever written to the event list (section 9).
+Stored data (schema 8, S4-02; schema 9, S5-01 adds `source` and `author_name`): the table `suspicious_messages(id, request_id, created_at, channel_name, masked_text, source, author_name)` holds the removed messages. Like `masked_texts`, its rows are deleted after 7 days. No text is ever written to the event list (section 9).
 
 ### Errors
 - No session, an expired session or an inactive account → `401 UNAUTHENTICATED`.
@@ -412,6 +430,69 @@ Stored data (schema 8, S4-02): the table `suspicious_messages(id, request_id, cr
   - `fake_detector`: runs by itself in every test (autouse). `injection.warm_up()` returns `True`; `injection.detect(text)` decides only with the rule layer (`injection.matches_rules`); no model is loaded, and it works without `torch` and `transformers`. The two seed messages with hidden instructions (D23, D24) are suspicious; ordinary messages are not. `detect` still returns `InjectionResult(suspicious: bool, score: float)`; the score is `0.0` (a rule hit never changes the score).
   - `detector_unavailable`: in a test that uses it `injection.warm_up()` returns `False` and `injection.detect(...)` returns `suspicious=True` for every text. It never leaks into the next test (every test starts clean).
   - Existing: `client_as("ali")`, `anonymous_client`, `sent_to_ai`.
+
+## 9d. Invites (v6, S5-02)
+
+**In effect from:** S5-02.
+
+All errors keep the v5 format `{"error": {"code", "message"}}`. Admin endpoints: no session → `401 UNAUTHENTICATED`, not admin → `403 FORBIDDEN`. Every endpoint that works without a session (the invite ones) does its own input check, expiry check, single-use check and rate limit (at most 20 requests per IP per 15 minutes, in memory, like the login limit) → `429 TOO_MANY_REQUESTS`.
+
+- `POST /api/admin/invites` (admin), body `{"username": "...", "name": "..."}` → `201 {"invite_url": "<PUBLIC_BASE_URL>/invite/<token>", "expires_at": "..."}`. Creates the person (role always `user`, no password) or, for an existing person **without** a password, replaces the old invite (the old token stops working). Username and name follow the account command rules (`app/accounts/rules.py`). Errors: `422 INVALID_REQUEST`, `409 USERNAME_TAKEN` (the person exists and has a password). The token is 32 random bytes (URL-safe), shown only in this response; only its SHA-256 is stored.
+- `GET /api/invites/{token}` (no session) → `200 {"username", "name", "expires_at"}`; unknown, used or expired → `404 INVITE_INVALID` (the same body for all three).
+- `POST /api/invites/{token}/accept` (no session), body `{"password": "..."}` → `204` and a session cookie (signed in). A weak password → `422 WEAK_PASSWORD` and the invite **stays usable**. The token is single-use even under two parallel requests (the update that sets `used_at` checks `used_at IS NULL`). Writes a `login` audit event.
+
+## 9e. People (v6, S5-02)
+
+**In effect from:** S5-02 (`jira_linked` in `GET /api/auth/me` and login: S5-01).
+
+- `GET /api/admin/people` → `200 {"people": [{"username","name","role","active","has_password","slack_linked","jira_linked","invite_pending"}]}` sorted by user name. Never a hash, token or account id.
+- `POST /api/admin/people/{username}/deactivate` and `/activate` → `204`; unknown → `404 NOT_FOUND`. An admin cannot deactivate themselves → `409 SELF_DEACTIVATE`. Deactivate ends the person's sessions.
+
+## 9f. Connect Slack and Connect Jira (v6, S5-03 and S5-10)
+
+**In effect from:** S5-03 (Slack), S5-10 (Jira). The same shape for `{provider}` = `slack` / `jira`:
+
+- `GET /api/{provider}/connect` (session required, else `401`) → `302` to the provider's authorize URL with a fresh `state` (32 random bytes; its SHA-256 is kept in `oauth_states`, 10 minutes, bound to the person). Slack: `https://slack.com/openid/connect/authorize` (`scope=openid profile`, `team=SLACK_TEAM_ID`). Jira: `https://auth.atlassian.com/authorize` (`audience=api.atlassian.com`, `scope=read:me`, `prompt=consent`). Credentials missing → `503 CONNECT_NOT_CONFIGURED`.
+- `GET /api/{provider}/callback?code=…&state=…` → always `302` to `PUBLIC_BASE_URL/?connected={provider}` on success or `PUBLIC_BASE_URL/?connect_error=<CODE>` on failure. Codes: `STATE_INVALID` (unknown, used, expired, another person's state or no session), `PROVIDER_REFUSED` (the user cancelled or the token exchange failed), `WRONG_WORKSPACE` (Slack team id ≠ `SLACK_TEAM_ID`), `UNKNOWN_ACCOUNT` (the account id is not in `slack_users` / `jira_users`), `ACCOUNT_TAKEN` (the account is linked to another person). Success writes `linked_accounts(source, source_account_id, link_method='self')`; an existing link of the same person and provider is replaced. The provider access token is used once to read the account id and is never stored.
+- Slack account id: `openid.connect.userInfo` → `https://slack.com/user_id` and `https://slack.com/team_id`. Jira account id: `POST https://auth.atlassian.com/oauth/token`, then `GET https://api.atlassian.com/me` → `account_id`.
+- State helpers: `app/accounts/oauth_state.py` (`new_state`, `consume_state`; S5-01).
+
+## 9g. Summary (v6, S5-02)
+
+**In effect from:** S5-02.
+
+`GET /api/admin/summary?hours=24` (admin; `hours` 1–168, default 24) → `200 {"questions","answered","refused","needs_target","masked","suspicious","alarms","errors"}`, counted from `audit_events`; counts only.
+
+## 9h. Security screen data (v6, S5-02; the detector endpoint S5-13)
+
+**In effect from:** S5-02 (`detector`: S5-13). Admin only; never raw values, tokens or hashes.
+
+- `GET /api/admin/requests/{request_id}` → `200 {"events": [...same items as /api/admin/events], "ai_call": {...}|null, "detector_scores": [...]|[], "masked_text": "..."|null, "removed": [...flagged items of kind removed]}`; unknown → `404`.
+- `GET /api/admin/ai-calls?limit=100` (1–500) → `200 {"totals": {"calls","tokens","avg_duration_ms","failed"}, "calls": [{"request_id","created_at","username","targets","model","result","messages_sent","duration_ms","input_tokens","output_tokens"}]}` (`targets` = channel names / project keys of that request).
+- `GET /api/admin/sessions` → `200 {"sessions": [{"username","name","created_at","last_seen_at","expires_at"}]}`, only sessions not expired; never the session id or token hash.
+- `GET /api/admin/flagged?kind=all|removed|secret_masked|question_secret&limit=100` → `200 {"items": [{"kind","source","channel","author","time","masked_text","kinds","score","rule_hit","request_id"}]}`, newest first; the administrator sees every flagged message, always in masked form. `removed` = `suspicious_messages` (+ score and rule hit from `detector_scores` of that request when available); `secret_masked` = stored Slack messages and Jira items whose `secret_counts` is not empty (`kinds` = `secret_counts`; `request_id` null); `question_secret` = sanitization events with `alarm = 1` (`author` = the asker, `kinds` = `masked_kinds`, `masked_text` = the masked question from that request's `masked_texts` row, `null` once it is deleted). Answer parts removed by the response check are counts in events only.
+- `GET /api/admin/detector` (S5-13) → `200 {"status": "ready"|"unavailable", "threshold": 0.5, "last_measurement": {...detector_measurements row without id}|null, "recent": [{"request_id","created_at","source","channel","score","rule_hit","removed"}]}`.
+
+## 9i. Targets in a question (v6, S5-04 and S5-09)
+
+**In effect from:** S5-04 (Slack words, `needs_target`, new sentence), S5-09 (`@KEY`). Until then (S5-01): `#name` as in v5; any `@KEY` is refused with `PROJECT_NOT_ALLOWED` (the safe default); a question with only `@KEY` targets does not run the Slack rules at all (a person without a Slack account gets `PROJECT_NOT_ALLOWED`, not `NO_SLACK_ACCOUNT`); a question with at least one `#channel` runs the Slack rule first as before.
+
+- Slack channel: `#name` (unchanged) **and**, from S5-04, a channel name written with the word "kanal" / "kanalı" / "kanalını" / "channel" right after it (e.g. `dev kanalını özetle`), Turkish letters folded (`yönetim` = `yonetim`).
+- Jira project: `@KEY` (letters and digits, case-insensitive, e.g. `@DEV`, `@dev`). The key is looked up in `jira_projects`; access is decided by the project **id** (allowed, not blocked, the person's linked Jira account in `jira_project_access`).
+- A question may name several targets of both kinds; every one must pass, the first refused one gives the reason.
+- **No target in the question** (S5-04) → `200` with `status: "needs_target"`, `answer: "Which channel or project? Pick one with # or @."`, no sources, the AI is not called, audit reason `NO_TARGET` (replaces "all readable channels").
+- A refused target (any reason, Slack or Jira) → the same v5 no_access body; from S5-04 the sentence `There is no channel you can ask about with this name.` is replaced by `There is no channel or project you can ask about with this name.` (S5-01 keeps the v5 sentence).
+
+## 9j. Jira projects for the screen (v6, S5-09)
+
+**In effect from:** S5-09. `GET /api/channels` is unchanged. `GET /api/jira/projects` (session) → `200 {"projects": [{"key": "DEV", "name": "Development"}]}` sorted by key: only projects the person may ask about (the same function as at question time). Empty without a linked Jira account. No session → `401 UNAUTHENTICATED`.
+
+## 9k. Admin sources and sync (v6, S5-11)
+
+**In effect from:** S5-11.
+
+- `GET /api/admin/sources` → `200 {"slack": {"last_sync": <run|null>, "blocked_count": n, "channels": [{"name","status","members","messages","private","member_names"}]}, "jira": {"configured": bool, "last_sync": <run|null>, "blocked_count": n, "projects": [{"key","name","status","people","items","member_names"}]}}`; `run` = `{"trigger","started_at","finished_at","result","ok_count","failed_count"}`. Ids and settings values are never returned. `member_names` (display names) only for **allowed** channels and projects (excluded and blocked ones have no stored memberships: `[]`). Blocked channels and projects that were never synced are not listed by name; `blocked_count` is the number of ids in `BLOCKED_CHANNELS` / `BLOCKED_JIRA_PROJECTS`.
+- `POST /api/admin/sync` → `202 {"started": true}`; already running → `409 SYNC_RUNNING`.
 
 ## 10. Errors — every error has the same format
 
@@ -433,13 +514,15 @@ Stored data (schema 8, S4-02): the table `suspicious_messages(id, request_id, cr
 | 504 | `TIMEOUT` | The AI did not answer in time (S1-08). | |
 | 500 | `SERVER_ERROR` | Unexpected error. | |
 
+Errors added in v6 are listed with their endpoints in sections 9d–9k: `404 INVITE_INVALID`, `409 USERNAME_TAKEN`, `422 WEAK_PASSWORD`, `429 TOO_MANY_REQUESTS`, `404 NOT_FOUND`, `409 SELF_DEACTIVATE`, `503 CONNECT_NOT_CONFIGURED`, `409 SYNC_RUNNING`.
+
 401 means "sign in"; 403 means "you are signed in, but you may not do this". "No access to a channel" is not an error: it is `200` with `status: "no_access"`.
 
 The frontend may show the `error.message` text to the user; messages never contain keys, passwords, request content, technical details or whether a user name exists.
 
 ## 11. Reason codes (audit log and panel)
 
-**In effect from:** S2-03 (the `login` codes), S2-04 (the gateway codes), S2-05 (`NO_SLACK_ACCOUNT`, `NOT_CHANNEL_MEMBER`), S4-02 (`SECURITY_CHECK_UNAVAILABLE`).
+**In effect from:** S2-03 (the `login` codes), S2-04 (the gateway codes), S2-05 (`NO_SLACK_ACCOUNT`, `NOT_CHANNEL_MEMBER`), S4-02 (`SECURITY_CHECK_UNAVAILABLE`), v6 (`NO_TARGET`, `NO_JIRA_ACCOUNT`, `PROJECT_NOT_ALLOWED`, `NOT_PROJECT_MEMBER`, `NO_JIRA_DATA`; only `PROJECT_NOT_ALLOWED` is produced in S5-01). Rule order for Jira is the same as for Slack: no linked account → project rule → access.
 
 | Code | Step | Meaning |
 |---|---|---|
@@ -453,6 +536,11 @@ The frontend may show the `error.message` text to the user; messages never conta
 | `NO_MESSAGES` | data_selection, sanitization | No message matched the question, or every selected message was removed as suspicious (S4-02). |
 | `SECURITY_CHECK_UNAVAILABLE` | sanitization | The hidden instruction detector does not work (S4-02). |
 | `PROVIDER_ERROR`, `TIMEOUT` | ask_ai | The AI call failed. |
+| `NO_TARGET` | data_selection | (v6, S5-04) The question names no channel or project; the answer is `needs_target`. |
+| `NO_JIRA_ACCOUNT` | authorization | (v6, S5-09) The person has no linked Jira account. |
+| `PROJECT_NOT_ALLOWED` | authorization | (v6) The Jira project does not exist, is not `allowed`, or (S5-01 safe default) Jira questions are not open yet. |
+| `NOT_PROJECT_MEMBER` | authorization | (v6, S5-09) The person's Jira account may not browse the project. |
+| `NO_JIRA_DATA` | data_selection | (v6, S5-09) The database has no Jira data. |
 
 The reason codes of Slack sync are in `docs/data-model.md`. From schema version 4 (S2-02) the step column also accepts login and logout; the login endpoint writes these events from S2-03, the gateway writes its step events from S2-04. `CHANNEL_NOT_ALLOWED` normally comes from `authorization`; `data_selection` checks the channel again as a second layer (e.g. a setting changed between the two steps). If a question names several channels, the first refused name gives the code; for each name the channel rule comes before membership, and `NO_SLACK_ACCOUNT` comes before both. An unexpected error has no code: the step is `stopped` with `reason_code` `null`. A secret in the question does not stop the request, so it has no reason code: it is shown by `alarm` (section 9, from S3-08).
 
@@ -462,3 +550,4 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
 - **v3 (S2-01):** Identity and authorization for Sprint 2. Added: session cookie (S2-03), `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me` (S2-03), `GET /api/admin/events` (S2-04), errors 401 `UNAUTHENTICATED`, 401 `INVALID_CREDENTIALS`, 403 `FORBIDDEN`, 429 `TOO_MANY_ATTEMPTS`, reason codes, `sources[].id` and per-person `no_access` (S2-05). Changed now (S2-01): `user` optional and ignored, an unknown field → 422, a non-JSON body → 422, CORS with credentials and readable `Retry-After`. The `user` field, which let anyone claim to be another user, is removed in S2-03. Times are UTC.
 - **v4 (S3-02):** Input filter for Sprint 3. Added: `security.alarm` (S3-08); the exact meaning of `security.masked` (secrets from S3-08, personal data from S3-12; never names and never the second scan of the answer), `security.blocked` (removed links and images, S3-03) and `security.suspicious` (Stage 4); `link removed` in `answer` (S3-03); restored names and personal data in `answer` and `sources[].text`, `[REDACTED]` never restored (S3-12); event fields `masked_kinds` and `alarm` (S3-08). Names are counted in the event rows (kind `person`) but not in `security.masked`. No change to requests, errors or reason codes. Masked values never appear in any response or event.
 - **v5 (S4-01):** Sprint 4 contract and test helpers. Added: the new `no_access` answer text, "There is no channel you can ask about with this name." (it was "You don't have access to this information."), the same for a channel that does not exist, is not allowed, or the person is not a member of; panel reason codes unchanged (S4-01). `security.suspicious` is filled and the removed messages are not in `sources`; if all selected messages are suspicious the AI is not called (200, "No messages were found for this question."); `503 SECURITY_CHECK_UNAVAILABLE` with the `sanitization` / `stopped` event and the reason code `SECURITY_CHECK_UNAVAILABLE`; the table `suspicious_messages` (schema 8) (S4-02). `GET /api/channels` (S4-03). `GET /api/admin/masked-texts` (S4-10). Test helpers `fake_detector` and `detector_unavailable` (S4-01). This version only writes the table into the contract; the behaviour of S4-02, S4-03 and S4-10 comes with their own tasks.
+- **v6 (S5-01):** Sprint 5 contract, schema 9 and settings. Added (the behaviour of each endpoint comes with its own task, section 0): invites (9d), people (9e), Connect Slack / Connect Jira (9f), summary (9g), security screen data (9h), targets in a question and `needs_target` (9i), Jira projects (9j), admin sources and sync (9k); `status: "needs_target"`; `sources[].source` and Jira source ids; `jira_linked` in login and `me`; `source` and `author` in masked-texts items; five reason codes (`NO_TARGET`, `NO_JIRA_ACCOUNT`, `PROJECT_NOT_ALLOWED`, `NOT_PROJECT_MEMBER`, `NO_JIRA_DATA`). In S5-01 itself only these change: the `source` field, `jira_linked`, the masked-texts fields, the schema, and the refusal of every `@KEY` question; the no_access sentence stays as in v5.

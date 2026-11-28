@@ -18,7 +18,7 @@ import httpx
 
 BASE_URL = "https://example.atlassian.net"
 EMAIL = "sync-EXAMPLE@example.com"
-API_TOKEN = "ATATT-EXAMPLE-0000-TEST"
+API_TOKEN = "jira-api-token-EXAMPLE-0000"
 
 # (jira_id, key, name, status); the status the table has after a sync with the test settings
 # ALLOWED_JIRA_PROJECTS = [10001, 10002], BLOCKED_JIRA_PROJECTS = [10003].

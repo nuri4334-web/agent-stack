@@ -180,7 +180,8 @@ Inside `server/`, with the venv:
 ```
 
 `--days` default is 30; the demo messages were written on 22 October 2026, so to get them in a real sync after about 21 November, increase `--days` or use the seed.
-The schema version is 7 (S3-14: the `masked_texts` table). If you have an older local database, the
+The schema version is 9 (S5-01: invitations, OAuth states, the Jira tables, `sync_runs` and the detector tables;
+version 8: `suspicious_messages`; version 7: `masked_texts`). If you have an older local database, the
 server does not start: delete `server/agentstack.db`, run `seed load` again and create the demo accounts again (see "Accounts").
 Sync and `seed load` mask secrets before writing (`[REDACTED]`). At question time the gateway masks the question and the
 selected messages again before the AI (sanitization step, S3-08). Personal data and people names go to the AI as
