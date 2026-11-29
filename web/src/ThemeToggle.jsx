@@ -1,17 +1,20 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Icon from './Icon';
 import { applyTheme, currentTheme, nextTheme, readSavedTheme } from './theme';
 
 /** Round header button: switches between the light and the dark theme. */
-export default function ThemeToggle() {
+export function ThemeToggle() {
   const [theme, setTheme] = useState(() => currentTheme());
+  const manualChoiceRef = useRef(false);
 
-  // Without a saved choice, follow the system setting when it changes.
+  // Without a saved or in-session manual choice, follow the system setting when it changes.
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return undefined;
     const media = window.matchMedia('(prefers-color-scheme: dark)');
     const onChange = (e) => {
-      if (!readSavedTheme()) setTheme(e.matches ? 'dark' : 'light');
+      if (!manualChoiceRef.current && !readSavedTheme()) {
+        setTheme(e.matches ? 'dark' : 'light');
+      }
     };
     media.addEventListener?.('change', onChange);
     return () => media.removeEventListener?.('change', onChange);
@@ -27,6 +30,7 @@ export default function ThemeToggle() {
       aria-label={label}
       title={label}
       onClick={() => {
+        manualChoiceRef.current = true;
         applyTheme(target);
         setTheme(target);
       }}
@@ -35,3 +39,5 @@ export default function ThemeToggle() {
     </button>
   );
 }
+
+export default ThemeToggle;

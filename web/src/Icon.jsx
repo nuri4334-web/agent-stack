@@ -115,9 +115,15 @@ const PATHS = {
       <path d="M12 3v1.5M12 19.5V21M3 12h1.5M19.5 12H21M5.6 5.6l1.1 1.1M17.3 17.3l1.1 1.1M5.6 18.4l1.1-1.1M17.3 6.7l1.1-1.1" />
     </>
   ),
+  info: (
+    <>
+      <circle cx="12" cy="12" r="9" />
+      <path d="M12 11v5M12 8v.2" />
+    </>
+  ),
 };
 
-export default function Icon({ name, size = 20, className = '', title }) {
+export function Icon({ name, size = 20, className = '', title }) {
   const content = PATHS[name];
   if (!content) return null;
   return (
@@ -139,3 +145,5 @@ export default function Icon({ name, size = 20, className = '', title }) {
     </svg>
   );
 }
+
+export default Icon;

@@ -292,20 +292,4 @@ export function Meter({ value, label, detail }) {
   );
 }
 
-/** A detector score from 0 to 1 against the removal threshold. */
-export function ScoreBar({ score, threshold = 0.5 }) {
-  const value = Math.max(0, Math.min(1, Number(score) || 0));
-  return (
-    <span
-      className="score-bar"
-      role="img"
-      aria-label={`Score ${value.toFixed(2)}; messages are removed from ${threshold.toFixed(2)}`}
-    >
-      <span
-        className={`score-fill ${value >= threshold ? 'score-high' : 'score-low'}`}
-        style={{ '--w': `${Math.max(1, value * 100)}%` }}
-      />
-      <span className="score-threshold" style={{ left: `${threshold * 100}%` }} />
-    </span>
-  );
-}
+export { ScoreBar } from './components/ScoreBar';
