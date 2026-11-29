@@ -2,11 +2,11 @@ import Icon from '../Icon';
 import {
   GATEWAY_STEPS,
   STEP_ICONS,
-  buildAnswerJourney,
   buildRequestTimeline,
   stepFriendly,
   stepPlain,
 } from '../explain';
+import { stepsFromResponse } from '../steps';
 
 const STATE_LABELS = {
   passed: 'passed',
@@ -39,9 +39,9 @@ function normalizeTimelineState(state) {
   return 'not_run';
 }
 
-function resolveItems({ steps, answerData }) {
-  if (answerData) {
-    return buildAnswerJourney(answerData);
+function resolveItems({ steps, answerData, error }) {
+  if (answerData || error) {
+    return stepsFromResponse(answerData, error);
   }
   if (Array.isArray(steps) && steps.length > 0) {
     const looksLikeAuditEvents = steps.some((s) => s && typeof s.decision === 'string');
@@ -75,6 +75,7 @@ function resolveItems({ steps, answerData }) {
 export function StepTrack({
   steps,
   answerData,
+  error = null,
   waiting = false,
   variant = 'journey',
   ariaLabel,
@@ -100,7 +101,7 @@ export function StepTrack({
     );
   }
 
-  const items = resolveItems({ steps, answerData });
+  const items = resolveItems({ steps, answerData, error });
   if (items.length === 0) return null;
 
   if (variant === 'timeline') {

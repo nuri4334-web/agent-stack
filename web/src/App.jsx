@@ -14,6 +14,7 @@ import {
   getCurrentPathname,
   parseRoute,
   pushPath,
+  replaceUrl,
 } from './router';
 
 export { ChatAnswerView, LoginNotice, MaskedTextsTable, SecurityEventsTable };
@@ -82,6 +83,18 @@ export default function App() {
     navigate(buildChatPath());
   }, [navigate]);
 
+  const handleInviteAccepted = useCallback(async () => {
+    try {
+      const user = await getCurrentUser();
+      setCurrentUser(user || null);
+    } catch {
+      setCurrentUser(null);
+    }
+    setLoginNotice({ message: '', code: '' });
+    replaceUrl(buildChatPath());
+    setRoute(parseRoute(buildChatPath()));
+  }, []);
+
   const isInvite = route.page === 'invite';
   const showLogin = !isInvite && !currentUser;
   const showSecurity = !isInvite && Boolean(currentUser) && route.page === 'security';
@@ -103,6 +116,7 @@ export default function App() {
           <Invite
             token={route.inviteToken}
             currentUser={currentUser}
+            onInviteAccepted={handleInviteAccepted}
             onGoToLogin={() => navigate(buildChatPath())}
             onGoToChat={() => navigate(buildChatPath())}
           />

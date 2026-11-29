@@ -36,6 +36,8 @@ export function TopBar({
   const isAdmin = user?.role === 'admin';
   const displayName = user?.name || user?.username || '';
   const isSecurityActive = activePage === 'security' || activePage === 'panel';
+  const slackLinked = user?.slack_linked === true;
+  const jiraLinked = user?.jira_linked === true;
 
   return (
     <header className="navbar">
@@ -85,8 +87,25 @@ export function TopBar({
               <span className="profile-text">
                 <span className="profile-name">{displayName}</span>
                 <span className="profile-role">
-                  {isAdmin ? 'Admin' : 'User'}
-                  {user.slack_linked === false ? ' · no Slack' : ''}
+                  <span>{isAdmin ? 'Admin' : 'User'}</span>
+                  {slackLinked && (
+                    <span
+                      className="profile-link-badge"
+                      data-provider="slack"
+                      data-linked="true"
+                    >
+                      Slack ✓
+                    </span>
+                  )}
+                  {jiraLinked && (
+                    <span
+                      className="profile-link-badge"
+                      data-provider="jira"
+                      data-linked="true"
+                    >
+                      Jira ✓
+                    </span>
+                  )}
                 </span>
               </span>
             </button>
@@ -96,9 +115,17 @@ export function TopBar({
                 <div className="popover-note">
                   Signed in as <strong>{user.username}</strong>
                 </div>
+                <ul className="popover-connections" aria-label="Connected accounts">
+                  <li className={slackLinked ? 'conn-linked' : 'conn-missing'}>
+                    {slackLinked ? 'Slack ✓' : 'Slack · Not connected'}
+                  </li>
+                  <li className={jiraLinked ? 'conn-linked' : 'conn-missing'}>
+                    {jiraLinked ? 'Jira ✓' : 'Jira · Not connected'}
+                  </li>
+                </ul>
                 <p className="popover-help">
-                  {user.slack_linked === false
-                    ? 'Your account has no linked Slack account, so channel questions get no answer.'
+                  {!slackLinked && !jiraLinked
+                    ? 'Connect your Slack or Jira account from the Chat screen to ask questions.'
                     : 'A session lasts at most 8 hours and is deleted on the server when you sign out.'}
                 </p>
                 <button

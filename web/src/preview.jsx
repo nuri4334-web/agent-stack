@@ -21,6 +21,7 @@ import {
   MASKED_ITEMS,
   PREVIEW_ADMIN,
   PREVIEW_CHANNELS,
+  PREVIEW_PROJECTS,
   PREVIEW_USER,
   pickPreviewAnswer,
   previewDetector,
@@ -79,11 +80,38 @@ function installFakeServer(user, { detectorDown = false, adminApi = true } = {})
       signedIn = false;
       return reply(204, null);
     }
+    if (/^\/api\/invites\/[^/]+$/.test(path) && method === 'GET') {
+      if (path.endsWith('/invalid')) {
+        return error({
+          status: 404,
+          code: 'INVITE_INVALID',
+          message: 'This invite link is not valid. Ask your admin for a new one.',
+        });
+      }
+      return reply(200, {
+        username: user.username,
+        name: user.name,
+        expires_at: new Date(Date.now() + 86400000).toISOString(),
+      });
+    }
+    if (/^\/api\/invites\/[^/]+\/accept$/.test(path) && method === 'POST') {
+      const { password } = JSON.parse(options.body || '{}');
+      if (!password || password.length < 12) {
+        return error({
+          status: 422,
+          code: 'WEAK_PASSWORD',
+          message: 'Password must be at least 12 characters long.',
+        });
+      }
+      signedIn = true;
+      return reply(204, null);
+    }
     if (!signedIn) {
       return error({ status: 401, code: 'UNAUTHENTICATED', message: 'Please sign in.' });
     }
     if (path === '/api/auth/me') return reply(200, user);
     if (path === '/api/channels') return reply(200, { channels: PREVIEW_CHANNELS });
+    if (path === '/api/jira/projects') return reply(200, { projects: PREVIEW_PROJECTS });
     if (path.startsWith('/api/admin/') && user.role !== 'admin') return error(ERRORS.forbidden);
     if (path === '/api/admin/events') return reply(200, { events: EVENTS });
     if (path === '/api/admin/masked-texts') return reply(200, { items: MASKED_ITEMS });

@@ -7,9 +7,21 @@ import ErrorBox from '../components/ErrorBox';
 import Input from '../components/Input';
 
 const LOGIN_POINTS = [
-  { icon: 'lock', title: 'Only what you may see', text: 'Answers come only from channels you are a member of.' },
-  { icon: 'eyeOff', title: 'Secrets never reach the AI', text: 'Keys, passwords and personal data are hidden first.' },
-  { icon: 'shieldCheck', title: 'Seven checks, every time', text: 'Each question is checked before and after the AI.' },
+  {
+    icon: 'lock',
+    title: 'Only what you may see',
+    text: 'Answers come only from channels and projects you can see.',
+  },
+  {
+    icon: 'eyeOff',
+    title: 'Secrets never reach the AI',
+    text: 'Keys, passwords and personal data are hidden first.',
+  },
+  {
+    icon: 'shieldCheck',
+    title: 'Seven checks, every time',
+    text: 'Each Slack and Jira question is checked before and after the AI.',
+  },
 ];
 
 /** Login error card: the server message plus a plain-language explanation. */
@@ -104,8 +116,8 @@ export function Login({
           <span className="lime">Safely.</span>
         </h1>
         <p className="login-lead">
-          An assistant that answers from your Slack, and never shows you, or the AI, more than it
-          should.
+          An assistant that answers from your team&apos;s Slack and Jira, and never shows you, or
+          the AI, more than it should.
         </p>
         <ul className="login-points">
           {LOGIN_POINTS.map((point, idx) => (

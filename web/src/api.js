@@ -266,6 +266,190 @@ export async function getChannels() {
   return Array.isArray(data?.channels) ? data.channels : [];
 }
 
+/**
+ * Fetches the Jira projects the signed-in user can ask about (GET /api/jira/projects, v6 section 9j).
+ */
+export async function getJiraProjects() {
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/jira/projects`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        'Received an invalid response from the server.',
+      );
+    }
+  }
+
+  if (!response.ok) {
+    const defaultCode = response.status === 401 ? 'UNAUTHENTICATED' : 'SERVER_ERROR';
+    const defaultMessage =
+      response.status === 401 ? 'Please sign in.' : 'Could not load Jira projects.';
+    const code = data?.error?.code || defaultCode;
+    const message = data?.error?.message || defaultMessage;
+    throw new ApiError(response.status, code, message);
+  }
+
+  return Array.isArray(data?.projects) ? data.projects : [];
+}
+
+/**
+ * Validates an invite link without a session (GET /api/invites/{token}, v6 section 9d).
+ * Security (K2): token is placed only in the URL path, never logged or returned in errors.
+ */
+export async function getInvite(token) {
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (!cleanToken) {
+    throw new ApiError(
+      404,
+      'INVITE_INVALID',
+      'This invite link is not valid. Ask your admin for a new one.',
+    );
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/invites/${encodeURIComponent(cleanToken)}`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        'Received an invalid response from the server.',
+      );
+    }
+  }
+
+  if (!response.ok) {
+    if (response.status === 404) {
+      throw new ApiError(
+        404,
+        data?.error?.code || 'INVITE_INVALID',
+        data?.error?.message || 'This invite link is not valid. Ask your admin for a new one.',
+      );
+    }
+    if (response.status === 429) {
+      throw new ApiError(
+        429,
+        data?.error?.code || 'TOO_MANY_REQUESTS',
+        data?.error?.message || 'Too many requests. Please try again later.',
+        parseRetryAfter(response),
+      );
+    }
+    throw new ApiError(
+      response.status,
+      data?.error?.code || 'SERVER_ERROR',
+      data?.error?.message || 'Could not verify this invite link.',
+    );
+  }
+
+  return data;
+}
+
+/**
+ * Accepts an invite link and sets the account password (POST /api/invites/{token}/accept, v6 section 9d).
+ * Returns null on 204 (session cookie is set by the server).
+ * Security (K2): token is placed only in the URL path, NEVER in the JSON request body.
+ */
+export async function acceptInvite(token, password) {
+  const cleanToken = typeof token === 'string' ? token.trim() : '';
+  if (!cleanToken) {
+    throw new ApiError(
+      404,
+      'INVITE_INVALID',
+      'This invite link is not valid. Ask your admin for a new one.',
+    );
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/invites/${encodeURIComponent(cleanToken)}/accept`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ password }),
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  if (response.status === 204 || response.ok) {
+    return null;
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    // Non-JSON error body; fall back to status-appropriate message below.
+  }
+
+  if (response.status === 404) {
+    throw new ApiError(
+      404,
+      data?.error?.code || 'INVITE_INVALID',
+      data?.error?.message || 'This invite link is not valid. Ask your admin for a new one.',
+    );
+  }
+  if (response.status === 429) {
+    throw new ApiError(
+      429,
+      data?.error?.code || 'TOO_MANY_REQUESTS',
+      data?.error?.message || 'Too many requests. Please try again later.',
+      parseRetryAfter(response),
+    );
+  }
+
+  throw new ApiError(
+    response.status,
+    data?.error?.code || (response.status === 422 ? 'WEAK_PASSWORD' : 'SERVER_ERROR'),
+    data?.error?.message || 'Could not create your account.',
+  );
+}
+
+/** Full-page OAuth redirect URLs for connecting Slack or Jira (v6 section 9f). */
+export const SLACK_CONNECT_URL = `${API_URL}/api/slack/connect`;
+export const JIRA_CONNECT_URL = `${API_URL}/api/jira/connect`;
+
+export function getConnectUrl(provider, baseUrl = API_URL) {
+  const normalized = typeof provider === 'string' ? provider.trim().toLowerCase() : '';
+  if (normalized !== 'slack' && normalized !== 'jira') return '';
+  const base = String(baseUrl || API_URL).replace(/\/+$/, '');
+  return `${base}/api/${normalized}/connect`;
+}
+
+export function getSlackConnectUrl(baseUrl = API_URL) {
+  return getConnectUrl('slack', baseUrl);
+}
+
+export function getJiraConnectUrl(baseUrl = API_URL) {
+  return getConnectUrl('jira', baseUrl);
+}
+
 // ---- Proposed admin endpoints (not in the server yet) ----------------------------------
 // Some of these are from the earlier draft and differ from API contract v6 (S5-07 aligns them). Until the server has them, a 404 or 405
 // becomes NOT_AVAILABLE and the screen says "not connected yet" instead of failing.
