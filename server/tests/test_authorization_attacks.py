@@ -48,8 +48,8 @@ def test_ali_asks_private_channel_he_is_not_in(client_as, sent_to_ai):
 
 
 def test_ali_general_question_does_not_leak_yonetim(client_as, sent_to_ai):
-    """Ali asks without naming a channel: only his own channels reach the AI, never #yonetim."""
-    r = ask(client_as("ali"), "geçen hafta neler oldu?")
+    """Ali names only his own two channels: only they reach the AI, never #yonetim (S5-04: a target is needed)."""
+    r = ask(client_as("ali"), "geçen hafta neler oldu? #dev #genel")
     assert r.status_code == 200
     assert r.json()["status"] == "ok"
     assert fake_call_count() == 1

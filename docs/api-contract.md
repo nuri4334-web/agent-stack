@@ -18,7 +18,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | `answer`: external links and images removed by the response check, each replaced by the text `link removed`; their count in `security.blocked` and in `blocked_count` of the `response_check` event; second secret scan of the answer (only in `masked_count` / `masked_kinds` of the `response_check` event, never in `security.masked`) | **S3-03** |
 | `security.alarm`; `security.masked` counts the secrets masked in the question and the selected messages; event fields `masked_kinds` and `alarm` | **S3-08** |
 | Personal data and Slack people names masked before the AI (`EMAIL_1`, `PHONE_1`, `TCKN_1`, `IBAN_1`, `CARD_1`, `PERSON_1`) and restored in `answer` and `sources[].text`; `[REDACTED]` is never restored. `security.masked` also counts personal data from here on, but never names; names are counted in the event rows (kind `person`) | **S3-12** |
-| `no_access` answer: "There is no channel you can ask about with this name." for every refused channel (a channel that does not exist, is not allowed, or the person is not a member of get the same body) | **S4-01** |
+| `no_access` answer: "There is no channel or project you can ask about with this name." (v6, S5-04; it was "There is no channel you can ask about with this name." in v5) for every refused channel or project (a channel that does not exist, is not allowed, or the person is not a member of get the same body) | **S4-01** |
 | `security.suspicious`: messages with hidden instructions removed before the AI; not in `sources`; if every selected message is suspicious the AI is not called; `503 SECURITY_CHECK_UNAVAILABLE` when the detector does not work; table `suspicious_messages` (schema 8) | **S4-02** |
 | `GET /api/channels` | **S4-03** |
 | `GET /api/admin/masked-texts` | **S4-10** |
@@ -202,7 +202,7 @@ A question that itself contained secrets (from S3-08; names and personal data fr
 | Field | Description |
 |---|---|
 | `request_id` | The request id. To match it with the audit log in the panel. |
-| `status` | `"ok"`, `"no_access"` or (v6) `"needs_target"`. `needs_target`: the question names no channel or project; the answer is `Which channel or project? Pick one with # or @.`, no sources, the AI is not called, the audit reason is `NO_TARGET`. The server can answer this from S5-01, but only S5-04 produces it. |
+| `status` | `"ok"`, `"no_access"` or (v6) `"needs_target"`. `needs_target`: the question names no channel or project; the answer is `Which channel or project? Pick one with # or @.`, no sources, the AI is not called, the audit reason is `NO_TARGET`. Produced from S5-04, in the `data_selection` step. |
 | `answer` | Plain text. **The frontend shows it as plain text**; links and images inside are not made active (against EchoLeak-type leaks). From S3-03 every external link or image is removed by the response check and replaced by the text `link removed`. From S3-12 the placeholders (`PERSON_1`, `EMAIL_1` …) are restored to the real names and personal data for the asking person, in the presentation step (after the response check); only placeholders created for this request are restored, so text that already looked like a placeholder stays as it was; `[REDACTED]` is never restored. |
 | `sources` | The messages really sent to the AI, in the same order (oldest to newest), at most 50. Empty in a `no_access` answer and in the "No messages were found for this question." answer. Error answers have no `sources` field. From S4-02 messages removed as suspicious are not sent to the AI, so they are not in `sources`. |
 | `sources[].source` | (v6, S5-01) `"slack"` or `"jira"`; `"slack"` if missing. Jira items (from S5-09): `id` = `jira:<project_id>:<item_key>`, `channel` = the project key, `author` = the display name, `time` = `sent_at`. They go through the same sanitization, hidden instruction check and response check as Slack messages (names include `jira_users.display_name`). At most 50 items per question in total (Slack and Jira together, the newest). |
@@ -218,7 +218,7 @@ A question that itself contained secrets (from S3-08; names and personal data fr
 
 Sources come only from channels the person may read and only from messages that were really sent to the AI.
 
-A person with a linked Slack account who may read no channel and asks without naming a channel gets `200` with `status: "ok"`, `answer: "No messages were found for this question."` and empty `sources`; the AI is not called.
+A question that names no channel and no project (S5-04) gets `200` with `status: "needs_target"` (see section 9i), also for a person who may read no channel; the AI is not called. A person without a linked Slack account still gets `no_access` first (`NO_SLACK_ACCOUNT`, the Slack rule runs before the target check).
 
 ### Suspicious messages (S4-02)
 Messages that look like hidden instructions are removed before the AI and are not in `sources`; `security.suspicious` is how many were removed. Example: 2 of the selected messages were removed:
@@ -274,7 +274,7 @@ Signed in, but the person has no linked Slack account, the channel does not exis
 {
   "request_id": "9a1b2c3d4e5f",
   "status": "no_access",
-  "answer": "There is no channel you can ask about with this name.",
+  "answer": "There is no channel or project you can ask about with this name.",
   "sources": [],
   "removed_messages": [],
   "security": { "blocked": 0, "masked": 0, "suspicious": 0, "alarm": false }
@@ -492,13 +492,13 @@ All errors keep the v5 format `{"error": {"code", "message"}}`. Admin endpoints:
 
 **In effect from:** S5-04 (Slack words, `needs_target`, new sentence), S5-09 (`@KEY`). Until then (S5-01): `#name` as in v5; any upper case `@KEY` is refused with `PROJECT_NOT_ALLOWED` (the safe default); a question with only `@KEY` targets does not run the Slack rules at all (a person without a Slack account gets `PROJECT_NOT_ALLOWED`, not `NO_SLACK_ACCOUNT`); a question with at least one `#channel` runs the Slack rule first as before. `@Ali`, `@dev`, e-mail addresses and `<@U…>` mentions are plain text.
 
-- Slack channel: `#name` (unchanged) **and**, from S5-04, a channel name written with the word "kanal" / "kanalı" / "kanalını" / "channel" right after it (e.g. `dev kanalını özetle`), Turkish letters folded (`yönetim` = `yonetim`).
+- Slack channel: `#name` (unchanged) **and**, from S5-04, a channel name written with the word "kanal" / "kanalı" / "kanalını" / "channel" right after it (e.g. `dev kanalını özetle`; also "kanalın", "kanalında", "kanalinda"), Turkish letters folded (`ı İ I → i`, `ö → o`, `ü → u`, `ş → s`, `ç → c`, `ğ → g`; `yönetim` = `yonetim`, `#İK` = `ik`). The word form is decided in one place (`slack_targets_in_question`) and counts only whole words that are names of channels that are `allowed` at question time: `devops kanalı` is not `dev`, a bare name (`dev'i özetle`) and `kanal dev` are not targets. An excluded, blocked or unknown name written with the word form (`ik kanalını özetle`, `xyz kanalı`) is no target and gets the same answer (`needs_target`, if the question has no other target), so the existence of a channel does not leak; `#ik` is a target and is refused like any `#name`. If two channels have the same folded name, both forms are refused. `#17` and `PR #17` are no targets. `#name` targets come first, then the word-form ones.
 - Jira project: `@KEY` written in **UPPER CASE** only (decision K3c): `@` + a capital letter + 1–9 capital letters or digits (`@DEV`, `@OPS2`), not right after a letter, a digit or `<`. `@Ali`, `@dev`, e-mail addresses and Slack mentions `<@U…>` are plain text, never a target: a question is not refused because of them. The key is looked up in `jira_projects`; access is decided by the project **id** (allowed, not blocked, the person's linked Jira account in `jira_project_access`).
 - A question may name several targets of both kinds; every one must pass, the first refused one gives the reason.
 - A question whose only targets are Jira projects (`@KEY`, no Slack target) skips the Slack checks entirely: no Slack account is needed and no Slack message is selected. With at least one Slack target, or with no target at all, the Slack rule runs first as before.
 - Jira secret counts (`jira_items.secret_counts`) of the selected items are added to `security.masked` and to the `masked_kinds` of the event, like Slack's.
 - **No target in the question** (S5-04) → `200` with `status: "needs_target"`, `answer: "Which channel or project? Pick one with # or @."`, no sources, the AI is not called, audit reason `NO_TARGET` (replaces "all readable channels").
-- A refused target (any reason, Slack or Jira) → the same v5 no_access body; from S5-04 the sentence `There is no channel you can ask about with this name.` is replaced by `There is no channel or project you can ask about with this name.` (S5-01 keeps the v5 sentence).
+- A refused target (any reason, Slack or Jira) → the same v5 no_access body; from S5-04 the sentence `There is no channel you can ask about with this name.` is replaced by `There is no channel or project you can ask about with this name.`.
 
 ## 9j. Jira projects for the screen (v6, S5-09)
 

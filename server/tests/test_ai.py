@@ -126,7 +126,7 @@ def test_gemini_does_not_leak_key_on_error_and_timeout(monkeypatch, client_as):
     assert secret not in str(exc_info.value)
 
     # API contract: on timeout the server must return 504 and TIMEOUT
-    r_504 = client.post("/api/ask", json={"question": "test question"})
+    r_504 = client.post("/api/ask", json={"question": "test question #dev"})
     assert r_504.status_code == 504
     body_504 = r_504.json()
     assert body_504["error"]["code"] == "TIMEOUT"
@@ -140,7 +140,7 @@ def test_gemini_does_not_leak_key_on_error_and_timeout(monkeypatch, client_as):
             return ErrorResponse()
 
     monkeypatch.setattr(httpx, "Client", ServerErrorClient)
-    r_502 = client.post("/api/ask", json={"question": "test question"})
+    r_502 = client.post("/api/ask", json={"question": "test question #dev"})
     assert r_502.status_code == 502
     body_502 = r_502.json()
     assert body_502["error"]["code"] == "PROVIDER_ERROR"

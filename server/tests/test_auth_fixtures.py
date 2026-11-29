@@ -158,8 +158,9 @@ def test_channels_sent_to_ai_one_channel(sent_to_ai, client_as):
     assert channels_sent_to_ai(sent_to_ai) == [{"dev"}]
 
 
-def test_channels_sent_to_ai_no_channel_name(sent_to_ai, client_as):
-    _ask(client_as, "geçen hafta neler oldu?", "ayse")
+def test_channels_sent_to_ai_three_named_channels(sent_to_ai, client_as):
+    # S5-04: the three channels are named (was: no channel name, all channels of Ayşe).
+    _ask(client_as, "geçen hafta neler oldu? #dev #genel #yonetim", "ayse")
     assert channels_sent_to_ai(sent_to_ai) == [{"dev", "genel", "yonetim"}]
 
 

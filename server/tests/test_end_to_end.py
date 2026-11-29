@@ -105,9 +105,10 @@ def test_summarize_dev_ai_called_once_and_only_dev(sent):
         assert text not in sent[0]
 
 
-def test_no_channel_name_only_allowed_channels(sent, ayse_asks):
+def test_named_channels_only_allowed_channels(sent, ayse_asks):
+    # S5-04: the three channels are named (was: no channel name, all allowed channels).
     _add_excluded_channel()
-    r = _ask("geçen hafta neler oldu?")
+    r = _ask("geçen hafta neler oldu? #dev #genel #yonetim")
     assert r.status_code == 200
     assert r.json()["status"] == "ok"
     channels = LINE_START.findall(sent[0])
@@ -116,12 +117,16 @@ def test_no_channel_name_only_allowed_channels(sent, ayse_asks):
     assert "TEST - excluded message" not in sent[0]
 
 
-def test_pr_number_does_not_get_no_access_goes_to_all_allowed_channels(sent, ayse_asks):
+def test_pr_number_is_no_channel_so_the_question_asks_which_one(sent, ayse_asks):
+    # S5-04 (was: no_access-free, goes to all allowed channels): "#17" is no target, so the answer is needs_target.
     r = _ask("PR #17 ne durumda?")
     assert r.status_code == 200
-    assert r.json()["status"] == "ok"
-    assert ai.fake_call_count() == 1
-    assert set(LINE_START.findall(sent[0])) == {"dev", "genel", "yonetim"}
+    body = r.json()
+    assert body["status"] == "needs_target"
+    assert body["answer"] == gateway.NEEDS_TARGET_ANSWER
+    assert body["sources"] == []
+    assert ai.fake_call_count() == 0
+    assert sent == []
 
 
 @pytest.mark.parametrize("question", ["#ik'i özetle", "#bugs neler var", "#dev ve #ik"])
@@ -159,7 +164,7 @@ def test_blocked_id_no_access_even_if_table_says_allowed(sent, ayse_asks):
     assert ai.fake_call_count() == 0
     assert sent == []
     assert _call_rows() == []
-    r = _ask("geçen hafta neler oldu?")
+    r = _ask("geçen hafta neler oldu? #dev #genel #yonetim")  # S5-04: the channels are named
     assert r.json()["status"] == "ok"
     assert set(LINE_START.findall(sent[0])) == {"dev", "genel", "yonetim"}
     assert "TEST - ik message" not in sent[0]
@@ -169,9 +174,10 @@ def test_old_name_settings_logged_once(sent, monkeypatch, caplog):
     monkeypatch.setattr(settings, "ALLOWED_CHANNELS", ["genel", "dev", "yonetim"])
     with caplog.at_level(logging.WARNING, logger="agentstack"):
         first = _ask("#dev'i özetle")
-        second = _ask("geçen hafta neler oldu?")
+        second = _ask("geçen hafta neler oldu? #genel")  # S5-04: a target is needed (was: no channel name)
     assert first.json()["status"] == "no_access"
-    assert second.json()["answer"] == gateway.NO_MESSAGES_ANSWER
+    assert second.json()["status"] == "no_access"  # old-name settings open no channel (was: no messages)
+    assert second.json()["answer"] == gateway.NO_ACCESS_ANSWER
     assert ai.fake_call_count() == 0
     assert sent == []
     warnings = [r.getMessage() for r in caplog.records if "now takes channel IDs" in r.getMessage()]

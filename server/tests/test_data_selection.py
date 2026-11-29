@@ -43,15 +43,16 @@ def test_hashed_channel_name_with_turkish_suffix_is_recognized(question, expecte
 
 
 @pytest.mark.parametrize("question", ["genel olarak neler oldu", "yonetim hakkında", "dev bir sorun var"])
-def test_channel_name_without_hash_not_recognized_goes_to_all_allowed_channels(question):
+def test_channel_name_without_hash_not_recognized_is_no_target(question):
+    # S5-04 (was: goes to all allowed channels): a bare name is no target and a question without a target reads nothing.
     assert channels_in_question(question) == []
-    assert find_target_channels(question, CHANNELS) == ("ok", [DEV, GENEL, YONETIM])
+    assert find_target_channels(question, CHANNELS) == ("no_target", [])
 
 
 @pytest.mark.parametrize("question", ["PR #17 ne durumda", "#1 öncelik ne?", "#17'yi kim aldı"])
 def test_digits_only_hash_is_not_a_channel_name(question):
     assert channels_in_question(question) == []
-    assert find_target_channels(question, CHANNELS) == ("ok", [DEV, GENEL, YONETIM])
+    assert find_target_channels(question, CHANNELS) == ("no_target", [])  # S5-04 (was: all allowed channels)
 
 
 def test_multiple_channel_names_all_in_order():
@@ -63,7 +64,7 @@ def test_target_channel_decision():
     assert find_target_channels("#dev", []) == ("no_slack_data", [])
     for question in ("#bugs neler var", "#ik'i özetle", "#old kanalı", "#dev ve #ik"):
         assert find_target_channels(question, CHANNELS) == ("channel_not_allowed", [])
-    assert find_target_channels("neler oldu?", CHANNELS) == ("ok", [DEV, GENEL, YONETIM])
+    assert find_target_channels("neler oldu?", CHANNELS) == ("no_target", [])  # S5-04 (was: all allowed channels)
 
 
 def test_author_name_order():
@@ -93,9 +94,12 @@ def test_dev_selection_only_dev_oldest_to_newest(seeded):
     assert not any("<@U" in m.text for m in selection.messages)
 
 
-def test_no_name_only_allowed_channels(seeded):
+def test_no_name_reads_nothing_and_named_channels_only_allowed_channels(seeded):
     _add_excluded_channel(seeded)
-    selection = select_messages(seeded, "geçen hafta neler oldu?", readable_channel_ids=EVERY_CHANNEL)
+    # S5-04: without a target nothing is read (was: all allowed channels).
+    assert select_messages(seeded, "geçen hafta neler oldu?", readable_channel_ids=EVERY_CHANNEL).result == "no_target"
+    question = "geçen hafta neler oldu? #dev #genel #yonetim"
+    selection = select_messages(seeded, question, readable_channel_ids=EVERY_CHANNEL)
     assert selection.result == "ok"
     assert len(selection.messages) == 39
     assert {m.channel for m in selection.messages} == {"dev", "genel", "yonetim"}
@@ -166,7 +170,7 @@ def test_question_time_blocklist_wins(seeded):
     }
     selection = select_messages(seeded, "#dev'i özetle", **lists)
     assert (selection.result, selection.messages) == ("channel_not_allowed", [])
-    selection = select_messages(seeded, "geçen hafta neler oldu?", **lists)
+    selection = select_messages(seeded, "#genel ve #yonetim", **lists)  # S5-04: a target is needed (was: no name)
     assert selection.result == "ok"
     assert {m.channel for m in selection.messages} == {"genel", "yonetim"}
 

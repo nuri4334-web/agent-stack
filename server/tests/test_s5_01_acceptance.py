@@ -301,13 +301,15 @@ def test_k4_slack_channel_question_unchanged_and_sources_are_slack(client_as):
     assert all(src["source"] == "slack" for src in body["sources"])
 
 
-def test_k4_no_target_question_unchanged(client_as):
-    """Today: a question without a channel reads every channel the person may read. S5-04 changes this on purpose."""
+def test_k4_no_target_question_now_needs_target(client_as, sent_to_ai):
+    """S5-04 changed this on purpose (decision K2): a question without a channel used to read every channel the person
+    may read; now the answer asks which channel or project, and nothing is read or sent to the AI."""
     body = s.ask(client_as("ali"), "bu hafta ne konuşuldu?").json()
-    assert body["status"] == "ok"
-    channels = {src["channel"] for src in body["sources"]}
-    assert channels and channels <= {"dev", "genel"}
-    assert all(src["source"] == "slack" for src in body["sources"])
+    assert body["status"] == "needs_target"
+    assert body["answer"] == "Which channel or project? Pick one with # or @."
+    assert body["sources"] == [] and body["removed_messages"] == []
+    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
+    assert sent_to_ai == []
 
 
 def test_k4_status_values_in_the_contract():

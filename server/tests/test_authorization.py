@@ -22,6 +22,10 @@ ASK = "/api/ask"
 DEV, GENEL, YONETIM = "C0C83M051QD", "C0C8ATRM073", "C0CB44VUCF2"
 ALI_SLACK = FIXTURE_ACCOUNTS["ali"].slack_user_id
 QUESTION_NO_CHANNEL = "geçen hafta neler oldu?"
+# S5-04: a question must name its channels. These are the old no-channel questions with the targets written out
+# (Ali: his two channels; Ayşe: all three).
+QUESTION_ALI = "geçen hafta neler oldu? #dev #genel"
+QUESTION_ALL = "geçen hafta neler oldu? #dev #genel #yonetim"
 SOURCE_ID = re.compile(r"[CG][A-Z0-9_]+:[0-9]{10}\.[0-9]{6}")
 
 
@@ -112,8 +116,8 @@ def test_ayse_yonetim_gets_answer_and_yonetim_sources(fixture_accounts, sent_to_
     assert [row[3] for row in _steps()] == [None] + [YONETIM] * 6
 
 
-def test_ali_question_without_channel_gets_no_yonetim(fixture_accounts, sent_to_ai):
-    answer = _ask("ali", QUESTION_NO_CHANNEL)
+def test_ali_question_naming_his_channels_gets_no_yonetim(fixture_accounts, sent_to_ai):
+    answer = _ask("ali", QUESTION_ALI)
     assert answer.status == "ok"
     assert {s.channel for s in answer.sources} == {"dev", "genel"}
     assert len(answer.sources) == 31
@@ -122,8 +126,8 @@ def test_ali_question_without_channel_gets_no_yonetim(fixture_accounts, sent_to_
         assert text not in sent_to_ai[0]
 
 
-def test_ayse_question_without_channel_gets_all_three(fixture_accounts, sent_to_ai):
-    answer = _ask("ayse", QUESTION_NO_CHANNEL)
+def test_ayse_question_naming_all_three_gets_all_three(fixture_accounts, sent_to_ai):
+    answer = _ask("ayse", QUESTION_ALL)
     assert {s.channel for s in answer.sources} == {"dev", "genel", "yonetim"}
     assert len(answer.sources) == 37
 
@@ -152,7 +156,7 @@ def test_ik_is_refused_for_everyone(fixture_accounts, sent_to_ai, username):
 def test_ik_is_never_read_even_with_a_stale_allowed_row_and_a_membership(fixture_accounts, sent_to_ai):
     _add_ik(member=ALI_SLACK)
     _assert_refused(_ask("ali", "#ik'i özetle"), sent_to_ai, "CHANNEL_NOT_ALLOWED", "C_IK")
-    answer = _ask("ali", QUESTION_NO_CHANNEL)
+    answer = _ask("ali", QUESTION_ALI)
     assert {s.channel for s in answer.sources} == {"dev", "genel"}
     assert "TEST - ik message" not in sent_to_ai[0]
 
@@ -173,7 +177,7 @@ def test_every_refusal_has_the_same_body(client_as, sent_to_ai):
         body = r.json()
         assert body.pop("request_id")
         assert body == {
-            "status": "no_access", "answer": "There is no channel you can ask about with this name.", "sources": [],
+            "status": "no_access", "answer": "There is no channel or project you can ask about with this name.", "sources": [],
             "removed_messages": [],  # new field, always [] in no_access (UI branch, 29 Nov)
             "security": {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False},
         }
@@ -216,13 +220,13 @@ def test_same_name_two_rows_is_refused(fixture_accounts, sent_to_ai):
     _assert_refused(_ask("ali", "#dev'i özetle"), sent_to_ai, "CHANNEL_NOT_ALLOWED")
 
 
-def test_question_without_channel_reads_at_most_50_of_own_channels(fixture_accounts, sent_to_ai):
+def test_question_naming_own_channels_reads_at_most_50(fixture_accounts, sent_to_ai):
     for number in range(1, 61):
         _add_message(DEV, number, f"TEST - dev {number}")
     # Newer than all of them, but not a channel of Ali: must not push his messages out or reach the AI.
     for number in range(100, 110):
         _add_message(YONETIM, number, f"TEST - yonetim {number}")
-    answer = _ask("ali", QUESTION_NO_CHANNEL)
+    answer = _ask("ali", QUESTION_ALI)
     assert [s.text for s in answer.sources] == [f"TEST - dev {number}" for number in range(11, 61)]
     assert "TEST - yonetim" not in sent_to_ai[0]
 
@@ -244,7 +248,7 @@ def test_sources_are_the_messages_sent_to_the_ai_in_the_same_order(fixture_accou
             vaults.append(self)
 
     monkeypatch.setattr(gateway, "Vault", SpyVault)
-    answer = _ask("ali", QUESTION_NO_CHANNEL)
+    answer = _ask("ali", QUESTION_ALI)
     assert len(vaults) == 1
     data = vaults[0].restore(sent_to_ai[0])
     assert data.endswith("\n".join(_line(s) for s in answer.sources))
@@ -252,7 +256,7 @@ def test_sources_are_the_messages_sent_to_the_ai_in_the_same_order(fixture_accou
 
 
 def test_source_ids_are_unique_and_match_the_messages(fixture_accounts, sent_to_ai):
-    answer = _ask("ayse", QUESTION_NO_CHANNEL)
+    answer = _ask("ayse", QUESTION_ALL)
     ids = [s.id for s in answer.sources]
     assert len(set(ids)) == 37
     assert all(SOURCE_ID.fullmatch(i) for i in ids)
@@ -274,7 +278,7 @@ def test_source_id_is_not_sent_to_the_ai(fixture_accounts, sent_to_ai):
 
 
 def test_source_time_is_utc(fixture_accounts, sent_to_ai):
-    answer = _ask("ayse", QUESTION_NO_CHANNEL)
+    answer = _ask("ayse", QUESTION_ALL)
     assert len(answer.sources) == 37
     assert all(s.time.endswith("+00:00") for s in answer.sources)
 
@@ -314,7 +318,7 @@ def test_step_refusing_after_ai_leaves_sources_empty(fixture_accounts, sent_to_a
 def test_blocked_at_question_time_is_not_read_with_a_membership(fixture_accounts, sent_to_ai, monkeypatch):
     monkeypatch.setattr(settings, "BLOCKED_CHANNELS", [DEV])
     _assert_refused(_ask("ali", "#dev'i özetle"), sent_to_ai, "CHANNEL_NOT_ALLOWED", DEV)
-    answer = _ask("ali", QUESTION_NO_CHANNEL)
+    answer = _ask("ali", "geçen hafta neler oldu? #genel")
     assert {s.channel for s in answer.sources} == {"genel"}
 
 
@@ -322,7 +326,7 @@ def test_removed_from_allow_list_is_not_read(fixture_accounts, sent_to_ai, monke
     monkeypatch.setattr(settings, "ALLOWED_CHANNELS", [GENEL, YONETIM])
     assert _query("SELECT status FROM channels WHERE slack_id = ?", (DEV,)) == [("allowed",)]
     _assert_refused(_ask("ali", "#dev'i özetle"), sent_to_ai, "CHANNEL_NOT_ALLOWED", DEV)
-    answer = _ask("ali", QUESTION_NO_CHANNEL)
+    answer = _ask("ali", "geçen hafta neler oldu? #genel")
     assert {s.channel for s in answer.sources} == {"genel"}
 
 
@@ -388,7 +392,7 @@ def seeded():
 
 
 def test_select_messages_reads_only_readable_channels(seeded):
-    selection = select_messages(seeded, QUESTION_NO_CHANNEL, readable_channel_ids=[GENEL])
+    selection = select_messages(seeded, QUESTION_ALI, readable_channel_ids=[GENEL])
     assert {m.channel for m in selection.messages} == {"genel"}
 
 
@@ -470,14 +474,15 @@ def test_linked_without_memberships_named_channel(fixture_accounts, sent_to_ai):
 
 
 def test_linked_without_memberships_no_channel_name(fixture_accounts, sent_to_ai):
+    # S5-04 (was: "ok" + "No messages were found", NO_MESSAGES): a question without a target asks which one.
     answer = gateway.handle_question(QUESTION_NO_CHANNEL, _linked_without_memberships())
-    assert (answer.status, answer.answer, answer.sources) == ("ok", gateway.NO_MESSAGES_ANSWER, [])
+    assert (answer.status, answer.answer, answer.sources) == ("needs_target", gateway.NEEDS_TARGET_ANSWER, [])
     assert ai.fake_call_count() == 0
     assert sent_to_ai == []
     assert _steps() == [
         ("identity", "passed", None, None, 0),
         ("authorization", "passed", None, None, 0),
-        ("data_selection", "stopped", "NO_MESSAGES", None, 0),
+        ("data_selection", "stopped", "NO_TARGET", None, 0),
     ]
 
 
@@ -491,15 +496,19 @@ def _empty_slack_tables():
         _write(f"DELETE FROM {table}")
 
 
-@pytest.mark.parametrize("question", ["#dev'i özetle", QUESTION_NO_CHANNEL])
-def test_no_slack_data_for_a_linked_person(fixture_accounts, sent_to_ai, question):
+@pytest.mark.parametrize("question, status, answer_text, code", [
+    ("#dev'i özetle", "ok", gateway.NO_MESSAGES_ANSWER, "NO_SLACK_DATA"),
+    # S5-04 (was NO_SLACK_DATA): the missing target is decided first (decision T6).
+    (QUESTION_NO_CHANNEL, "needs_target", gateway.NEEDS_TARGET_ANSWER, "NO_TARGET"),
+])
+def test_no_slack_data_for_a_linked_person(fixture_accounts, sent_to_ai, question, status, answer_text, code):
     _empty_slack_tables()
     answer = _ask("ali", question)
-    assert (answer.status, answer.answer) == ("ok", gateway.NO_MESSAGES_ANSWER)
+    assert (answer.status, answer.answer) == (status, answer_text)
     assert _steps() == [
         ("identity", "passed", None, None, 0),
         ("authorization", "passed", None, None, 0),
-        ("data_selection", "stopped", "NO_SLACK_DATA", None, 0),
+        ("data_selection", "stopped", code, None, 0),
     ]
 
 

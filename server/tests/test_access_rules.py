@@ -33,16 +33,18 @@ def test_empty_table_passes_with_no_channels(question):
     assert _decide(question, channels=[]) == AccessDecision()
 
 
-def test_no_name_gives_allowed_channels_of_the_member():
-    assert _decide("geçen hafta neler oldu?") == AccessDecision(channel_ids=("C_DEV", "C_GENEL"))
+def test_no_name_gives_no_channel_even_to_a_member():
+    # S5-04 (was: all allowed channels of the member): without a target nothing is readable.
+    assert _decide("geçen hafta neler oldu?") == AccessDecision(channel_ids=())
 
 
-def test_no_name_never_gives_a_channel_that_is_not_allowed():
-    assert _decide("neler oldu?", EVERYWHERE).channel_ids == ("C_DEV", "C_GENEL", "C_YON", "C_OLD1", "C_OLD2")
+def test_no_name_never_gives_any_channel():
+    # S5-04 (was: every allowed channel): not even a member of everything reads a channel without naming one.
+    assert _decide("neler oldu?", EVERYWHERE).channel_ids == ()
 
 
 def test_digits_only_hash_is_not_a_channel_name():
-    assert _decide("PR #17 ne durumda?") == AccessDecision(channel_ids=("C_DEV", "C_GENEL"))
+    assert _decide("PR #17 ne durumda?") == AccessDecision(channel_ids=())
 
 
 @pytest.mark.parametrize("question", ["#bugs neler var", "#ik'i özetle", "#yok neler var"])
@@ -86,7 +88,8 @@ def test_no_membership_and_a_name_is_not_member():
 
 
 @pytest.mark.parametrize("question", [
-    "#dev", "#DEV özet", "#genel ve #dev", "#dev ve yine #dev", "neler oldu?", "#ik", "#bugs", "#old", "#dev ve #ik",
+    "#dev", "#DEV özet", "#genel ve #dev", "#dev ve yine #dev", "neler oldu? #dev", "#ik", "#bugs", "#old", "#dev ve #ik",
+    "dev kanalını özetle", "Yönetim kanalı", "ik kanalı #dev",
 ])
 def test_same_channel_rule_as_find_target_channels_for_a_member_of_everything(question):
     result, targets = find_target_channels(question, CHANNELS)
@@ -97,3 +100,10 @@ def test_same_channel_rule_as_find_target_channels_for_a_member_of_everything(qu
 
 def test_source_id_keeps_ts_as_it_is():
     assert source_id("C0C83M051QD", "1792665328.994100") == "C0C83M051QD:1792665328.994100"
+
+
+@pytest.mark.parametrize("question", ["neler oldu?", "PR #17 ne durumda?", "xyz kanalı", "ik kanalını özetle", "bugs kanalı"])
+def test_no_target_is_no_target_for_both_rules(question):
+    # S5-04: the word form knows only allowed names, so excluded, blocked and unknown names are no target.
+    assert find_target_channels(question, CHANNELS) == ("no_target", [])
+    assert _decide(question, EVERYWHERE) == AccessDecision()

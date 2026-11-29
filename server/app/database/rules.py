@@ -3,6 +3,7 @@
 A channel is decided by its Slack channel id only; its name never allows it (a name can be changed in Slack).
 """
 import re
+import unicodedata
 from collections.abc import Iterable
 from typing import Literal
 
@@ -16,9 +17,22 @@ BLOCKED = "blocked"
 CHANNEL_ID_PATTERN = re.compile(r"[CG][A-Z0-9_]+")
 
 
+# Turkish letters are folded to their plain Latin letter (S5-04). The capital dotted I and the dotless i are mapped
+# BEFORE lower(), because "İ".lower() leaves a combining dot behind.
+_TURKISH_FOLD = str.maketrans("İIıÖöÜüŞşÇçĞğ", "iiioouussccgg")
+
+
+def fold_text(text: str) -> str:
+    """Lower case with Turkish letters folded (ı İ I -> i, ö -> o, ü -> u, ş -> s, ç -> c, ğ -> g). One character in, one out."""
+    return unicodedata.normalize("NFC", text).translate(_TURKISH_FOLD).lower()
+
+
 def normalize_channel_name(name: str) -> str:
-    """Strips spaces and the leading '#', converts to lower case (" #Dev " -> "dev"). Only for "#name" in a question."""
-    return name.strip().lstrip("#").strip().lower()
+    """Strips spaces and the leading '#', folds Turkish letters, lower case (" #Yönetim " -> "yonetim").
+
+    Used for "#name" and "name kanalı" in a question and for the names of the channels in the table, so both sides agree.
+    """
+    return fold_text(name.strip().lstrip("#").strip()).strip()
 
 
 def is_channel_id(value: object) -> bool:

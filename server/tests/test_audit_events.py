@@ -116,8 +116,9 @@ def test_event_time_is_the_given_time_in_utc_and_counts_stay_zero(fixture_accoun
         assert counts == ([0, 0, 0, 0, 36, 2] if step == "sanitization" else [0] * 6)
 
 
-def test_question_without_channel_name_has_no_channel(fixture_accounts, sent_to_ai):
-    gateway.handle_question("geçen hafta neler oldu?", TEST_PERSON)
+def test_question_naming_two_channels_has_no_single_channel(fixture_accounts, sent_to_ai):
+    # S5-04: a question needs a target (was: no channel name at all); the events still carry no channel here.
+    gateway.handle_question("geçen hafta neler oldu? #dev #genel", TEST_PERSON)
     rows = _steps()
     assert len(rows) == 7
     assert {row[3] for row in rows} == {None}

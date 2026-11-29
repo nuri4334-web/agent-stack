@@ -4,17 +4,20 @@ from collections.abc import Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, TypeVar
 
-from ..database.rules import ALLOWED, normalize_channel_name
+from ..database.rules import ALLOWED, fold_text, normalize_channel_name
 
 # Maximum number of messages that can go to the AI in one request (in total, not per channel).
 MESSAGE_LIMIT = 50
 
 # "#name": the name goes on with letters, digits, "_" or "-"; it stops at an apostrophe ("#dev'i" -> "dev").
 _CHANNEL_PATTERN = re.compile(r"#([\w-]+)")
+# "<name> kanalı" / "<name> channel" (S5-04), written on the question after Turkish folding (ı -> i): the word right after
+# a whole name. "kanalın", "kanalında" and "kanalinda" all fold to the forms below.
+_CHANNEL_WORD = re.compile(r"(?<![\w-])([\w-]+)\s+(?:kanal|kanali|kanalin|kanalini|kanalinda|channel)(?![\w-])")
 _USER_MENTION = re.compile(r"<@([UW][A-Z0-9]+)(?:\|[^>]*)?>")
 _CHANNEL_MENTION = re.compile(r"<#(C[A-Z0-9]+)(?:\|[^>]*)?>")
 
-TargetResult = Literal["ok", "no_slack_data", "channel_not_allowed"]
+TargetResult = Literal["ok", "no_slack_data", "channel_not_allowed", "no_target"]
 
 T = TypeVar("T")
 
@@ -39,6 +42,34 @@ def channels_in_question(question: str) -> list[str]:
     return names
 
 
+def channel_words_in_question(question: str, known_names: Collection[str]) -> list[str]:
+    """Known channel names written right before "kanal", "kanalı", "kanalın", "kanalını", "kanalında" or "channel".
+
+    Case and Turkish letters do not matter; the name must be a whole word ("devops kanalı" is not "dev"). Only names in
+    `known_names` count; the result is folded, in first-seen order, without repeats. A bare name ("dev'i özetle") and
+    "kanal dev" are not recognized, and neither is a name made only of digits.
+    """
+    known = {normalize_channel_name(name) for name in known_names}
+    names: list[str] = []
+    for match in _CHANNEL_WORD.finditer(fold_text(question)):
+        name = match.group(1)
+        if name in known and not name.isdigit() and name not in names:
+            names.append(name)
+    return names
+
+
+def slack_targets_in_question(question: str, channels: Sequence[tuple[str, str, str]]) -> list[str]:
+    """The ONE decision of which Slack channels a question names (S5-04): "#name" first, then "name kanalı".
+
+    The word form knows only names of channels whose question-time status is "allowed": an excluded, blocked or unknown
+    name is no target, so "ik kanalı" and "xyz kanalı" get the same answer. `channels`: (slack_id, name, status) rows.
+    Used by the gate (Jira-only decision), the access rule, the selection and the audit channel.
+    """
+    names = channels_in_question(question)
+    known = [name for _, name, status in channels if status == ALLOWED]
+    return names + [word for word in channel_words_in_question(question, known) if word not in names]
+
+
 def _rows_by_name(channels: Sequence[tuple[str, str, str]]) -> dict[str, list[tuple[str, str]]]:
     by_name: dict[str, list[tuple[str, str]]] = {}
     for slack_id, name, status in channels:
@@ -61,13 +92,13 @@ def find_target_channels(
 
     "no_slack_data" if the channels table is empty. If the question names channels, each name must belong to exactly
     one row and that row must be "allowed"; if even one is not (unknown, more than one row with the name, not allowed),
-    "channel_not_allowed" and an empty list. If no name is given, all allowed channels.
+    "channel_not_allowed" and an empty list. If no name is given: "no_target" (no more "all allowed channels", S5-04).
     """
     if not channels:
         return "no_slack_data", []
-    names = channels_in_question(question)
+    names = slack_targets_in_question(question, channels)
     if not names:
-        return "ok", [slack_id for slack_id, _, status in channels if status == ALLOWED]
+        return "no_target", []
     by_name = _rows_by_name(channels)
     targets = []
     for name in names:
@@ -90,16 +121,15 @@ def decide_access(
     A channel must be allowed and the person's Slack account must be a member of it; the role is not an input, so it
     never gives access. If the question names channels, the first refused name gives the reason and refuses them all.
     An empty table passes with no channels, so "no Slack data" stays the decision of data selection.
+    With no target at all the decision passes with no channel too (the person must still have a Slack account).
     """
     if not slack_linked:
         return AccessDecision("NO_SLACK_ACCOUNT")
     if not channels:
         return AccessDecision()
-    names = channels_in_question(question)
+    names = slack_targets_in_question(question, channels)
     if not names:
-        return AccessDecision(channel_ids=tuple(
-            slack_id for slack_id, _, status in channels if status == ALLOWED and slack_id in member_channel_ids
-        ))
+        return AccessDecision()  # no target: no channel is read; data selection answers "needs_target" (S5-04)
     by_name = _rows_by_name(channels)
     targets = []
     for name in names:
@@ -140,7 +170,7 @@ def named_channel_id(question: str, channels: Sequence[tuple[str, str, str]]) ->
 
     None if the question names no channel or more than one, or if the name is not exactly one row of `channels`.
     """
-    names = channels_in_question(question)
+    names = slack_targets_in_question(question, channels)
     if len(names) != 1:
         return None
     rows = [slack_id for slack_id, name, _ in channels if normalize_channel_name(name) == names[0]]

@@ -5,7 +5,7 @@ The implementer does not change this file.
 
 K1  docs/api-contract.md v5: section 2 rows in English, S4-02 / S4-03 / S4-10 rows in section 0, version note.
 K2  503 SECURITY_CHECK_UNAVAILABLE in the error table; SECURITY_CHECK_UNAVAILABLE (sanitization) in the reason codes.
-K3  no_access answer = "There is no channel you can ask about with this name."; Ali #yonetim / #ik / #yok: same body.
+K3  no_access answer = "There is no channel or project you can ask about with this name."; Ali #yonetim / #ik / #yok: same body.
 K4  fake_detector runs in every test by itself: warm_up() -> True, detect() decides by the rule layer only.
 K5  detector_unavailable: warm_up() -> False, detect() -> suspicious=True.
 K6  Old tests pass (checked in the final audit); the old no_access text is gone from the server code.
@@ -28,7 +28,7 @@ SERVER = Path(__file__).resolve().parents[1]
 CONTRACT = SERVER.parent / "docs" / "api-contract.md"
 ASK = "/api/ask"
 
-NEW_NO_ACCESS = "There is no channel you can ask about with this name."
+NEW_NO_ACCESS = "There is no channel or project you can ask about with this name."
 OLD_NO_ACCESS = "You don't have access to this information."
 UNAVAILABLE_MESSAGE = "The security check is not available right now. Please tell the administrator."
 REMOVED_WARNING = "were removed for security reasons."

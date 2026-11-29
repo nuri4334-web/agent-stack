@@ -328,6 +328,14 @@ Identity comes only from the server session: `POST /api/auth/login` sets the `ag
 Try it in `http://localhost:8000/docs`: `POST /api/auth/login` → Try it out → your user name and password; the browser
 keeps the cookie for the next requests.
 
+## Which channel a question means (S5-04)
+
+A question names its target with `#dev`, with the word form `dev kanalını özetle` (also `dev channel`), or with `@KEY` for
+a Jira project. Case and Turkish letters do not matter (`Yönetim kanalı` = `#yonetim`). The word form knows only allowed
+channels: `ik kanalını özetle` and `xyz kanalı` are no target and get the same answer. A question with no target at all is
+not answered from "all channels" any more: the answer asks `Which channel or project? Pick one with # or @.` and the AI is
+not called. A bare name (`dev'i özetle`) is not a target.
+
 ## Who can read what
 
 A person reads only channels that are allowed and that their linked Slack account is a member of; the role gives no

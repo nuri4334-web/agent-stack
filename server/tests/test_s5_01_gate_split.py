@@ -11,7 +11,7 @@ from tests import fake_jira
 from tests.auth_clients import TEST_PERSON
 
 ASK = "/api/ask"
-SLACK_ONLY_NO_ACCESS = "There is no channel you can ask about with this name."
+SLACK_ONLY_NO_ACCESS = "There is no channel or project you can ask about with this name."
 
 
 def _query(sql, params=()):
@@ -108,7 +108,9 @@ def test_k3c_a_name_or_a_lower_case_word_after_at_is_plain_text(client_as, sent_
 
 def test_k3c_a_lower_case_at_word_alone_does_not_refuse_the_question(client_as, sent_to_ai):
     body = _ask(client_as("ali"), "@dev ne yazmış?")
-    assert body["status"] == "ok"  # no target at all: the Slack rule runs as today (S5-04 changes this)
+    # No target at all: not refused (no "@dev" project), but S5-04 asks which one (was: the Slack rule read all channels).
+    assert body["status"] == "needs_target"
+    assert body["sources"] == [] and sent_to_ai == []
 
 
 # --- K4: Slack questions are unchanged
@@ -121,8 +123,9 @@ def test_k4_a_channel_question_is_as_before_with_source_slack(client_as, sent_to
     assert body["security"] == {"blocked": 0, "masked": 7, "suspicious": 2, "alarm": False}
 
 
-def test_k4_a_question_without_a_channel_is_as_before(client_as, sent_to_ai):
-    body = _ask(client_as("ali"), "geçen hafta neler oldu?")
+def test_k4_a_question_with_named_channels_is_as_before(client_as, sent_to_ai):
+    # S5-04: the channels are named (was: no channel at all, which now asks for a target).
+    body = _ask(client_as("ali"), "geçen hafta neler oldu? #dev #genel")
     assert body["status"] == "ok" and body["sources"]
     assert {source["source"] for source in body["sources"]} == {"slack"}
 
@@ -145,9 +148,12 @@ def test_needs_target_answer_without_sources_and_without_the_ai(client_as, sent_
     assert _events(response.request_id)[-1] == ("authorization", "stopped", "NO_TARGET")
 
 
-def test_no_normal_question_produces_needs_target(client_as, sent_to_ai):
-    for question in ["#dev'i özetle", "geçen hafta neler oldu?", "@DEV'i özetle", "merhaba"]:
+def test_only_a_question_without_a_target_produces_needs_target(client_as, sent_to_ai):
+    # S5-04 (was: no normal question produced needs_target): a channel, a "kanalı" word or a project is a target.
+    for question in ["#dev'i özetle", "dev kanalını özetle", "geçen hafta neler oldu? #genel", "@DEV'i özetle"]:
         assert _ask(client_as("ali"), question)["status"] != "needs_target"
+    for question in ["geçen hafta neler oldu?", "merhaba"]:
+        assert _ask(client_as("ali"), question)["status"] == "needs_target"
 
 
 # --- Jira items in the gate (the selection is faked: S5-01 itself selects nothing)
