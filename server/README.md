@@ -311,9 +311,21 @@ A person reads only channels that are allowed and that their linked Slack accoun
 channel access, and an account without a linked Slack account reads nothing. Details:
 [`docs/data-model.md`](../docs/data-model.md) ("Authorization chain").
 
-**Stale access:** memberships come from the last Slack sync. A person removed from a channel in Slack can still see it
-until the next `sync`; automatic sync comes in Stage 5. A channel added to `BLOCKED_CHANNELS` is closed on the next
-question, without a sync.
+**Stale access:** memberships (Slack) and project access (Jira) come from the last sync. The server syncs Slack, then
+Jira, by itself every `SYNC_INTERVAL_MINUTES` minutes (default 5; `0` turns it off), so a person removed from a channel
+or a project loses access **at most `SYNC_INTERVAL_MINUTES` minutes later** (plus the length of the sync itself). An
+admin can start a sync at once with `POST /api/admin/sync` ("Sync now"); `GET /api/admin/sources` shows the last run.
+A channel added to `BLOCKED_CHANNELS` (or a project added to `BLOCKED_JIRA_PROJECTS`) is closed on the next question,
+without a sync.
+
+Automatic sync (S5-11, `app/sync_scheduler.py`):
+- The first run is one interval after the server starts. Without `SLACK_BOT_TOKEN` the Slack step is `skipped`, without
+  the Jira settings the Jira step is `skipped`; every step is one row in `sync_runs` (`trigger` `auto`, `admin` or
+  `command`, `result` `ok`, `error` or `skipped`, and only an error type name, never a message).
+- Only one sync runs at a time (one lock in the process). An automatic run that finds one running is `skipped`;
+  "Sync now" answers `409 SYNC_RUNNING`. This needs the single server process (no `--workers`), like the login limit.
+- A failing step is logged with its error type only; the other step and the next run go on. Questions are answered
+  while a sync runs (it works in a background thread with its own database connection).
 
 ## Audit log
 
