@@ -2,12 +2,21 @@ import { Fragment, useCallback, useEffect, useRef, useState } from 'react';
 import {
   API_URL,
   askQuestion,
+  getAdminAccounts,
+  getAdminAiCalls,
+  getAdminChannels,
+  getAdminDetector,
+  getAdminDetectorScores,
+  getAdminFlagged,
   getAdminEvents,
   getAdminMaskedTexts,
+  getAdminSessions,
+  getAdminSlackSync,
   getChannels,
   getCurrentUser,
   login,
   logout,
+  startAdminSlackSync,
 } from './api';
 import {
   CHANNEL_PICKER_HINT,
@@ -32,29 +41,74 @@ import {
   tokenizeQuestionChannels,
   truncateMaskedText,
 } from './security';
+import {
+  ALARM_EXPLANATION,
+  NO_ACCESS_EXPLANATION,
+  REMOVED_LIST_NOTE,
+  buildVerdict,
+  flaggedFromMaskedTexts,
+  formatKindCounts,
+  normalizeFlagged,
+  removedMessagesOf,
+  sourcesNote,
+  stepLabel,
+  suspiciousExplanation,
+  wasAiCalled,
+} from './explain';
+import {
+  ErrorExplanation,
+  HowItWorks,
+  MaskedText,
+  ReasonNote,
+  RequestExplanation,
+  SafetyJourney,
+  SafetyJourneyWaiting,
+  SecurityChecklist,
+  VerdictCard,
+} from './SecurityExplain';
+import {
+  AdminSidebar,
+  AiUsageTab,
+  ChannelsTab,
+  DetectorTab,
+  FlaggedTab,
+  OverviewTab,
+  PeopleTab,
+  RequestDetail,
+  ResourceState,
+  SyncTab,
+} from './AdminViews';
+import Icon from './Icon';
+import ThemeToggle from './ThemeToggle';
+import { useAdminResource } from './useMotion';
 
 function formatLocalTime(isoString) {
   if (!isoString) return '—';
   const date = new Date(isoString);
   if (Number.isNaN(date.getTime())) return isoString;
-  return date.toLocaleString();
+  return date.toLocaleString('en-GB', {
+    day: 'numeric',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
 }
+
+const DECISION_TITLES = {
+  passed: 'The step passed',
+  stopped: 'The step stopped the request',
+  ok: 'The sync finished',
+  error: 'An error happened',
+};
 
 function renderDecisionBadge(decision, alarm = false) {
   const isStopped = decision === 'stopped' || decision === 'error';
   return (
-    <span style={{ whiteSpace: 'nowrap' }}>
+    <span className="decision-cell">
       <span
-        style={{
-          display: 'inline-block',
-          padding: '2px 8px',
-          borderRadius: '999px',
-          fontSize: '12px',
-          fontWeight: 600,
-          backgroundColor: isStopped ? 'rgba(239, 68, 68, 0.2)' : 'rgba(34, 197, 94, 0.15)',
-          color: isStopped ? '#FCA5A5' : '#86EFAC',
-          border: `1px solid ${isStopped ? '#EF4444' : '#22C55E'}`,
-        }}
+        className={`badge ${isStopped ? 'badge-danger' : 'badge-success'}`}
+        title={DECISION_TITLES[decision] || ''}
       >
         {decision}
       </span>
@@ -63,217 +117,204 @@ function renderDecisionBadge(decision, alarm = false) {
   );
 }
 
+function rowClass(isStopped, isAlarm, extra = '') {
+  const tone = isStopped ? 'row-stopped' : isAlarm ? 'row-alarm' : '';
+  return [tone, extra].filter(Boolean).join(' ') || undefined;
+}
+
+function MaskedKindsCell({ maskedKinds }) {
+  const kindsText = formatMaskedKinds(maskedKinds);
+  if (!kindsText) return <td className="muted">—</td>;
+  return (
+    <td>
+      <span className="mono">{kindsText}</span>
+      <span className="cell-note">
+        {formatKindCounts(maskedKinds)}
+      </span>
+    </td>
+  );
+}
+
+function EventsTableHead() {
+  return (
+    <thead>
+      <tr>
+        <th title="Local time of the event">Time</th>
+        <th title="Same as the request ID on the chat screen">Request ID</th>
+        <th title="User name; empty when the identity is unknown">Person</th>
+        <th title="Only the channel name, never message text">Channel</th>
+        <th title="Step of the security gateway">Step</th>
+        <th title="passed: the step passed · stopped: the step stopped the request">Decision</th>
+        <th title="Why the step stopped, with an explanation">Reason Code</th>
+        <th>Duration (ms)</th>
+        <th title="Messages / links removed / masked / suspicious">Counts (Msg / Blk / Msk / Susp)</th>
+        <th title="Only kinds and counts, never values">Masked Kinds</th>
+      </tr>
+    </thead>
+  );
+}
+
+function formatDuration(ms) {
+  return typeof ms === 'number' ? `${ms.toFixed(2)} ms` : '—';
+}
+
 export function SecurityEventsTable({
   events,
   groupByRequest = false,
   expandedRequests = {},
   onToggleExpand,
+  onOpenRequest,
 }) {
   const groupedEvents = groupByRequest ? groupEventsByRequestId(events) : [];
 
   return (
     <div className="table-container">
       <table className="events-table">
-        <thead>
-          <tr
-            style={{
-              borderBottom: '1px solid #334155',
-              color: '#94A3B8',
-            }}
-          >
-            <th>Time</th>
-            <th>Request ID</th>
-            <th>Person</th>
-            <th>Channel</th>
-            <th>Step</th>
-            <th>Decision</th>
-            <th>Reason Code</th>
-            <th>Duration (ms)</th>
-            <th>Counts (Msg / Blk / Msk / Susp)</th>
-            <th>Masked Kinds</th>
-          </tr>
-        </thead>
+        <EventsTableHead />
         <tbody>
           {!groupByRequest
             ? events.map((ev) => {
                 const isStopped = ev.decision === 'stopped' || ev.decision === 'error';
                 const isAlarm = ev.alarm === true;
-                const kindsText = formatMaskedKinds(ev.masked_kinds);
                 return (
                   <tr
                     key={getEventKey(ev)}
                     data-alarm={isAlarm ? 'true' : 'false'}
-                    style={{
-                      borderBottom: '1px solid #1E293B',
-                      backgroundColor: isStopped
-                        ? 'rgba(239, 68, 68, 0.12)'
-                        : isAlarm
-                          ? 'rgba(245, 158, 11, 0.12)'
-                          : 'transparent',
-                    }}
+                    className={rowClass(isStopped, isAlarm)}
                   >
-                    <td style={{ whiteSpace: 'nowrap' }}>{formatLocalTime(ev.created_at)}</td>
-                    <td style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                      {ev.request_id || '—'}
+                    <td className="nowrap">{formatLocalTime(ev.created_at)}</td>
+                    <td className="mono nowrap">{ev.request_id || '—'}</td>
+                    <td className="strong">{ev.person || '—'}</td>
+                    <td className="mono nowrap">{ev.channel ? `#${ev.channel}` : '—'}</td>
+                    <td className="nowrap">
+                      <span className="mono">{ev.step}</span>
+                      <span className="cell-note">{stepLabel(ev.step)}</span>
                     </td>
-                    <td style={{ fontWeight: 600 }}>{ev.person || '—'}</td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      {ev.channel ? `#${ev.channel}` : '—'}
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>{ev.step}</td>
                     <td>{renderDecisionBadge(ev.decision, isAlarm)}</td>
-                    <td
-                      style={{
-                        fontFamily: 'monospace',
-                        color: isStopped ? '#FCA5A5' : '#CBD5E1',
-                      }}
-                    >
-                      {ev.reason_code || '—'}
+                    <td>
+                      <span className={`mono ${isStopped ? 'text-danger' : ''}`}>
+                        {ev.reason_code || '—'}
+                      </span>
+                      <ReasonNote code={ev.reason_code} decision={ev.decision} />
                     </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
-                      {typeof ev.duration_ms === 'number'
-                        ? `${ev.duration_ms.toFixed(2)} ms`
-                        : '—'}
-                    </td>
-                    <td style={{ whiteSpace: 'nowrap' }}>
+                    <td className="mono nowrap">{formatDuration(ev.duration_ms)}</td>
+                    <td className="mono nowrap">
                       {ev.message_count} / {ev.blocked_count} / {ev.masked_count} /{' '}
                       {ev.suspicious_count}
                     </td>
-                    <td
-                      style={{
-                        fontFamily: kindsText ? 'monospace' : 'inherit',
-                        color: kindsText ? '#FDE68A' : '#94A3B8',
-                      }}
-                    >
-                      {kindsText || '—'}
-                    </td>
+                    <MaskedKindsCell maskedKinds={ev.masked_kinds} />
                   </tr>
                 );
               })
             : groupedEvents.map((group) => {
                 const isStopped = group.decision === 'stopped' || group.decision === 'error';
                 const isAlarm = group.alarm === true;
-                const kindsText = formatMaskedKinds(group.masked_kinds);
-                const canExpand = Boolean(group.request_id && group.steps.length > 1);
-                const isExpanded = Boolean(
-                  group.request_id && expandedRequests[group.request_id],
-                );
+                const expandKey = group.request_id || group.groupKey;
+                const isExpanded = Boolean(expandedRequests[expandKey]);
+                const toggle = onToggleExpand ? () => onToggleExpand(expandKey) : undefined;
                 return (
                   <Fragment key={group.groupKey}>
                     <tr
                       data-alarm={isAlarm ? 'true' : 'false'}
-                      onClick={
-                        canExpand && onToggleExpand
-                          ? () => onToggleExpand(group.request_id)
+                      className={rowClass(isStopped, isAlarm, 'row-expandable')}
+                      onClick={toggle}
+                      onKeyDown={
+                        toggle
+                          ? (e) => {
+                              if (e.key === 'Enter' || e.key === ' ') {
+                                e.preventDefault();
+                                toggle();
+                              }
+                            }
                           : undefined
                       }
-                      style={{
-                        borderBottom: '1px solid #1E293B',
-                        cursor: canExpand ? 'pointer' : 'default',
-                        backgroundColor: isStopped
-                          ? 'rgba(239, 68, 68, 0.12)'
-                          : isAlarm
-                            ? 'rgba(245, 158, 11, 0.12)'
-                            : 'transparent',
-                      }}
+                      tabIndex={toggle ? 0 : undefined}
+                      aria-expanded={isExpanded}
                     >
-                      <td style={{ whiteSpace: 'nowrap' }}>{formatLocalTime(group.latest_at)}</td>
-                      <td style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                        {canExpand ? (isExpanded ? '▼ ' : '▶ ') : ''}
+                      <td className="nowrap">{formatLocalTime(group.latest_at)}</td>
+                      <td className="mono nowrap">
+                        <span className="expander" aria-hidden="true">
+                          {isExpanded ? '▾' : '▸'}
+                        </span>
                         {group.request_id || '—'}
                       </td>
-                      <td style={{ fontWeight: 600 }}>{group.person || '—'}</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        {group.channel ? `#${group.channel}` : '—'}
-                      </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
-                        {group.steps.length > 1
-                          ? `${group.steps.length} steps`
-                          : group.steps[0]?.step}
+                      <td className="strong">{group.person || '—'}</td>
+                      <td className="mono nowrap">{group.channel ? `#${group.channel}` : '—'}</td>
+                      <td className="nowrap">
+                        {group.steps.length > 1 ? (
+                          `${group.steps.length} steps`
+                        ) : (
+                          <>
+                            <span className="mono">{group.steps[0]?.step}</span>
+                            <span className="cell-note">{stepLabel(group.steps[0]?.step)}</span>
+                          </>
+                        )}
                       </td>
                       <td>{renderDecisionBadge(group.decision, isAlarm)}</td>
-                      <td
-                        style={{
-                          fontFamily: 'monospace',
-                          color: isStopped ? '#FCA5A5' : '#CBD5E1',
-                        }}
-                      >
-                        {group.reason_code || '—'}
+                      <td>
+                        <span className={`mono ${isStopped ? 'text-danger' : ''}`}>
+                          {group.reason_code || '—'}
+                        </span>
+                        <ReasonNote code={group.reason_code} decision={group.decision} />
                       </td>
-                      <td style={{ whiteSpace: 'nowrap' }}>{group.duration_ms.toFixed(2)} ms</td>
-                      <td style={{ whiteSpace: 'nowrap' }}>
+                      <td className="mono nowrap">{group.duration_ms.toFixed(2)} ms</td>
+                      <td className="mono nowrap">
                         {group.message_count} / {group.blocked_count} / {group.masked_count} /{' '}
                         {group.suspicious_count}
                       </td>
-                      <td
-                        style={{
-                          fontFamily: kindsText ? 'monospace' : 'inherit',
-                          color: kindsText ? '#FDE68A' : '#94A3B8',
-                        }}
-                      >
-                        {kindsText || '—'}
-                      </td>
+                      <MaskedKindsCell maskedKinds={group.masked_kinds} />
                     </tr>
+                    {isExpanded && (
+                      <tr className="row-detail">
+                        <td colSpan={10}>
+                          <RequestExplanation group={group} />
+                          {onOpenRequest && group.request_id && (
+                            <button
+                              type="button"
+                              className="link-button row-open-request"
+                              onClick={() => onOpenRequest(group.request_id)}
+                            >
+                              Open the full request page →
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    )}
                     {isExpanded &&
+                      group.steps.length > 1 &&
                       group.steps.map((stepEv) => {
                         const stepStopped =
                           stepEv.decision === 'stopped' || stepEv.decision === 'error';
                         const stepAlarm = stepEv.alarm === true;
-                        const stepKindsText = formatMaskedKinds(stepEv.masked_kinds);
                         return (
                           <tr
                             key={getEventKey(stepEv)}
                             data-alarm={stepAlarm ? 'true' : 'false'}
-                            style={{
-                              borderBottom: '1px solid #1E293B',
-                              backgroundColor: stepStopped
-                                ? 'rgba(239, 68, 68, 0.18)'
-                                : stepAlarm
-                                  ? 'rgba(245, 158, 11, 0.16)'
-                                  : 'rgba(15, 23, 42, 0.6)',
-                              fontSize: '12px',
-                            }}
+                            className={rowClass(stepStopped, stepAlarm, 'row-step')}
                           >
-                            <td
-                              style={{
-                                paddingLeft: '20px',
-                                color: '#94A3B8',
-                                whiteSpace: 'nowrap',
-                              }}
-                            >
+                            <td className="nowrap step-indent">
                               {formatLocalTime(stepEv.created_at)}
                             </td>
-                            <td style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                              ↳ step
-                            </td>
+                            <td className="mono nowrap">↳ step</td>
                             <td>{stepEv.person || '—'}</td>
-                            <td style={{ whiteSpace: 'nowrap' }}>
+                            <td className="mono nowrap">
                               {stepEv.channel ? `#${stepEv.channel}` : '—'}
                             </td>
-                            <td style={{ fontWeight: 600, whiteSpace: 'nowrap' }}>
-                              {stepEv.step}
+                            <td className="nowrap">
+                              <span className="mono strong">{stepEv.step}</span>
+                              <span className="cell-note">{stepLabel(stepEv.step)}</span>
                             </td>
                             <td>{renderDecisionBadge(stepEv.decision, stepAlarm)}</td>
-                            <td style={{ fontFamily: 'monospace' }}>
-                              {stepEv.reason_code || '—'}
+                            <td>
+                              <span className="mono">{stepEv.reason_code || '—'}</span>
+                              <ReasonNote code={stepEv.reason_code} decision={stepEv.decision} />
                             </td>
-                            <td style={{ whiteSpace: 'nowrap' }}>
-                              {typeof stepEv.duration_ms === 'number'
-                                ? `${stepEv.duration_ms.toFixed(2)} ms`
-                                : '—'}
-                            </td>
-                            <td style={{ whiteSpace: 'nowrap' }}>
+                            <td className="mono nowrap">{formatDuration(stepEv.duration_ms)}</td>
+                            <td className="mono nowrap">
                               {stepEv.message_count} / {stepEv.blocked_count} /{' '}
                               {stepEv.masked_count} / {stepEv.suspicious_count}
                             </td>
-                            <td
-                              style={{
-                                fontFamily: stepKindsText ? 'monospace' : 'inherit',
-                                color: stepKindsText ? '#FDE68A' : '#94A3B8',
-                              }}
-                            >
-                              {stepKindsText || '—'}
-                            </td>
+                            <MaskedKindsCell maskedKinds={stepEv.masked_kinds} />
                           </tr>
                         );
                       })}
@@ -293,24 +334,16 @@ function renderMaskedKindBadge(kind) {
     <span
       className={
         isSuspicious
-          ? 'masked-kind-badge masked-kind-suspicious'
-          : 'masked-kind-badge masked-kind-sent'
+          ? 'badge badge-warning masked-kind-badge masked-kind-suspicious'
+          : 'badge badge-neutral masked-kind-badge masked-kind-sent'
       }
       data-kind={kind || ''}
       data-suspicious={isSuspicious ? 'true' : 'false'}
-      style={{
-        display: 'inline-block',
-        padding: '2px 8px',
-        borderRadius: '999px',
-        fontSize: '12px',
-        fontWeight: 600,
-        whiteSpace: 'nowrap',
-        backgroundColor: isSuspicious
-          ? 'rgba(245, 158, 11, 0.2)'
-          : 'rgba(56, 189, 248, 0.15)',
-        color: isSuspicious ? '#FDE68A' : '#7DD3FC',
-        border: `1px solid ${isSuspicious ? '#F59E0B' : '#38BDF8'}`,
-      }}
+      title={
+        isSuspicious
+          ? 'Removed because it contained hidden instructions; never sent to the AI.'
+          : 'The masked text that was sent to the AI.'
+      }
     >
       {label}
     </span>
@@ -319,23 +352,14 @@ function renderMaskedKindBadge(kind) {
 
 export function MaskedTextsTable({ items = [], expandedItems = {}, onToggleExpand }) {
   if (!Array.isArray(items) || items.length === 0) {
-    return (
-      <div className="meta-box" style={{ marginTop: '16px', color: '#94A3B8' }}>
-        {EMPTY_MASKED_TEXTS_MESSAGE}
-      </div>
-    );
+    return <div className="meta-box empty-state">{EMPTY_MASKED_TEXTS_MESSAGE}</div>;
   }
 
   return (
     <div className="table-container">
       <table className="events-table">
         <thead>
-          <tr
-            style={{
-              borderBottom: '1px solid #334155',
-              color: '#94A3B8',
-            }}
-          >
+          <tr>
             <th>Time</th>
             <th>Request ID</th>
             <th>Kind</th>
@@ -360,32 +384,28 @@ export function MaskedTextsTable({ items = [], expandedItems = {}, onToggleExpan
               <tr
                 key={itemKey}
                 className={
-                  isSuspicious ? 'masked-text-row suspicious-row' : 'masked-text-row'
+                  isSuspicious
+                    ? 'masked-text-row suspicious-row row-warning'
+                    : 'masked-text-row'
                 }
                 data-suspicious={isSuspicious ? 'true' : 'false'}
                 data-kind={item.kind || ''}
                 onClick={
-                  canToggle && onToggleExpand
-                    ? () => onToggleExpand(itemKey)
-                    : undefined
+                  canToggle && onToggleExpand ? () => onToggleExpand(itemKey) : undefined
                 }
-                style={{
-                  borderBottom: '1px solid #1E293B',
-                  cursor: canToggle ? 'pointer' : 'default',
-                  backgroundColor: isSuspicious
-                    ? 'rgba(245, 158, 11, 0.12)'
-                    : 'transparent',
-                }}
+                style={{ cursor: canToggle ? 'pointer' : 'default' }}
               >
-                <td style={{ whiteSpace: 'nowrap' }}>{formatLocalTime(item.created_at)}</td>
-                <td style={{ fontFamily: 'monospace', whiteSpace: 'nowrap' }}>
-                  {item.request_id || '—'}
-                </td>
-                <td style={{ whiteSpace: 'nowrap' }}>{renderMaskedKindBadge(item.kind)}</td>
-                <td style={{ whiteSpace: 'nowrap' }}>
-                  {item.channel ? `#${item.channel}` : '—'}
+                <td className="nowrap">{formatLocalTime(item.created_at)}</td>
+                <td className="mono nowrap">{item.request_id || '—'}</td>
+                <td className="nowrap">{renderMaskedKindBadge(item.kind)}</td>
+                <td className="nowrap">
+                  <span className="mono">{item.channel ? `#${item.channel}` : '—'}</span>
+                  {isSuspicious && item.author && (
+                    <span className="cell-note">by {item.author}</span>
+                  )}
                 </td>
                 <td
+                  className="masked-text-cell"
                   data-truncated={isTruncated ? 'true' : 'false'}
                   data-expanded={isExpanded ? 'true' : 'false'}
                   onClick={
@@ -396,14 +416,18 @@ export function MaskedTextsTable({ items = [], expandedItems = {}, onToggleExpan
                         }
                       : undefined
                   }
-                  style={{
-                    whiteSpace: 'pre-wrap',
-                    wordBreak: 'break-word',
-                    fontFamily: 'monospace',
-                    cursor: canToggle ? 'pointer' : 'default',
-                  }}
                 >
                   {displayText}
+                  {isSuspicious && typeof item.score === 'number' && (
+                    <span className="cell-note">
+                      Suspicion score {item.score.toFixed(2)} (the detector removes messages from 0.50)
+                    </span>
+                  )}
+                  {canToggle && (
+                    <span className="cell-note">
+                      {isExpanded ? 'Click to collapse' : 'Click to see all'}
+                    </span>
+                  )}
                 </td>
               </tr>
             );
@@ -421,102 +445,151 @@ export function ChatAnswerView({ answerData }) {
   const sources = Array.isArray(answerData.sources) ? answerData.sources : [];
   const security = normalizeSecuritySummary(answerData.security);
   const suspiciousWarning = getSuspiciousWarning(security);
+  const removedMessages = removedMessagesOf(answerData);
+  const aiCalled = wasAiCalled(answerData);
+  const verdict = buildVerdict(answerData);
 
   return (
-    <div style={{ marginTop: '20px' }}>
+    <div className="answer-view" key={answerData.request_id}>
       {security.alarm && (
-        <div
-          className="meta-box alarm-warning-box"
+        <VerdictCard
+          tone="stop"
+          icon="alert"
+          pulse
+          className="alarm-warning-box"
           role="alert"
-          style={{
-            marginTop: 0,
-            marginBottom: '12px',
-            backgroundColor: 'rgba(245, 158, 11, 0.12)',
-            border: '1px solid #F59E0B',
-            color: '#FDE68A',
-            padding: '12px 16px',
-            borderRadius: '8px',
-            lineHeight: '1.5',
-          }}
-        >
-          {SECRET_ALARM_WARNING}
-        </div>
+          title={SECRET_ALARM_WARNING}
+          text={ALARM_EXPLANATION}
+        />
       )}
 
       {suspiciousWarning && (
-        <div
-          className="meta-box suspicious-warning-box"
+        <VerdictCard
+          tone="warn"
+          icon="shield"
+          className="suspicious-warning-box"
           role="alert"
-          style={{
-            marginTop: 0,
-            marginBottom: '12px',
-            backgroundColor: 'rgba(245, 158, 11, 0.12)',
-            border: '1px solid #F59E0B',
-            color: '#FDE68A',
-            padding: '12px 16px',
-            borderRadius: '8px',
-            lineHeight: '1.5',
-          }}
+          title={suspiciousWarning}
+          text={suspiciousExplanation(!aiCalled)}
         >
-          {suspiciousWarning}
-        </div>
+          {removedMessages.length > 0 && (
+            <>
+              <ul className="removed-list" aria-label="Messages not sent to the AI">
+                {removedMessages.map((m, idx) => (
+                  <li key={m.key} className="removed-item" style={{ '--i': idx }}>
+                    <Icon name="eyeOff" size={15} />
+                    <span className="removed-author">{m.author}</span>
+                    <span className="removed-where">
+                      {m.source === 'jira' ? m.channel : `#${m.channel}`}
+                    </span>
+                    <span className="removed-time">{formatLocalTime(m.time)}</span>
+                    <span className="removed-tag">Not sent to the AI</span>
+                  </li>
+                ))}
+              </ul>
+              <p className="removed-note">{REMOVED_LIST_NOTE}</p>
+            </>
+          )}
+        </VerdictCard>
       )}
+
+      {verdict && <VerdictCard tone={verdict.tone} title={verdict.title} text={verdict.text} role="status" />}
 
       {isNoAccess ? (
-        <div
-          className="meta-box"
+        <VerdictCard
+          tone="dark"
+          icon="lock"
+          className="no-access-box"
           role="status"
-          style={{
-            backgroundColor: 'rgba(245, 158, 11, 0.1)',
-            border: '1px solid #F59E0B',
-            color: '#FDE68A',
-            padding: '16px',
-            borderRadius: '8px',
-            lineHeight: '1.5',
-          }}
-        >
-          <strong>Access Restricted: </strong>
-          {answerData.answer}
-        </div>
+          title={
+            <>
+              <strong>Access Restricted: </strong>
+              {answerData.answer}
+            </>
+          }
+          text={NO_ACCESS_EXPLANATION}
+        />
       ) : (
-        <div
-          style={{
-            backgroundColor: '#0F172A',
-            border: '1px solid #334155',
-            padding: '16px',
-            borderRadius: '8px',
-            lineHeight: '1.5',
-            whiteSpace: 'pre-wrap',
-          }}
-        >
-          {/* Plain text display */}
-          {answerData.answer}
+        <div className="answer-bubble">
+          <span className="answer-avatar" aria-hidden="true">
+            <Icon name="sparkle" size={18} />
+          </span>
+          <div className="answer-text">
+            <MaskedText text={answerData.answer} />
+          </div>
         </div>
       )}
 
-      <div className="meta-box">
-        <strong>Messages It Is Based On (Sources):</strong>
+      <section className="answer-section">
+        <h4>Safety checks</h4>
+        <SafetyJourney answerData={answerData} />
+      </section>
+
+      <section className="answer-section">
+        <h4>Messages It Is Based On (Sources)</h4>
+        <p className="section-note">{sourcesNote(answerData)}</p>
         {sources.length === 0 ? (
-          <div>No sources</div>
+          <div className="muted small">No sources</div>
         ) : (
-          <ul style={{ marginTop: '6px', paddingLeft: '18px' }}>
-            {sources.map((s) => (
-              <li key={s.id}>
-                #{s.channel} — {s.author} ({formatLocalTime(s.time)}): &quot;{s.text}&quot;
+          <ul className="sources-list">
+            {sources.map((s, idx) => (
+              <li key={s.id} className="source-item" style={{ '--i': idx }}>
+                <div className="source-meta">
+                  <span className="source-channel">#{s.channel}</span>
+                  <span className="strong">{s.author}</span>
+                  <span className="muted">{formatLocalTime(s.time)}</span>
+                </div>
+                <div className="source-text">
+                  <MaskedText text={s.text} />
+                </div>
               </li>
             ))}
           </ul>
         )}
-      </div>
+      </section>
 
-      <div className="meta-box">
-        <strong>Security Summary: </strong>
-        Blocked: {security.blocked} | Masked: {security.masked} | Suspicious:{' '}
-        {security.suspicious}
-      </div>
+      <details className="answer-details">
+        <summary>
+          <Icon name="chevron" size={16} className="details-chevron" />
+          What each safety check did
+        </summary>
+        <SecurityChecklist answerData={answerData} />
+      </details>
+
+      <p className="tech-footer">
+        <span className="summary-counts">
+          Blocked: {security.blocked} | Masked: {security.masked} | Suspicious:{' '}
+          {security.suspicious}
+        </span>
+        {answerData.request_id && <span> · Request ID {answerData.request_id}</span>}
+      </p>
     </div>
   );
 }
+
+/** Login error card: the server message plus an explanation. */
+export function LoginNotice({ message, code, lockoutSecondsLeft = 0 }) {
+  const isLockedOut = lockoutSecondsLeft > 0;
+  if (!message && !isLockedOut) return null;
+  const lockoutMinutes = Math.max(1, Math.ceil(lockoutSecondsLeft / 60));
+  const shownMessage = isLockedOut
+    ? `Too many attempts. Try again in ${lockoutMinutes} ${lockoutMinutes === 1 ? 'minute' : 'minutes'} (${lockoutSecondsLeft}s).`
+    : message;
+  const shownCode = isLockedOut ? 'TOO_MANY_ATTEMPTS' : code;
+  return (
+    <ErrorExplanation
+      code={shownCode}
+      message={shownMessage}
+      tone={shownCode === 'UNAUTHENTICATED' ? 'neutral' : 'danger'}
+    />
+  );
+}
+
+const LOGIN_POINTS = [
+  { icon: 'lock', title: 'Only what you may see', text: 'Answers come only from channels you are a member of.' },
+  { icon: 'eyeOff', title: 'Secrets never reach the AI', text: 'Keys, passwords and personal data are hidden first.' },
+  { icon: 'shieldCheck', title: 'Seven checks, every time', text: 'Each question is checked before and after the AI.' },
+];
 
 export default function App() {
   // Session state (kept only in React memory, never in localStorage/sessionStorage)
@@ -532,6 +605,7 @@ export default function App() {
   const [password, setPassword] = useState('');
   const [loginBusy, setLoginBusy] = useState(false);
   const [loginError, setLoginError] = useState('');
+  const [loginErrorCode, setLoginErrorCode] = useState('');
   const [lockoutSecondsLeft, setLockoutSecondsLeft] = useState(0);
 
   // Chat flow state
@@ -551,16 +625,65 @@ export default function App() {
   const questionInputRef = useRef(null);
   const cursorPosRef = useRef(0);
 
-  // Security Panel state (S2-09 / S4-13)
+  // Security pages state (S2-09 / S4-13 and the proposed admin endpoints)
+  const [adminTab, setAdminTab] = useState('overview');
+  const [selectedRequest, setSelectedRequest] = useState(null);
+  const [requestBackTab, setRequestBackTab] = useState('overview');
+  const [adminReload, setAdminReload] = useState(0);
+  const [syncBusy, setSyncBusy] = useState(false);
   const [events, setEvents] = useState([]);
   const [eventsLoading, setEventsLoading] = useState(false);
   const [eventsError, setEventsError] = useState('');
-  const [groupByRequest, setGroupByRequest] = useState(false);
+  const [eventsErrorCode, setEventsErrorCode] = useState('');
+  const [groupByRequest, setGroupByRequest] = useState(true);
   const [expandedRequests, setExpandedRequests] = useState({});
   const [maskedTexts, setMaskedTexts] = useState([]);
   const [maskedTextsLoading, setMaskedTextsLoading] = useState(false);
   const [maskedTextsError, setMaskedTextsError] = useState('');
+  const [maskedTextsErrorCode, setMaskedTextsErrorCode] = useState('');
   const [expandedMaskedTexts, setExpandedMaskedTexts] = useState({});
+
+  const isAdmin = currentUser?.role === 'admin';
+
+  const showLoginNotice = (message, code = '') => {
+    setLoginError(message);
+    setLoginErrorCode(code);
+  };
+
+  const handleSessionLost = useCallback(() => {
+    setCurrentUser(null);
+    setChannels([]);
+    setChannelsLoaded(false);
+    setEvents([]);
+    setMaskedTexts([]);
+    setExpandedMaskedTexts({});
+    setLoginError('Please sign in.');
+    setLoginErrorCode('UNAUTHENTICATED');
+    setActivePage('login');
+  }, []);
+
+  const adminEnabled = Boolean(isAdmin && activePage === 'panel');
+  const resourceOptions = { enabled: adminEnabled, reloadKey: adminReload, onUnauthorized: handleSessionLost };
+  const aiCalls = useAdminResource(() => getAdminAiCalls(50), resourceOptions);
+  const channelsInfo = useAdminResource(getAdminChannels, resourceOptions);
+  const accounts = useAdminResource(getAdminAccounts, resourceOptions);
+  const sessions = useAdminResource(getAdminSessions, resourceOptions);
+  const slackSync = useAdminResource(getAdminSlackSync, resourceOptions);
+  const detector = useAdminResource(getAdminDetector, resourceOptions);
+  const flagged = useAdminResource(() => getAdminFlagged('all', 100), resourceOptions);
+  // Until the server has /api/admin/flagged (S5-02): the detector's removed messages from masked-texts.
+  const flaggedFallback = flagged.status === 'unavailable';
+  const flaggedItems =
+    flagged.status === 'ok'
+      ? normalizeFlagged(flagged.data)
+      : flaggedFallback
+        ? flaggedFromMaskedTexts(maskedTexts)
+        : [];
+  const detectorScores = useAdminResource(() => getAdminDetectorScores(selectedRequest), {
+    enabled: adminEnabled && adminTab === 'request' && Boolean(selectedRequest),
+    reloadKey: `${adminReload}:${selectedRequest}`,
+    onUnauthorized: handleSessionLost,
+  });
 
   // Check active session on startup
   useEffect(() => {
@@ -626,6 +749,7 @@ export default function App() {
       setLockoutSecondsLeft((prev) => {
         if (prev <= 1) {
           setLoginError('');
+          setLoginErrorCode('');
           return 0;
         }
         return prev - 1;
@@ -637,73 +761,105 @@ export default function App() {
   const loadAdminEvents = useCallback(async () => {
     setEventsLoading(true);
     setEventsError('');
+    setEventsErrorCode('');
     try {
       const list = await getAdminEvents(50);
       setEvents(list);
     } catch (err) {
       if (err?.status === 401) {
-        setCurrentUser(null);
-        setChannels([]);
-        setChannelsLoaded(false);
-        setEvents([]);
-        setMaskedTexts([]);
-        setExpandedMaskedTexts({});
-        setLoginError('Please sign in.');
-        setActivePage('login');
+        handleSessionLost();
         return;
       }
       if (err?.status === 403) {
         setEvents([]);
         setEventsError('Admins only.');
+        setEventsErrorCode('FORBIDDEN');
         return;
       }
       setEventsError(err?.message || 'Could not load security events.');
+      setEventsErrorCode(err?.code || 'SERVER_ERROR');
     } finally {
       setEventsLoading(false);
     }
-  }, []);
+  }, [handleSessionLost]);
 
   const loadAdminMaskedTexts = useCallback(async () => {
     setMaskedTextsLoading(true);
     setMaskedTextsError('');
+    setMaskedTextsErrorCode('');
     try {
       const list = await getAdminMaskedTexts(50);
       setMaskedTexts(list);
     } catch (err) {
       if (err?.status === 401) {
-        setCurrentUser(null);
-        setChannels([]);
-        setChannelsLoaded(false);
-        setEvents([]);
-        setMaskedTexts([]);
-        setExpandedMaskedTexts({});
-        setLoginError('Please sign in.');
-        setActivePage('login');
+        handleSessionLost();
         return;
       }
       if (err?.status === 403) {
         setMaskedTexts([]);
         setMaskedTextsError(err?.message || FORBIDDEN_MASKED_TEXTS_MESSAGE);
+        setMaskedTextsErrorCode('FORBIDDEN');
         return;
       }
       setMaskedTextsError(err?.message || 'Could not load masked texts.');
+      setMaskedTextsErrorCode(err?.code || 'SERVER_ERROR');
     } finally {
       setMaskedTextsLoading(false);
     }
-  }, []);
+  }, [handleSessionLost]);
 
   const refreshSecurityPanel = useCallback(() => {
     loadAdminEvents();
     loadAdminMaskedTexts();
+    setAdminReload((n) => n + 1);
   }, [loadAdminEvents, loadAdminMaskedTexts]);
+
+  const openAdminTab = (tab) => {
+    setAdminTab(tab);
+    window.scrollTo(0, 0);
+  };
+
+  const openRequest = (requestId) => {
+    if (!requestId) return;
+    if (adminTab !== 'request') setRequestBackTab(adminTab);
+    setSelectedRequest(requestId);
+    setAdminTab('request');
+    window.scrollTo(0, 0);
+  };
+
+  const adminCounts = {
+    activity: events.length ? groupEventsByRequestId(events).length : undefined,
+    ai: aiCalls.status === 'ok' ? aiCalls.data.length : undefined,
+    flagged: flaggedItems.length || undefined,
+    masked: maskedTexts.length || undefined,
+    detector: detector.status === 'ok' ? (detector.data?.status === 'ready' ? 'Ready' : 'Down') : undefined,
+    channels: channelsInfo.status === 'ok' ? channelsInfo.data.length : undefined,
+    people: accounts.status === 'ok' ? accounts.data.length : undefined,
+  };
 
   const openSecurityPanel = () => {
     setActivePage('panel');
     refreshSecurityPanel();
   };
 
+  const handleSlackSync = async () => {
+    if (syncBusy) return;
+    setSyncBusy(true);
+    try {
+      await startAdminSlackSync();
+      await new Promise((resolve) => setTimeout(resolve, 2600));
+    } catch (err) {
+      if (err?.status === 401) {
+        handleSessionLost();
+        return;
+      }
+    } finally {
+      setSyncBusy(false);
+      setAdminReload((n) => n + 1);
+    }
+  };
+
   const isLockedOut = lockoutSecondsLeft > 0;
-  const lockoutMinutes = Math.max(1, Math.ceil(lockoutSecondsLeft / 60));
 
   const handleLogin = async (e) => {
     e.preventDefault();
@@ -715,7 +871,7 @@ export default function App() {
     if (!trimmedUser || !submittedPassword || loginBusy || isLockedOut) return;
 
     setLoginBusy(true);
-    setLoginError('');
+    showLoginNotice('');
 
     try {
       const user = await login(trimmedUser, submittedPassword);
@@ -726,17 +882,23 @@ export default function App() {
       setErrorInfo(null);
       setEvents([]);
       setEventsError('');
+      setEventsErrorCode('');
       setMaskedTexts([]);
       setMaskedTextsError('');
+      setMaskedTextsErrorCode('');
       setExpandedMaskedTexts({});
       setLockoutSecondsLeft(0);
+      setAdminTab('overview');
       setActivePage('chat');
     } catch (err) {
       if (err?.status === 429) {
         const seconds = err.retryAfterSeconds || 900;
         setLockoutSecondsLeft(seconds);
       }
-      setLoginError(err?.message || 'Invalid username or password.');
+      showLoginNotice(
+        err?.message || 'Invalid username or password.',
+        err?.code || 'INVALID_CREDENTIALS',
+      );
     } finally {
       setLoginBusy(false);
     }
@@ -758,10 +920,12 @@ export default function App() {
     setErrorInfo(null);
     setEvents([]);
     setEventsError('');
+    setEventsErrorCode('');
     setMaskedTexts([]);
     setMaskedTextsError('');
+    setMaskedTextsErrorCode('');
     setExpandedMaskedTexts({});
-    setLoginError('');
+    showLoginNotice('');
     setActivePage('login');
   };
 
@@ -783,6 +947,7 @@ export default function App() {
       ? Math.min(highlightedIndex, filteredChannels.length - 1)
       : 0;
   const questionSegments = tokenizeQuestionChannels(question, effectiveChannels);
+  const hasUnknownChannel = questionSegments.some((s) => s.color === 'red');
 
   const handleQuestionChange = (e) => {
     const nextValue = e.target.value;
@@ -873,7 +1038,7 @@ export default function App() {
         setCurrentUser(null);
         setChannels([]);
         setChannelsLoaded(false);
-        setLoginError('Please sign in.');
+        showLoginNotice('Please sign in.', 'UNAUTHENTICATED');
         setActivePage('login');
         return;
       }
@@ -888,10 +1053,10 @@ export default function App() {
     }
   };
 
-  const toggleRequestExpand = (reqId) => {
+  const toggleRequestExpand = (key) => {
     setExpandedRequests((prev) => ({
       ...prev,
-      [reqId]: !prev[reqId],
+      [key]: !prev[key],
     }));
   };
 
@@ -906,323 +1071,363 @@ export default function App() {
   const displayedQuestion = getDisplayedQuestion(sentQuestion, security);
   const displayName = currentUser?.name || currentUser?.username || '';
   const avatarText = (displayName || 'U').slice(0, 2).toUpperCase();
+  const showLogin = !currentUser || activePage === 'login';
+  const showPanel = !showLogin && activePage === 'panel';
 
   return (
-    <div>
+    <div className="app">
       {/* Top Bar */}
       <header className="navbar">
         <div className="brand">
-          ASP <span>Agent Stack Project</span>
+          <span className="brand-mark" aria-hidden="true">
+            <Icon name="shieldCheck" size={20} />
+          </span>
+          <span className="brand-name">Agent Stack</span>
         </div>
 
-        <nav className="nav-links">
-          {currentUser ? (
-            <>
+        {currentUser && !showLogin ? (
+          <>
+            <nav className="segmented nav-segmented" aria-label="Pages">
               <button
-                className={`nav-link ${activePage === 'chat' ? 'active' : ''}`}
+                type="button"
+                className={`segment nav-link ${activePage === 'chat' ? 'segment-active active' : ''}`}
                 onClick={() => setActivePage('chat')}
               >
+                <Icon name="chat" size={16} />
                 Chat
               </button>
-
-              <button
-                className={`nav-link ${activePage === 'panel' ? 'active' : ''}`}
-                onClick={openSecurityPanel}
-              >
-                Security Panel
-              </button>
-
-              {/* Profile & Sign Out Dropdown */}
-              <div className="profile-wrapper">
+              {isAdmin && (
                 <button
-                  className="profile-pill"
-                  onClick={() => setProfileOpen(!profileOpen)}
+                  type="button"
+                  className={`segment nav-link ${activePage === 'panel' ? 'segment-active active' : ''}`}
+                  onClick={openSecurityPanel}
                 >
-                  <div className="avatar">{avatarText}</div>
-                  <div style={{ textAlign: 'left', fontSize: '12px' }}>
-                    <div style={{ fontWeight: 600 }}>{displayName}</div>
-                    <div style={{ color: '#94A3B8', fontSize: '11px' }}>
-                      {currentUser.role === 'admin' ? 'Admin' : 'User'}
-                    </div>
-                  </div>
-                  <div className="status-dot" />
+                  <Icon name="shield" size={16} />
+                  Security
                 </button>
+              )}
+            </nav>
 
-                {profileOpen && (
-                  <div className="popover">
-                    <div style={{ fontSize: '12px', color: '#94A3B8', marginBottom: '6px' }}>
-                      Signed in as <strong>{currentUser.username}</strong>
-                    </div>
-                    <button className="popover-btn" onClick={handleLogout}>
-                      Sign out
-                    </button>
-                  </div>
-                )}
-              </div>
-            </>
-          ) : (
-            <button
-              className="nav-link active"
-              onClick={() => setActivePage('login')}
-            >
-              Login
-            </button>
-          )}
-        </nav>
-      </header>
+            <ThemeToggle />
 
-      <main className="container">
-        {checkingSession ? (
-          <div className="card">
-            <p style={{ color: '#94A3B8' }}>Checking session…</p>
-          </div>
-        ) : !currentUser || activePage === 'login' ? (
-          /* PAGE 1: LOGIN */
-          <div className="card" style={{ maxWidth: '420px', margin: '40px auto' }}>
-            <h2>Sign In</h2>
-            <p style={{ color: '#94A3B8', fontSize: '13px', marginTop: '6px' }}>
-              Sign in with your Agent Stack account to continue.
-            </p>
-
-            {(loginError || isLockedOut) && (
-              <div
-                className="meta-box"
-                role="alert"
-                style={{
-                  marginTop: '16px',
-                  color: '#FCA5A5',
-                  borderColor: '#EF4444',
-                  backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                }}
-              >
-                {isLockedOut
-                  ? `Too many attempts. Try again in ${lockoutMinutes} ${lockoutMinutes === 1 ? 'minute' : 'minutes'} (${lockoutSecondsLeft}s).`
-                  : loginError}
-              </div>
-            )}
-
-            <form onSubmit={handleLogin} style={{ marginTop: '16px' }}>
-              <div style={{ marginBottom: '12px' }}>
-                <label
-                  htmlFor="login-username"
-                  style={{ display: 'block', fontSize: '13px', marginBottom: '6px' }}
-                >
-                  Username
-                </label>
-                <input
-                  id="login-username"
-                  type="text"
-                  className="text-input"
-                  style={{ width: '100%' }}
-                  autoComplete="username"
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  disabled={loginBusy || isLockedOut}
-                  required
-                />
-              </div>
-
-              <div style={{ marginBottom: '16px' }}>
-                <label
-                  htmlFor="login-password"
-                  style={{ display: 'block', fontSize: '13px', marginBottom: '6px' }}
-                >
-                  Password
-                </label>
-                <input
-                  id="login-password"
-                  type="password"
-                  className="text-input"
-                  style={{ width: '100%' }}
-                  autoComplete="current-password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  disabled={loginBusy || isLockedOut}
-                  required
-                />
-              </div>
-
+            {/* Profile & Sign Out Dropdown */}
+            <div className="profile-wrapper">
               <button
-                type="submit"
-                className="btn-primary"
-                style={{ width: '100%' }}
-                disabled={loginBusy || isLockedOut || !username.trim() || !password}
+                className="profile-pill"
+                onClick={() => setProfileOpen(!profileOpen)}
+                aria-expanded={profileOpen}
               >
-                {isLockedOut
-                  ? `Locked (${lockoutSecondsLeft}s)`
-                  : loginBusy
-                    ? 'Signing in…'
-                    : 'Sign In'}
+                <span className="avatar">{avatarText}</span>
+                <span className="profile-text">
+                  <span className="profile-name">{displayName}</span>
+                  <span className="profile-role">
+                    {currentUser.role === 'admin' ? 'Admin' : 'User'}
+                    {currentUser.slack_linked === false ? ' · no Slack' : ''}
+                  </span>
+                </span>
               </button>
-            </form>
-          </div>
-        ) : activePage === 'panel' ? (
-          /* PAGE 3: SECURITY PANEL (S2-09 / S3-11) */
-          <div className="card">
-            <div
-              style={{
-                display: 'flex',
-                justifyContent: 'space-between',
-                alignItems: 'center',
-                flexWrap: 'wrap',
-                gap: '12px',
-              }}
-            >
-              <div>
-                <h2>Security Panel</h2>
-                <p style={{ color: '#94A3B8', fontSize: '13px', marginTop: '4px' }}>
-                  Gateway audit events (newest first · contains no message or question text)
-                </p>
-              </div>
 
-              {!eventsError && (
-                <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
-                  <button
-                    type="button"
-                    className={`nav-link ${groupByRequest ? 'active' : ''}`}
-                    onClick={() => setGroupByRequest((prev) => !prev)}
-                  >
-                    {groupByRequest ? 'Show All Steps' : 'Group by Request'}
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-primary"
-                    onClick={refreshSecurityPanel}
-                    disabled={eventsLoading || maskedTextsLoading}
-                  >
-                    {eventsLoading || maskedTextsLoading ? 'Loading…' : 'Refresh'}
+              {profileOpen && (
+                <div className="popover">
+                  <div className="popover-note">
+                    Signed in as <strong>{currentUser.username}</strong>
+                  </div>
+                  <p className="popover-help">
+                    {currentUser.slack_linked === false
+                      ? 'Your account has no linked Slack account, so channel questions get no answer.'
+                      : 'A session lasts at most 8 hours and is deleted on the server when you sign out.'}
+                  </p>
+                  <button className="popover-btn" onClick={handleLogout}>
+                    <Icon name="logout" size={16} />
+                    Sign out
                   </button>
                 </div>
               )}
             </div>
+          </>
+        ) : (
+          <>
+            <span className="nav-hint">Secure team assistant</span>
+            <ThemeToggle />
+          </>
+        )}
+      </header>
 
-            {eventsError && (
-              <div
-                className="meta-box"
-                role="alert"
-                style={{
-                  marginTop: '16px',
-                  color: '#FCA5A5',
-                  borderColor: '#EF4444',
-                  backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                }}
-              >
-                {eventsError}
-              </div>
-            )}
+      <main className={`container ${showPanel ? 'container-wide' : ''}`}>
+        {checkingSession ? (
+          <div className="card">
+            <p className="muted">Checking session…</p>
+          </div>
+        ) : showLogin ? (
+          /* PAGE 1: LOGIN */
+          <div className="login-layout">
+            <section className="login-hero">
+              <h1>
+                Ask your team.
+                <br />
+                <span className="lime">Safely.</span>
+              </h1>
+              <p className="login-lead">
+                An assistant that answers from your Slack, and never shows you, or the AI, more
+                than it should.
+              </p>
+              <ul className="login-points">
+                {LOGIN_POINTS.map((point, idx) => (
+                  <li key={point.title} style={{ '--i': idx }}>
+                    <span className="login-point-icon">
+                      <Icon name={point.icon} size={20} />
+                    </span>
+                    <span>
+                      <strong>{point.title}</strong>
+                      <span>{point.text}</span>
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </section>
 
-            {!eventsError && eventsLoading && events.length === 0 && (
-              <div className="meta-box" style={{ marginTop: '16px', color: '#94A3B8' }}>
-                Loading security events…
-              </div>
-            )}
+            <section className="card login-card">
+              <h2>Sign In</h2>
+              <p className="section-note">Sign in with your Agent Stack account to continue.</p>
 
-            {!eventsError && !eventsLoading && events.length === 0 && (
-              <div className="meta-box" style={{ marginTop: '16px', color: '#94A3B8' }}>
-                No security events recorded yet.
-              </div>
-            )}
-
-            {!eventsError && events.length > 0 && (
-              <SecurityEventsTable
-                events={events}
-                groupByRequest={groupByRequest}
-                expandedRequests={expandedRequests}
-                onToggleExpand={toggleRequestExpand}
+              <LoginNotice
+                message={loginError}
+                code={loginErrorCode}
+                lockoutSecondsLeft={lockoutSecondsLeft}
               />
-            )}
 
-            {!eventsError && (
-              <div
-                style={{
-                  marginTop: '28px',
-                  borderTop: '1px solid #334155',
-                  paddingTop: '20px',
-                }}
-              >
-                <h3>Masked texts</h3>
-                <p style={{ color: '#94A3B8', fontSize: '13px', marginTop: '4px' }}>
-                  Sanitized prompts sent to AI and messages removed as suspicious (newest first)
+              <form onSubmit={handleLogin} className="login-form">
+                <div className="field">
+                  <label htmlFor="login-username">Username</label>
+                  <input
+                    id="login-username"
+                    type="text"
+                    className="text-input"
+                    autoComplete="username"
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    disabled={loginBusy || isLockedOut}
+                    required
+                  />
+                </div>
+
+                <div className="field">
+                  <label htmlFor="login-password">Password</label>
+                  <input
+                    id="login-password"
+                    type="password"
+                    className="text-input"
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    disabled={loginBusy || isLockedOut}
+                    required
+                  />
+                </div>
+
+                <button
+                  type="submit"
+                  className="btn-primary btn-block"
+                  disabled={loginBusy || isLockedOut || !username.trim() || !password}
+                >
+                  {isLockedOut
+                    ? `Locked (${lockoutSecondsLeft}s)`
+                    : loginBusy
+                      ? 'Signing in…'
+                      : 'Sign In'}
+                </button>
+              </form>
+              <p className="section-note small-print">
+                <Icon name="lock" size={14} /> You stay signed in for at most 8 hours. After 5 wrong
+                passwords in 15 minutes, sign-in pauses for a while to stop people guessing.
+              </p>
+            </section>
+          </div>
+        ) : showPanel ? (
+          /* PAGE 3: SECURITY (S2-09 / S3-11 / S4-13 + proposed admin endpoints) */
+          <div className="admin-layout">
+            <div className="page-header">
+              <div>
+                <h1>Security</h1>
+                <p className="page-lead">
+                  What the assistant protected, who is using it, and whether every safety part
+                  is working.
                 </p>
+              </div>
+            </div>
 
-                {maskedTextsError && (
-                  <div
-                    className="meta-box"
-                    role="alert"
-                    style={{
-                      marginTop: '16px',
-                      color: '#FCA5A5',
-                      borderColor: '#EF4444',
-                      backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                    }}
-                  >
-                    {maskedTextsError}
-                  </div>
-                )}
+            <div className="admin-shell">
+              <AdminSidebar
+                active={adminTab === 'request' ? requestBackTab || 'activity' : adminTab}
+                onChange={openAdminTab}
+                counts={adminCounts}
+                onRefresh={refreshSecurityPanel}
+                refreshing={eventsLoading || maskedTextsLoading}
+              />
 
-                {!maskedTextsError && maskedTextsLoading && maskedTexts.length === 0 && (
-                  <div className="meta-box" style={{ marginTop: '16px', color: '#94A3B8' }}>
-                    Loading masked texts…
-                  </div>
-                )}
+              <div className="admin-main">
+                {eventsError && <ErrorExplanation code={eventsErrorCode} message={eventsError} />}
 
-                {!maskedTextsError && (!maskedTextsLoading || maskedTexts.length > 0) && (
-                  <MaskedTextsTable
-                    items={maskedTexts}
-                    expandedItems={expandedMaskedTexts}
-                    onToggleExpand={toggleMaskedTextExpand}
+                {!eventsError && adminTab === 'overview' && (
+                  <OverviewTab
+                    events={events}
+                    eventsLoading={eventsLoading}
+                    aiCalls={aiCalls}
+                    detector={detector}
+                    sync={slackSync}
+                    onOpen={openAdminTab}
+                    onOpenRequest={openRequest}
                   />
                 )}
+
+                {!eventsError && adminTab === 'request' && (
+                  <RequestDetail
+                    requestId={selectedRequest}
+                    events={events}
+                    aiCalls={aiCalls}
+                    maskedTexts={maskedTexts}
+                    scores={detectorScores}
+                    onBack={() => openAdminTab(requestBackTab)}
+                  />
+                )}
+
+                {!eventsError && adminTab === 'activity' && (
+                  <div className="tab-panel">
+                    <header className="page-head">
+                      <div>
+                        <h2>Activity log</h2>
+                        <p className="page-lead">
+                          The full gateway log, step by step, newest first, with the exact codes. It
+                          never contains message text, questions, answers or hidden values; only
+                          kinds and counts.
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        className={`btn-ghost ${groupByRequest ? 'active' : ''}`}
+                        onClick={() => setGroupByRequest((prev) => !prev)}
+                      >
+                        {groupByRequest ? 'Show All Steps' : 'Group by Request'}
+                      </button>
+                    </header>
+
+                    {eventsLoading && events.length === 0 && (
+                      <div className="meta-box empty-state">Loading security events…</div>
+                    )}
+                    {!eventsLoading && events.length === 0 && (
+                      <div className="meta-box empty-state">No security events recorded yet.</div>
+                    )}
+                    {events.length > 0 && (
+                      <SecurityEventsTable
+                        events={events}
+                        groupByRequest={groupByRequest}
+                        expandedRequests={expandedRequests}
+                        onToggleExpand={toggleRequestExpand}
+                        onOpenRequest={openRequest}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {!eventsError && adminTab === 'masked' && (
+                  <div className="tab-panel">
+                    <header className="page-head">
+                      <div>
+                        <h2>Masked texts</h2>
+                        <p className="page-lead">
+                          Sanitized prompts sent to AI and messages removed as suspicious (newest first)
+                        </p>
+                      </div>
+                    </header>
+                    <p className="section-note">
+                      <strong>Sent to AI</strong>: the masked text the AI received, exactly as it saw
+                      it. <strong>Removed as suspicious</strong>: a message removed because it
+                      contained hidden instructions; it was never sent to the AI. These texts hold
+                      no real key or personal data and are deleted after 7 days.
+                    </p>
+                    {maskedTextsError && (
+                      <ErrorExplanation code={maskedTextsErrorCode} message={maskedTextsError} />
+                    )}
+                    {!maskedTextsError && maskedTextsLoading && maskedTexts.length === 0 && (
+                      <div className="meta-box empty-state">Loading masked texts…</div>
+                    )}
+                    {!maskedTextsError && (!maskedTextsLoading || maskedTexts.length > 0) && (
+                      <MaskedTextsTable
+                        items={maskedTexts}
+                        expandedItems={expandedMaskedTexts}
+                        onToggleExpand={toggleMaskedTextExpand}
+                      />
+                    )}
+                  </div>
+                )}
+
+                {!eventsError && adminTab === 'flagged' &&
+                  (flagged.status === 'error' ? (
+                    <div className="tab-panel">
+                      <ResourceState resource={flagged} what="blocked messages" />
+                    </div>
+                  ) : (
+                    <FlaggedTab
+                      items={flaggedItems}
+                      fallback={flaggedFallback}
+                      loading={flagged.status === 'loading' || flagged.status === 'idle'}
+                      onOpenRequest={openRequest}
+                    />
+                  ))}
+
+                {!eventsError && adminTab === 'ai' && (
+                  <AiUsageTab resource={aiCalls} events={events} onOpenRequest={openRequest} />
+                )}
+                {!eventsError && adminTab === 'detector' && (
+                  <DetectorTab detector={detector} maskedTexts={maskedTexts} onOpenRequest={openRequest} />
+                )}
+                {!eventsError && adminTab === 'channels' && <ChannelsTab resource={channelsInfo} />}
+                {!eventsError && adminTab === 'people' && (
+                  <PeopleTab accounts={accounts} sessions={sessions} />
+                )}
+                {!eventsError && adminTab === 'sync' && (
+                  <SyncTab sync={slackSync} onSync={handleSlackSync} syncBusy={syncBusy} />
+                )}
               </div>
-            )}
+            </div>
           </div>
         ) : (
           /* PAGE 2: CHAT */
-          <div>
-            <div className="card">
-              <h2>Chat</h2>
-              <p style={{ color: '#94A3B8', fontSize: '13px', marginTop: '4px' }}>
-                Connected Server Address (Read from Settings): <code>{API_URL}</code>
+          <div className="chat-layout">
+            <section className="chat-hero">
+              <h1>Ask about your team&apos;s Slack</h1>
+              <p className="page-lead">
+                Answers come only from channels you can see. Secrets and personal data are hidden
+                before the AI reads anything.
               </p>
+            </section>
+
+            <div className="card chat-card">
+              {!displayedQuestion && !typing && !errorInfo && !answerData && (
+                <div className="chat-empty">
+                  <span className="chat-empty-icon" aria-hidden="true">
+                    <Icon name="chat" size={28} />
+                  </span>
+                  <p>
+                    Try <span className="example">What happened in #dev this week?</span>
+                  </p>
+                </div>
+              )}
 
               {displayedQuestion && (
-                <div style={{ marginTop: '20px', textAlign: 'right' }}>
-                  <span
-                    style={{
-                      display: 'inline-block',
-                      backgroundColor: '#0F172A',
-                      border: '1px solid #334155',
-                      padding: '10px 16px',
-                      borderRadius: '10px',
-                    }}
-                  >
-                    {displayedQuestion}
+                <div className="question-row">
+                  <span className="question-bubble">
+                    <MaskedText text={displayedQuestion} />
                   </span>
                 </div>
               )}
 
-              {/* "Typing…" Waiting State */}
-              {typing && (
-                <div className="meta-box" style={{ marginTop: '16px', color: '#38BDF8' }}>
-                  Typing…
-                </div>
-              )}
+              {/* "Typing…" waiting state: the seven checks run */}
+              {typing && <SafetyJourneyWaiting />}
 
-              {/* Error State (422, 500, 502, 504 or Network Error) */}
+              {/* Error State (422, 500, 502, 503, 504 or Network Error) */}
               {errorInfo && !typing && (
-                <div
-                  className="meta-box"
-                  role="alert"
-                  style={{
-                    marginTop: '16px',
-                    color: '#FCA5A5',
-                    borderColor: '#EF4444',
-                    backgroundColor: 'rgba(239, 68, 68, 0.08)',
-                  }}
-                >
-                  <strong>Error: </strong>
-                  {errorInfo.message}
-                </div>
+                <ErrorExplanation code={errorInfo.code} message={errorInfo.message} />
               )}
 
               {/* Answer, Warning, Sources and Security Summary */}
@@ -1243,9 +1448,6 @@ export default function App() {
                           data-testid={`channel-token-${seg.color}`}
                           data-channel={seg.channel}
                           data-color={seg.color}
-                          style={{
-                            color: seg.color === 'blue' ? '#38BDF8' : '#F87171',
-                          }}
                         >
                           {seg.text}
                         </span>
@@ -1266,6 +1468,8 @@ export default function App() {
                     onChange={handleQuestionChange}
                     onKeyDown={handleQuestionKeyDown}
                     autoComplete="off"
+                    spellCheck={false}
+                    aria-label="Your question"
                   />
 
                   {isPickerOpen && (
@@ -1296,14 +1500,27 @@ export default function App() {
                     </ul>
                   )}
                 </div>
-                <button type="submit" className="btn-primary" disabled={typing}>
+                <button type="submit" className="btn-primary btn-send" disabled={typing}>
+                  <Icon name="send" size={18} />
                   Send
                 </button>
               </form>
               <p className="channel-picker-hint" data-testid="channel-picker-hint">
                 {CHANNEL_PICKER_HINT}
               </p>
+              {hasUnknownChannel && (
+                <p className="channel-picker-hint text-danger">
+                  A red channel name is not in your list. You can still send it, but the answer
+                  will be &quot;no access&quot;; whether the channel exists is not revealed on
+                  purpose.
+                </p>
+              )}
+              <p className="server-line">
+                Connected Server Address (Read from Settings): <code>{API_URL}</code>
+              </p>
             </div>
+
+            <HowItWorks />
           </div>
         )}
       </main>

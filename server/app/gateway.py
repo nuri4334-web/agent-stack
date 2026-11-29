@@ -25,7 +25,7 @@ from .database.suspicious_messages import SuspiciousMessageWriteError, write_sus
 from .filters import injection
 from .filters.api import Vault, mask_secrets
 from .filters.output import clean_answer
-from .schemas import AskResponse, SecuritySummary, SourceMessage
+from .schemas import AskResponse, RemovedMessage, SecuritySummary, SourceMessage
 
 log = logging.getLogger("agentstack")
 
@@ -81,6 +81,8 @@ class RequestContext:
     # Message texts, placeholders and (after presentation) real values: never in repr (S3-12).
     selected_messages: list[SourceMessage] = field(default_factory=list, repr=False)  # masked by the sanitization step
     sources: list[SourceMessage] = field(default_factory=list, repr=False)  # the messages really sent to the AI
+    # Where and from whom the removed (suspicious) messages came; no text (set by the sanitization step).
+    removed_messages: list[RemovedMessage] = field(default_factory=list, repr=False)
     # The masked question; None until the sanitization step ran, and ask_ai refuses to run without it.
     question_for_ai: str | None = field(default=None, repr=False)
     # One per request, in memory only, never logged or written. The lambda reads the module name at call time.
@@ -250,6 +252,10 @@ def sanitization(c: RequestContext) -> None:
     c.security.masked = screen_masked(masked_kinds)
     c.security.alarm = question_secrets.alarm  # only a secret in the question itself gives an alarm
     c.security.suspicious = len(removed)
+    c.removed_messages = [
+        RemovedMessage(source=message.source, channel=message.channel, author=author, time=message.time)
+        for message, author in removed
+    ]
     if not c.selected_messages:
         # Every selected message was removed: nothing is left for the AI (API contract 8: "No messages were found").
         c.reason_code = "NO_MESSAGES"
@@ -514,5 +520,6 @@ def handle_question(
         status=c.status,
         answer=answer,
         sources=c.sources if c.status == "ok" else [],
+        removed_messages=c.removed_messages if c.status == "ok" else [],
         security=c.security,
     )

@@ -265,3 +265,105 @@ export async function getChannels() {
 
   return Array.isArray(data?.channels) ? data.channels : [];
 }
+
+// ---- Proposed admin endpoints (not in the server yet) ----------------------------------
+// Some of these are from the earlier draft and differ from API contract v6 (S5-07 aligns them). Until the server has them, a 404 or 405
+// becomes NOT_AVAILABLE and the screen says "not connected yet" instead of failing.
+
+async function adminRequest(path, { method = 'GET', body } = {}) {
+  let response;
+  try {
+    response = await fetch(`${API_URL}${path}`, {
+      method,
+      credentials: 'include',
+      headers: body ? { 'Content-Type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  if (response.status === 401) {
+    throw new ApiError(401, 'UNAUTHENTICATED', 'Please sign in.');
+  }
+  if (response.status === 403) {
+    throw new ApiError(403, 'FORBIDDEN', "You don't have permission.");
+  }
+  if (response.status === 404 || response.status === 405) {
+    throw new ApiError(response.status, 'NOT_AVAILABLE', 'This part is not connected to the server yet.');
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError(response.status, 'INVALID_RESPONSE', 'Received an invalid response from the server.');
+    }
+  }
+
+  if (!response.ok) {
+    const code = data?.error?.code || 'SERVER_ERROR';
+    const message = data?.error?.message || 'Could not load this part.';
+    throw new ApiError(response.status, code, message);
+  }
+  return data;
+}
+
+/** AI call records: model, result, messages sent, tokens, duration. Never question or answer text. */
+export async function getAdminAiCalls(limit = 50) {
+  const data = await adminRequest(`/api/admin/ai-calls?limit=${limit}`);
+  return Array.isArray(data?.calls) ? data.calls : [];
+}
+
+/** Every synced channel with its status (allowed / excluded / blocked) and members. */
+export async function getAdminChannels() {
+  const data = await adminRequest('/api/admin/channels');
+  return Array.isArray(data?.channels) ? data.channels : [];
+}
+
+/** Accounts: user name, name, role, active, Slack linked. Never the password hash. */
+export async function getAdminAccounts() {
+  const data = await adminRequest('/api/admin/accounts');
+  return Array.isArray(data?.accounts) ? data.accounts : [];
+}
+
+/** Open sessions: who, since when, until when. Never the session token. */
+/**
+ * Every message the assistant kept away from the AI, always masked (API contract v6, 9h, S5-02):
+ * removed by the detector, a secret hidden at sync, a secret typed into a question.
+ */
+export async function getAdminFlagged(kind = 'all', limit = 100) {
+  const data = await adminRequest(`/api/admin/flagged?kind=${encodeURIComponent(kind)}&limit=${limit}`);
+  return Array.isArray(data?.items) ? data.items : [];
+}
+
+export async function getAdminSessions() {
+  const data = await adminRequest('/api/admin/sessions');
+  return Array.isArray(data?.sessions) ? data.sessions : [];
+}
+
+/** The last Slack sync and whether one is running. */
+export async function getAdminSlackSync() {
+  return adminRequest('/api/admin/slack-sync');
+}
+
+/** Starts a Slack sync (admin only). */
+export async function startAdminSlackSync() {
+  return adminRequest('/api/admin/slack-sync', { method: 'POST', body: {} });
+}
+
+/** Hidden instruction detector: is it ready, and the last measurement (counts only). */
+export async function getAdminDetector() {
+  return adminRequest('/api/admin/detector');
+}
+
+/** Detector scores of the messages one request checked: channel, score, verdict. Never text. */
+export async function getAdminDetectorScores(requestId) {
+  const data = await adminRequest(`/api/admin/requests/${encodeURIComponent(requestId)}/detector`);
+  return {
+    available: data?.available !== false,
+    threshold: Number(data?.threshold) || 0.5,
+    checked: Array.isArray(data?.checked) ? data.checked : [],
+  };
+}

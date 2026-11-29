@@ -1,0 +1,1107 @@
+// Explanations for every security state the screen shows: what happened and why.
+// The texts name only kinds and counts, never a masked value (API contract v5).
+
+import { groupEventsByRequestId } from './security.js';
+
+export const NO_MESSAGES_ANSWER = 'No messages were found for this question.';
+
+/** The seven gateway steps in the order they run (data-model.md, S2-04). */
+export const GATEWAY_STEPS = [
+  'identity',
+  'authorization',
+  'data_selection',
+  'sanitization',
+  'ask_ai',
+  'response_check',
+  'presentation',
+];
+
+const STEP_INFO = {
+  identity: {
+    label: 'Identity',
+    detail:
+      'The session cookie is checked. Who is asking comes only from the session; no field in the request can change it.',
+  },
+  authorization: {
+    label: 'Authorization',
+    detail:
+      "Checks that the channel is open to the assistant and that the person's Slack account is a member of it. The admin role gives no channel access.",
+  },
+  data_selection: {
+    label: 'Data selection',
+    detail:
+      'Only messages from channels the person can read, and only those that match the question, are selected.',
+  },
+  sanitization: {
+    label: 'Sanitization',
+    detail:
+      'Keys become [REDACTED]; personal data and names become placeholders like EMAIL_1 and PERSON_1. Messages with hidden instructions are removed.',
+  },
+  ask_ai: {
+    label: 'AI',
+    detail: 'The sanitized text is sent to the AI. The AI never sees the real values.',
+  },
+  response_check: {
+    label: 'Response check',
+    detail:
+      'External links and images are removed from the answer, and the answer is scanned for secrets once more.',
+  },
+  presentation: {
+    label: 'Presentation',
+    detail:
+      'Placeholders are turned back into the real names and data for the person who asked. [REDACTED] is never restored.',
+  },
+  login: { label: 'Login', detail: 'The user name and the password are checked.' },
+  logout: { label: 'Logout', detail: 'The session is deleted on the server.' },
+  slack_sync: {
+    label: 'Slack sync',
+    detail:
+      'Slack channels, members and messages are copied to the database; keys are masked on the way in.',
+  },
+};
+
+export function stepLabel(step) {
+  return STEP_INFO[step]?.label || step || '—';
+}
+
+export function stepDetail(step) {
+  return STEP_INFO[step]?.detail || '';
+}
+
+export function isGatewayStep(step) {
+  return GATEWAY_STEPS.includes(step);
+}
+
+export function isStoppedDecision(decision) {
+  return decision === 'stopped' || decision === 'error';
+}
+
+// Reason codes: api-contract.md section 11 and data-model.md (Slack sync).
+const REASONS = {
+  UNAUTHENTICATED: {
+    short: 'No valid session',
+    detail:
+      'The request had no valid session: not signed in, a made-up cookie, a logged-out cookie or an expired 8-hour session. The request was stopped at the first step.',
+  },
+  INVALID_CREDENTIALS: {
+    short: 'Wrong user name or password',
+    detail:
+      'Login failed. The user may not exist, the account may be inactive, or the password may be wrong or never set. All four get the same code on purpose, so nobody can find out which user names exist.',
+  },
+  TOO_MANY_ATTEMPTS: {
+    short: 'Too many attempts',
+    detail:
+      '5 wrong attempts for this user name (or 30 from the same IP address) in 15 minutes. Until the time is up, even the right password is refused; this stops password guessing.',
+  },
+  NO_SLACK_ACCOUNT: {
+    short: 'No linked Slack account',
+    detail:
+      "The person's account has no linked Slack account, so they can read no channel. The admin role gives no channel access either.",
+  },
+  NOT_CHANNEL_MEMBER: {
+    short: 'Not a member of the channel',
+    detail:
+      "The person's Slack account is not a member of this channel. The question was stopped; no message of the channel was read.",
+  },
+  CHANNEL_NOT_ALLOWED: {
+    short: 'Channel not open to the assistant',
+    detail:
+      'The channel is not on the list of channels the assistant may read, or it is blocklisted. Blocklisted channels are closed even to their members.',
+  },
+  NO_SLACK_DATA: {
+    short: 'No Slack data',
+    detail: 'The database has no Slack data. Slack sync has to run first.',
+  },
+  NO_MESSAGES: {
+    short: 'Nothing to send',
+    detail:
+      'No message matched the question, or every selected message was removed because it contained hidden instructions.',
+  },
+  SECURITY_CHECK_UNAVAILABLE: {
+    short: 'Security check did not run',
+    detail:
+      'The hidden instruction detector did not work. The messages could not be checked, so none was sent: sending nothing is safer than sending unchecked text. The user saw a 503 error.',
+  },
+  PROVIDER_ERROR: {
+    short: 'AI returned an error',
+    detail:
+      'The AI provider returned an error or the request limit was reached. No answer was shown to the user.',
+  },
+  TIMEOUT: {
+    short: 'AI did not answer in time',
+    detail: 'The AI did not answer within the time limit. No answer was shown to the user.',
+  },
+  CHANNEL_LIST_FAILED: {
+    short: 'Channel list not fetched',
+    detail: 'The Slack channel list could not be fetched; nothing was written to the database.',
+  },
+  USER_LIST_FAILED: {
+    short: 'User list not fetched',
+    detail: 'The Slack user list could not be fetched; nothing was written to the database.',
+  },
+  DB_WRITE_FAILED: {
+    short: 'Database write failed',
+    detail: 'The user and channel lists could not be written; nothing was written.',
+  },
+  BOT_NOT_IN_CHANNEL: {
+    short: 'Bot not in the channel',
+    detail:
+      'The channel is open to the assistant but the Slack bot was not added to it; no request was sent to Slack for this channel.',
+  },
+  CHANNEL_FETCH_FAILED: {
+    short: 'Channel data not fetched',
+    detail: "The channel's members or messages could not be fetched. The channel's old rows were not touched.",
+  },
+  CHANNEL_WRITE_FAILED: {
+    short: 'Channel data not written',
+    detail: "The channel's data could not be written; the changes for that channel were rolled back.",
+  },
+  CHANNEL_FILTER_FAILED: {
+    short: 'Secret filter failed',
+    detail:
+      'The secret filter failed on a message. Nothing from that channel was written; unmasked text is never stored.',
+  },
+  SOME_CHANNELS_FAILED: {
+    short: 'Some channels failed',
+    detail: "The sync finished but at least one channel failed. The details are on that channel's own row.",
+  },
+};
+
+const UNEXPECTED_STOP = {
+  short: 'Unexpected error',
+  detail:
+    'The step stopped without a code, which means an unexpected error. The user saw a 500 error. Details are only in the server log, with the request id and the error type.',
+};
+
+/**
+ * Explains an audit reason code. Returns `null` when there is nothing to explain
+ * (a passed step without a code).
+ */
+export function explainReason(code, decision) {
+  if (code && REASONS[code]) {
+    return { code, ...REASONS[code] };
+  }
+  if (code) {
+    return { code, short: 'Unknown code', detail: `No explanation for this code yet: ${code}.` };
+  }
+  if (isStoppedDecision(decision)) {
+    return { code: null, ...UNEXPECTED_STOP };
+  }
+  return null;
+}
+
+// Masked kinds: api-contract.md section 9.
+const KIND_INFO = {
+  slack_token: { label: 'Slack token', group: 'secret' },
+  github_token: { label: 'GitHub token', group: 'secret' },
+  aws_key: { label: 'AWS key', group: 'secret' },
+  google_key: { label: 'Google API key', group: 'secret' },
+  openai_key: { label: 'OpenAI key', group: 'secret' },
+  anthropic_key: { label: 'Anthropic key', group: 'secret' },
+  private_key: { label: 'Private key', group: 'secret' },
+  env_secret: { label: '.env secret', group: 'secret' },
+  db_password: { label: 'Database password', group: 'secret' },
+  bearer_token: { label: 'Bearer token', group: 'secret' },
+  email: { label: 'Email address', group: 'personal' },
+  phone: { label: 'Phone number', group: 'personal' },
+  tckn: { label: 'Turkish ID number', group: 'personal' },
+  iban: { label: 'IBAN', group: 'personal' },
+  card: { label: 'Card number', group: 'personal' },
+  person: { label: 'Person name', group: 'name' },
+};
+
+export const KIND_GROUPS = {
+  secret: {
+    label: 'Secret',
+    detail: 'Replaced by [REDACTED]. Never restored; nobody can see it.',
+  },
+  personal: {
+    label: 'Personal data',
+    detail:
+      'Replaced by a placeholder like EMAIL_1. The AI did not see it; it is restored in the answer for the person who asked.',
+  },
+  name: {
+    label: 'Person name',
+    detail:
+      'Replaced by a placeholder like PERSON_1. The AI did not see it; it is restored in the answer for the person who asked.',
+  },
+  other: { label: 'Other', detail: 'No explanation for this kind yet.' },
+};
+
+const GROUP_ORDER = ['secret', 'personal', 'name', 'other'];
+
+function placeholderFor(kind, group) {
+  if (group === 'secret') return '[REDACTED]';
+  if (group === 'personal' || group === 'name') return `${kind.toUpperCase()}_1`;
+  return '';
+}
+
+export function kindLabel(kind) {
+  return KIND_INFO[kind]?.label || kind;
+}
+
+/**
+ * Turns `masked_kinds` ({ kind: count }) into display rows, secrets first.
+ * Only kinds and counts: a masked value never reaches the screen.
+ */
+export function describeMaskedKinds(maskedKinds) {
+  if (!maskedKinds || typeof maskedKinds !== 'object' || Array.isArray(maskedKinds)) {
+    return [];
+  }
+  const rows = [];
+  for (const [kind, rawCount] of Object.entries(maskedKinds)) {
+    const count = Math.floor(Number(rawCount));
+    if (!kind || !Number.isFinite(count) || count <= 0) continue;
+    const group = KIND_INFO[kind]?.group || 'other';
+    rows.push({ kind, label: kindLabel(kind), count, group, placeholder: placeholderFor(kind, group) });
+  }
+  rows.sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group));
+  return rows;
+}
+
+/** "2 × Slack token, 3 × Person name" (kinds and counts only). */
+export function formatKindCounts(maskedKinds) {
+  return describeMaskedKinds(maskedKinds)
+    .map((row) => `${row.count} × ${row.label}`)
+    .join(', ');
+}
+
+function plural(count, one, many) {
+  return count === 1 ? one : many;
+}
+
+// ---- Chat screen --------------------------------------------------------------------
+
+export const ALARM_EXPLANATION =
+  'A certain key or token was found in your question. The question was not stopped, but the key was replaced by [REDACTED] before the AI and was never stored, which is why your question also shows [REDACTED]. Because you typed the key somewhere, treat it as leaked and create a new one.';
+
+export const NO_ACCESS_EXPLANATION =
+  'Your question was not answered and was never sent to the AI. Possible reasons: the channel does not exist, it is not open to the assistant, your Slack account is not a member of it, or your account has no linked Slack account. The screen does not say which one on purpose: otherwise it would reveal which private channels exist. The real reason is visible only to admins in the Security Panel.';
+
+export function suspiciousExplanation(allRemoved = false) {
+  const base =
+    'These messages looked like text trying to give the AI hidden commands (prompt injection). They were not sent to the AI and are not in the sources.';
+  return allRemoved
+    ? `${base} Every selected message was suspicious, so the AI was not called at all.`
+    : base;
+}
+
+/**
+ * The removed (suspicious) messages of an answer, for the person who asked: only where and from whom.
+ * Reads only source, channel, author and time; anything else (a text, an id) is dropped even if a server sent it.
+ */
+export function removedMessagesOf(answerData) {
+  const list = Array.isArray(answerData?.removed_messages) ? answerData.removed_messages : [];
+  return list
+    .filter((m) => m && typeof m.channel === 'string' && typeof m.author === 'string')
+    .map((m, idx) => ({
+      key: `${m.channel}:${m.time || ''}:${idx}`,
+      source: m.source === 'jira' ? 'jira' : 'slack',
+      channel: m.channel,
+      author: m.author,
+      time: typeof m.time === 'string' ? m.time : null,
+    }));
+}
+
+/** The three kinds of blocked messages an admin sees (API contract v6, GET /api/admin/flagged). */
+export const FLAGGED_KINDS = {
+  removed: {
+    label: 'Hidden instructions',
+    short: 'Removed before the AI',
+    text: 'The detector found text trying to command the AI. The message was not sent to the AI.',
+    tone: 'warn',
+    icon: 'radar',
+  },
+  secret_masked: {
+    label: 'Secret in Slack or Jira',
+    short: 'Hidden when copied',
+    text: 'A key or password in a stored message was replaced by [REDACTED] when it was copied from Slack or Jira.',
+    tone: 'neutral',
+    icon: 'eyeOff',
+  },
+  question_secret: {
+    label: 'Secret in a question',
+    short: 'Hidden before the AI',
+    text: 'Someone typed a key or password into a question. It was replaced before the AI and never stored.',
+    tone: 'stop',
+    icon: 'alert',
+  },
+};
+
+/** Keeps only the contract fields of a flagged item; unknown kinds are dropped. */
+export function normalizeFlagged(items) {
+  return (Array.isArray(items) ? items : [])
+    .filter((it) => it && FLAGGED_KINDS[it.kind])
+    .map((it, idx) => ({
+      key: `${it.kind}:${it.request_id || ''}:${it.time || ''}:${idx}`,
+      kind: it.kind,
+      source: it.source === 'jira' ? 'jira' : 'slack',
+      channel: typeof it.channel === 'string' ? it.channel : null,
+      author: typeof it.author === 'string' && it.author ? it.author : null,
+      time: typeof it.time === 'string' ? it.time : null,
+      maskedText: typeof it.masked_text === 'string' ? it.masked_text : null,
+      kinds: it.kinds && typeof it.kinds === 'object' ? it.kinds : {},
+      score: typeof it.score === 'number' ? it.score : null,
+      ruleHit: it.rule_hit === true,
+      requestId: typeof it.request_id === 'string' ? it.request_id : null,
+    }));
+}
+
+/**
+ * Until the server has /api/admin/flagged: the detector's removed messages from /api/admin/masked-texts
+ * (with source and author since v6) in the same shape.
+ */
+export function flaggedFromMaskedTexts(maskedTexts) {
+  return normalizeFlagged(
+    (Array.isArray(maskedTexts) ? maskedTexts : [])
+      .filter((it) => it?.kind === 'removed_suspicious')
+      .map((it) => ({
+        kind: 'removed',
+        source: it.source,
+        channel: it.channel,
+        author: it.author,
+        time: it.created_at,
+        masked_text: it.text,
+        kinds: {},
+        score: it.score,
+        request_id: it.request_id,
+      })),
+  );
+}
+
+export function countFlagged(items) {
+  const counts = { all: items.length, removed: 0, secret_masked: 0, question_secret: 0 };
+  for (const it of items) counts[it.kind] += 1;
+  return counts;
+}
+
+export const REMOVED_LIST_NOTE =
+  'Who wrote them and when. Their text is not shown here on purpose; you can read them in Slack or Jira.';
+
+function toCount(value) {
+  const num = Math.floor(Number(value));
+  return Number.isFinite(num) && num > 0 ? num : 0;
+}
+
+/** Was the AI called for this `/api/ask` answer? (contract v5, section 8) */
+export function wasAiCalled(answerData) {
+  if (!answerData || answerData.status !== 'ok') return false;
+  const sources = Array.isArray(answerData.sources) ? answerData.sources : [];
+  return !(answerData.answer === NO_MESSAGES_ANSWER && sources.length === 0);
+}
+
+/** One sentence under the sources list. */
+export function sourcesNote(answerData) {
+  if (!answerData) return '';
+  if (answerData.status === 'no_access') {
+    return 'The question stopped at the authorization step, so no message was read.';
+  }
+  const suspicious = toCount(answerData.security?.suspicious);
+  if (!wasAiCalled(answerData)) {
+    return suspicious > 0
+      ? 'Every selected message was suspicious, so none was sent.'
+      : 'No message matched the question.';
+  }
+  return 'The messages really sent to the AI, in the order they were sent. Gray marks are hidden values.';
+}
+
+/**
+ * The security check list under an answer: one row per protection.
+ * tone: 'success' | 'warning' | 'danger' | 'neutral' | 'muted'
+ */
+export function buildSecurityChecks(answerData) {
+  if (!answerData) return [];
+  const security = answerData.security || {};
+  const masked = toCount(security.masked);
+  const suspicious = toCount(security.suspicious);
+  const blocked = toCount(security.blocked);
+  const alarm = security.alarm === true;
+  const sources = Array.isArray(answerData.sources) ? answerData.sources : [];
+
+  const identity = {
+    id: 'identity',
+    tone: 'success',
+    label: 'Who you are',
+    text: 'Your session was checked on the server. Who is asking comes only from the session.',
+  };
+
+  if (answerData.status === 'no_access') {
+    return [
+      identity,
+      {
+        id: 'authorization',
+        tone: 'danger',
+        label: 'What you can see',
+        text: 'Stopped. You cannot ask about this channel with this assistant; see above.',
+      },
+      {
+        id: 'rest',
+        tone: 'muted',
+        label: 'Other steps',
+        text: 'Did not run: the question stopped at authorization, so no message was selected and the AI was not called.',
+      },
+    ];
+  }
+
+  const aiCalled = wasAiCalled(answerData);
+  const checks = [
+    identity,
+    {
+      id: 'authorization',
+      tone: 'success',
+      label: 'What you can see',
+      text: 'Only channels that are open to the assistant and that your Slack account is a member of were read.',
+    },
+  ];
+
+  if (masked > 0) {
+    checks.push({
+      id: 'masking',
+      tone: alarm ? 'danger' : 'neutral',
+      label: 'Secrets',
+      text:
+        `${masked} ${plural(masked, 'value was', 'values were')} hidden (secrets or personal data): keys became [REDACTED], emails and phone numbers became placeholders like EMAIL_1. The AI did not see the real values.` +
+        (alarm ? ' At least one of them was in your question (ALARM).' : ''),
+    });
+  } else {
+    checks.push({
+      id: 'masking',
+      tone: 'success',
+      label: 'Secrets',
+      text: 'No secrets or personal data were found in the question or the selected messages.',
+    });
+  }
+
+  if (suspicious > 0) {
+    checks.push({
+      id: 'injection',
+      tone: 'warning',
+      label: 'Hidden instructions',
+      text: `${suspicious} ${plural(suspicious, 'message was', 'messages were')} removed because of hidden instructions. ${suspiciousExplanation(!aiCalled)}`,
+    });
+  } else {
+    checks.push({
+      id: 'injection',
+      tone: aiCalled ? 'success' : 'muted',
+      label: 'Hidden instructions',
+      text: aiCalled
+        ? 'No hidden instructions were found in the selected messages.'
+        : 'There were no messages to check.',
+    });
+  }
+
+  if (!aiCalled) {
+    checks.push({
+      id: 'ai',
+      tone: 'muted',
+      label: 'The AI',
+      text: 'Not called: there was nothing left to send.',
+    });
+    return checks;
+  }
+
+  checks.push({
+    id: 'ai',
+    tone: 'neutral',
+    label: 'The AI',
+    text: `Only the sanitized text was sent to the AI (${sources.length} ${plural(sources.length, 'message', 'messages')}). People names were sent as placeholders like PERSON_1 and restored for you in the answer; names are not counted above.`,
+  });
+  checks.push(
+    blocked > 0
+      ? {
+          id: 'response',
+          tone: 'warning',
+          label: 'Answer check',
+          text: `${blocked} external ${plural(blocked, 'link or image was', 'links or images were')} removed from the answer and replaced by "link removed". External links can be used to send data out unnoticed (EchoLeak-type attack).`,
+        }
+      : {
+          id: 'response',
+          tone: 'success',
+          label: 'Answer check',
+          text: 'The answer had no external links or images. It was also scanned for secrets once more.',
+        },
+  );
+  return checks;
+}
+
+// ---- Errors ---------------------------------------------------------------------------
+
+const ERRORS = {
+  SECURITY_CHECK_UNAVAILABLE: {
+    title: 'The security check is down',
+    detail:
+      'The hidden instruction detector is not working, so the messages could not be checked and none was sent to the AI. This is on purpose: sending nothing is safer than sending unchecked text. Tell the administrator.',
+  },
+  PROVIDER_ERROR: {
+    title: 'The AI returned an error',
+    detail: 'The AI provider returned an error or the request limit was reached. Try again in a moment.',
+  },
+  TIMEOUT: {
+    title: 'The AI did not answer in time',
+    detail: 'The answer did not arrive within the time limit. Try again.',
+  },
+  INVALID_REQUEST: {
+    title: 'Invalid request',
+    detail:
+      'The question is empty, longer than 2000 characters, or the request has an unknown field. The server refuses unknown fields on purpose, so an old or tampered client cannot work silently.',
+  },
+  SERVER_ERROR: {
+    title: 'Unexpected server error',
+    detail: 'The request was stopped to stay safe. Details are only in the server log.',
+  },
+  NETWORK_ERROR: {
+    title: 'Cannot reach the server',
+    detail: 'Check that the server is running and that the address is right.',
+  },
+  INVALID_RESPONSE: {
+    title: 'Unexpected response from the server',
+    detail: 'Check that the server and the web app versions match.',
+  },
+  FORBIDDEN: {
+    title: 'This page is for admins only',
+    detail:
+      'Your session is valid but your role is not admin. The role is checked on the server for every request, not only in the browser.',
+  },
+  UNAUTHENTICATED: {
+    title: 'No session, or the session expired',
+    detail: 'A session lasts at most 8 hours. Sign in again.',
+  },
+  INVALID_CREDENTIALS: {
+    title: 'Sign-in failed',
+    detail:
+      'The user name or the password is wrong. The screen does not say which one on purpose: otherwise anyone could find out which user names exist.',
+  },
+  TOO_MANY_ATTEMPTS: {
+    title: 'Too many wrong attempts',
+    detail:
+      '5 wrong attempts in 15 minutes. Until the time is up, even the right password is refused; this stops password guessing.',
+  },
+};
+
+/** Explains an error code from the server (contract v5, section 10). */
+export function explainError(code) {
+  return (
+    ERRORS[code] || {
+      title: 'Something went wrong',
+      detail:
+        'The request could not be completed. If it keeps happening, tell the administrator the time of the request.',
+    }
+  );
+}
+
+// ---- Security panel -------------------------------------------------------------------
+
+/**
+ * Builds the seven-step timeline of one request from its audit rows.
+ * state: 'passed' | 'stopped' | 'not_run' (after a stop) | 'missing' (no row in the list)
+ */
+export function buildRequestTimeline(stepEvents) {
+  const byStep = new Map();
+  for (const ev of Array.isArray(stepEvents) ? stepEvents : []) {
+    if (ev && isGatewayStep(ev.step) && !byStep.has(ev.step)) {
+      byStep.set(ev.step, ev);
+    }
+  }
+  if (byStep.size === 0) return [];
+
+  let stopped = false;
+  return GATEWAY_STEPS.map((step) => {
+    const label = stepLabel(step);
+    if (stopped) return { step, label, state: 'not_run', event: null };
+    const ev = byStep.get(step);
+    if (!ev) return { step, label, state: 'missing', event: null };
+    if (isStoppedDecision(ev.decision)) {
+      stopped = true;
+      return { step, label, state: 'stopped', event: ev };
+    }
+    return { step, label, state: 'passed', event: ev };
+  });
+}
+
+/**
+ * Explains one request group (from `groupEventsByRequestId`) in plain sentences.
+ */
+export function explainRequest(group) {
+  if (!group) return [];
+  const steps = Array.isArray(group.steps) ? group.steps : [];
+  const who = group.person || 'An unknown person';
+  const first = steps[0] || group;
+
+  if (!isGatewayStep(first.step)) {
+    const reason = explainReason(first.reason_code, first.decision);
+    if (first.step === 'login') {
+      return isStoppedDecision(first.decision)
+        ? [`Login attempt stopped: ${reason.short}.`, reason.detail]
+        : [`${who} signed in; a new session was created on the server.`];
+    }
+    if (first.step === 'logout') {
+      return [`${who} signed out; the session was deleted on the server and the old cookie no longer works.`];
+    }
+    if (first.step === 'slack_sync') {
+      const where = first.channel ? ` (#${first.channel})` : '';
+      if (isStoppedDecision(first.decision)) {
+        return [`Slack sync error${where}: ${reason.short}.`, reason.detail];
+      }
+      return reason
+        ? [`Slack sync finished${where}: ${reason.short}.`, reason.detail]
+        : [`Slack sync finished without problems${where}.`];
+    }
+  }
+
+  const asked = group.channel
+    ? `${who} asked a question about #${group.channel}.`
+    : `${who} asked a question.`;
+  const sentences = [asked];
+  const stoppedEv = steps.find((ev) => isGatewayStep(ev.step) && isStoppedDecision(ev.decision));
+  const aiCalled = steps.some((ev) => ev.step === 'ask_ai' && ev.decision === 'passed');
+
+  if (stoppedEv) {
+    const reason = explainReason(stoppedEv.reason_code, stoppedEv.decision);
+    sentences.push(`It stopped at the "${stepFriendly(stoppedEv.step)}" check: ${reason.short}.`);
+    sentences.push(reason.detail);
+  } else {
+    const gatewayCount = steps.filter((ev) => isGatewayStep(ev.step)).length;
+    sentences.push(
+      gatewayCount === GATEWAY_STEPS.length
+        ? `The request passed all ${GATEWAY_STEPS.length} steps.`
+        : `The request passed ${gatewayCount} ${plural(gatewayCount, 'step', 'steps')}.`,
+    );
+  }
+
+  if (group.alarm === true) {
+    sentences.push('The question contained a certain key (ALARM); it became [REDACTED] before the AI.');
+  }
+  const kinds = formatKindCounts(group.masked_kinds);
+  if (kinds) {
+    sentences.push(`Masked: ${kinds}. Values never appear anywhere; only the kind and the count are kept.`);
+  }
+  const suspicious = toCount(group.suspicious_count);
+  if (suspicious > 0) {
+    sentences.push(
+      `${suspicious} ${plural(suspicious, 'message was', 'messages were')} removed before the AI because of hidden instructions.`,
+    );
+  }
+  const blocked = toCount(group.blocked_count);
+  if (blocked > 0) {
+    sentences.push(
+      `${blocked} external ${plural(blocked, 'link or image was', 'links or images were')} removed from the answer.`,
+    );
+  }
+  sentences.push(
+    aiCalled ? 'The AI was called and saw only the sanitized text.' : 'The AI was not called.',
+  );
+  return sentences;
+}
+
+/** Totals for the summary tiles at the top of the panel. */
+export function summarizeEvents(events) {
+  const summary = {
+    requests: 0,
+    stoppedRequests: 0,
+    alarms: 0,
+    masked: 0,
+    suspicious: 0,
+    blocked: 0,
+    failedLogins: 0,
+  };
+  if (!Array.isArray(events)) return summary;
+  const requests = new Set();
+  const stopped = new Set();
+  for (const ev of events) {
+    if (!ev) continue;
+    if (isGatewayStep(ev.step)) {
+      const key = ev.request_id || `${ev.created_at}-${ev.step}`;
+      requests.add(key);
+      if (isStoppedDecision(ev.decision)) stopped.add(key);
+    }
+    if (ev.step === 'login' && isStoppedDecision(ev.decision)) summary.failedLogins += 1;
+    if (ev.alarm === true) summary.alarms += 1;
+    summary.masked += toCount(ev.masked_count);
+    summary.suspicious += toCount(ev.suspicious_count);
+    summary.blocked += toCount(ev.blocked_count);
+  }
+  summary.requests = requests.size;
+  summary.stoppedRequests = stopped.size;
+  return summary;
+}
+
+/** Splits text so placeholders can be marked: `[REDACTED]`, `PERSON_1` … and `link removed`. */
+const PLACEHOLDER_RE = /\[REDACTED\]|\b(?:PERSON|EMAIL|PHONE|TCKN|IBAN|CARD)_\d+\b|link removed/g;
+
+export function splitPlaceholders(text) {
+  if (typeof text !== 'string' || text.length === 0) return [];
+  const parts = [];
+  let last = 0;
+  for (const match of text.matchAll(PLACEHOLDER_RE)) {
+    if (match.index > last) parts.push({ text: text.slice(last, match.index), kind: null });
+    const value = match[0];
+    let kind = 'name';
+    if (value === '[REDACTED]') kind = 'secret';
+    else if (value === 'link removed') kind = 'removed';
+    else if (!value.startsWith('PERSON_')) kind = 'personal';
+    parts.push({ text: value, kind });
+    last = match.index + value.length;
+  }
+  if (last < text.length) parts.push({ text: text.slice(last), kind: null });
+  return parts;
+}
+
+export function placeholderTitle(kind) {
+  if (kind === 'secret') return 'Secret: hidden before the AI, never restored.';
+  if (kind === 'personal') return 'Personal data: the AI saw this placeholder.';
+  if (kind === 'name') return 'Person name: the AI saw this placeholder.';
+  if (kind === 'removed') return 'External link or image: removed by the response check.';
+  return '';
+}
+
+/** The color legend of the panel. */
+export const STATUS_LEGEND = [
+  { tone: 'danger', label: 'Stopped / ALARM', text: 'The request stopped, or the question contained a key.' },
+  { tone: 'warning', label: 'Suspicious / link', text: 'A message or a link was removed.' },
+  { tone: 'neutral', label: 'Masked', text: 'A value was replaced by a placeholder; normal and safe.' },
+  { tone: 'success', label: 'Passed', text: 'The step ran without problems.' },
+];
+
+// ---- Plain-words layer for people who do not write software ----------------------------
+
+const STEP_FRIENDLY = {
+  identity: 'Who you are',
+  authorization: 'What you can see',
+  data_selection: 'Finding messages',
+  sanitization: 'Hiding secrets',
+  ask_ai: 'Asking the AI',
+  response_check: 'Checking the answer',
+  presentation: 'Showing you',
+};
+
+export function stepFriendly(step) {
+  return STEP_FRIENDLY[step] || stepLabel(step);
+}
+
+const STEP_PLAIN = {
+  identity: 'We make sure it is really you. Nobody can ask in someone else’s name.',
+  authorization: 'We only look in channels you are a member of. Being an admin gives no extra access.',
+  data_selection: 'We pick the messages that match your question, and only those.',
+  sanitization: 'Passwords, keys and personal details are hidden. Messages that try to trick the AI are left out.',
+  ask_ai: 'The AI only sees the cleaned-up text, never the real secrets.',
+  response_check: 'Links and images are taken out of the answer, and it is checked for secrets again.',
+  presentation: 'Names come back for you. Hidden secrets never come back.',
+};
+
+/** One sentence anyone can understand, for each of the seven checks. */
+export function stepPlain(step) {
+  return STEP_PLAIN[step] || stepDetail(step);
+}
+
+function s(count) {
+  return count === 1 ? '' : 's';
+}
+
+/**
+ * The seven safety steps of one chat answer, for the animated strip.
+ * state: 'done' | 'note' (something was removed) | 'alert' (ALARM) | 'stopped' | 'ended' | 'skipped'
+ */
+export function buildAnswerJourney(answerData) {
+  if (!answerData) return [];
+  const security = answerData.security || {};
+  const masked = toCount(security.masked);
+  const suspicious = toCount(security.suspicious);
+  const blocked = toCount(security.blocked);
+  const alarm = security.alarm === true;
+  const item = (step, state, note = '') => ({ step, label: stepFriendly(step), state, note });
+  const skipped = (steps) => steps.map((step) => item(step, 'skipped'));
+
+  if (answerData.status === 'no_access') {
+    return [
+      item('identity', 'done'),
+      item('authorization', 'stopped', 'No access'),
+      ...skipped(GATEWAY_STEPS.slice(2)),
+    ];
+  }
+  if (!wasAiCalled(answerData)) {
+    return suspicious > 0
+      ? [
+          ...['identity', 'authorization', 'data_selection'].map((step) => item(step, 'done')),
+          item('sanitization', 'ended', `${suspicious} removed`),
+          ...skipped(GATEWAY_STEPS.slice(4)),
+        ]
+      : [
+          item('identity', 'done'),
+          item('authorization', 'done'),
+          item('data_selection', 'ended', 'Nothing found'),
+          ...skipped(GATEWAY_STEPS.slice(3)),
+        ];
+  }
+
+  const sanitizeNotes = [
+    alarm ? 'Secret in question' : masked > 0 ? `${masked} hidden` : '',
+    suspicious > 0 ? `${suspicious} removed` : '',
+  ].filter(Boolean);
+  let sanitizeState = 'done';
+  if (alarm) sanitizeState = 'alert';
+  else if (sanitizeNotes.length > 0) sanitizeState = 'note';
+
+  return [
+    item('identity', 'done'),
+    item('authorization', 'done'),
+    item('data_selection', 'done', `${(answerData.sources || []).length} found`),
+    item('sanitization', sanitizeState, sanitizeNotes.join(' · ')),
+    item('ask_ai', 'done'),
+    item('response_check', blocked > 0 ? 'note' : 'done', blocked > 0 ? `${blocked} link${s(blocked)} removed` : ''),
+    item('presentation', 'done'),
+  ];
+}
+
+/**
+ * The headline card for answers that have no warning box of their own
+ * (ALARM, suspicious messages and no access have their own boxes).
+ */
+export function buildVerdict(answerData) {
+  if (!answerData || answerData.status === 'no_access') return null;
+  const security = answerData.security || {};
+  if (security.alarm === true || toCount(security.suspicious) > 0) return null;
+  const masked = toCount(security.masked);
+  const blocked = toCount(security.blocked);
+  if (!wasAiCalled(answerData)) {
+    return {
+      tone: 'neutral',
+      title: 'Nothing matched your question',
+      text: 'No message in the channels you can read matched it, so the AI was not asked.',
+    };
+  }
+  if (blocked > 0) {
+    return {
+      tone: 'warn',
+      title: `We removed ${blocked} link${s(blocked)} from the answer`,
+      text: 'External links can be used to send data out unnoticed, so the answer keeps only plain text.',
+    };
+  }
+  if (masked > 0) {
+    return {
+      tone: 'ok',
+      title: `Answer ready · ${masked} private value${s(masked)} hidden`,
+      text: 'Secrets and personal data were replaced before the AI saw anything.',
+    };
+  }
+  return {
+    tone: 'ok',
+    title: 'All 7 safety checks passed',
+    text: 'Nothing private was found and nothing had to be removed.',
+  };
+}
+
+// ---- Admin: plain headline for one request card -------------------------------------------
+
+/**
+ * tone: 'ok' | 'warn' | 'stop' | 'neutral'
+ */
+export function requestHeadline(group) {
+  if (!group) return null;
+  const steps = Array.isArray(group.steps) ? group.steps : [];
+  const first = steps[0] || group;
+  const who = group.person || 'Someone';
+  const reason = explainReason(group.reason_code, group.decision);
+  const stopped = isStoppedDecision(group.decision);
+
+  if (first.step === 'login') {
+    return stopped
+      ? { title: `${who} tried to sign in`, chip: 'Stopped', tone: 'stop', reason: reason?.short || '' }
+      : { title: `${who} signed in`, chip: 'Signed in', tone: 'ok', reason: 'A new session was created' };
+  }
+  if (first.step === 'logout') {
+    return { title: `${who} signed out`, chip: 'Signed out', tone: 'neutral', reason: 'The session was deleted' };
+  }
+  if (first.step === 'slack_sync') {
+    const where = first.channel ? ` · #${first.channel}` : '';
+    return stopped
+      ? { title: `Slack sync${where}`, chip: 'Error', tone: 'stop', reason: reason?.short || '' }
+      : { title: `Slack sync${where}`, chip: 'Done', tone: 'ok', reason: reason?.short || 'Finished without problems' };
+  }
+
+  const title = !group.person
+    ? 'Someone without a session tried to ask'
+    : group.channel
+      ? `${who} asked about #${group.channel}`
+      : `${who} asked a question`;
+  if (stopped) {
+    return { title, chip: 'Stopped', tone: 'stop', reason: reason?.short || '' };
+  }
+  if (group.alarm === true) {
+    return { title, chip: 'Alarm', tone: 'stop', reason: 'A secret in the question was hidden' };
+  }
+  const suspicious = toCount(group.suspicious_count);
+  const blocked = toCount(group.blocked_count);
+  if (suspicious > 0 || blocked > 0) {
+    const parts = [];
+    if (suspicious > 0) parts.push(`${suspicious} message${s(suspicious)} removed`);
+    if (blocked > 0) parts.push(`${blocked} link${s(blocked)} removed`);
+    return { title, chip: 'Answered', tone: 'warn', reason: parts.join(' · ') };
+  }
+  const kinds = formatKindCounts(group.masked_kinds);
+  return {
+    title,
+    chip: 'Answered',
+    tone: 'ok',
+    reason: kinds ? `Hidden: ${kinds}` : 'Nothing had to be hidden',
+  };
+}
+
+// ---- Admin: AI usage, channels, people, system ---------------------------------------------
+
+export function formatNumber(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toLocaleString('en-US') : '—';
+}
+
+export function summarizeAiCalls(calls) {
+  const list = Array.isArray(calls) ? calls : [];
+  const summary = { count: list.length, ok: 0, failed: 0, inputTokens: 0, outputTokens: 0, avgMs: 0, models: [] };
+  const models = new Map();
+  let totalMs = 0;
+  for (const call of list) {
+    if (call?.result === 'ok') summary.ok += 1;
+    else summary.failed += 1;
+    summary.inputTokens += toCount(call?.input_tokens);
+    summary.outputTokens += toCount(call?.output_tokens);
+    totalMs += Number(call?.duration_ms) || 0;
+    if (call?.model) models.set(call.model, (models.get(call.model) || 0) + 1);
+  }
+  summary.avgMs = list.length ? Math.round(totalMs / list.length) : 0;
+  summary.models = [...models.entries()].map(([model, count]) => ({ model, count }));
+  return summary;
+}
+
+export const AI_RESULT_INFO = {
+  ok: { label: 'Answered', tone: 'ok' },
+  provider_error: { label: 'AI error', tone: 'stop' },
+  timeout: { label: 'Too slow', tone: 'stop' },
+};
+
+export const CHANNEL_STATUS_INFO = {
+  allowed: { label: 'Open to the assistant', tone: 'ok', text: 'Its members can ask about it.' },
+  excluded: { label: 'Not included', tone: 'neutral', text: 'The assistant does not read it.' },
+  blocked: { label: 'Blocked', tone: 'stop', text: 'Closed to everyone, even its members.' },
+};
+
+export function channelStatusInfo(status) {
+  return CHANNEL_STATUS_INFO[status] || { label: status || 'Unknown', tone: 'neutral', text: '' };
+}
+
+const SESSION_HOURS = 8;
+
+/** Time left in a session (sessions last at most 8 hours, api-contract.md section 2). */
+export function sessionTimeLeft(expiresAt, now = Date.now()) {
+  const end = new Date(expiresAt).getTime();
+  if (Number.isNaN(end)) return { label: '—', fraction: 0, expired: false };
+  const minutes = Math.round((end - now) / 60000);
+  if (minutes <= 0) return { label: 'Expired', fraction: 0, expired: true };
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  const label = hours > 0 ? `${hours} h ${rest} min left` : `${rest} min left`;
+  return { label, fraction: Math.min(1, minutes / (SESSION_HOURS * 60)), expired: false };
+}
+
+/** Detector status and measurement in plain numbers (counts only, never test items). */
+export function detectorSummary(detector) {
+  const ready = detector?.status === 'ready';
+  const m = detector?.measurement;
+  let measurement = null;
+  if (m && Number(m.total) > 0) {
+    const caught = toCount(m.true_positives);
+    const missed = toCount(m.false_negatives);
+    const falseAlarms = toCount(m.false_positives);
+    const injections = caught + missed;
+    const normal = Math.max(0, toCount(m.total) - injections);
+    measurement = {
+      measuredAt: m.measured_at,
+      total: toCount(m.total),
+      injections,
+      caught,
+      missed,
+      normal,
+      falseAlarms,
+      catchRate: injections ? caught / injections : 0,
+      falseAlarmRate: normal ? falseAlarms / normal : 0,
+    };
+  }
+  return {
+    ready,
+    label: ready ? 'Ready and checking messages' : 'Not working: no message is sent to the AI',
+    tone: ready ? 'ok' : 'stop',
+    measurement,
+  };
+}
+
+/** Icon name (src/Icon.jsx) for each gateway step. */
+export const STEP_ICONS = {
+  identity: 'user',
+  authorization: 'lock',
+  data_selection: 'search',
+  sanitization: 'eyeOff',
+  ask_ai: 'sparkle',
+  response_check: 'shieldCheck',
+  presentation: 'eye',
+};
+
+// ---- Request detail and charts ---------------------------------------------------------
+
+/** Each gateway step of one request with its duration, for the time-per-step chart. */
+export function requestStepDurations(steps) {
+  return buildRequestTimeline(steps).map((item) => ({
+    step: item.step,
+    label: stepFriendly(item.step),
+    state: item.state,
+    ms: item.event ? Number(item.event.duration_ms) || 0 : null,
+  }));
+}
+
+/** One request's audit rows from the loaded events, or null. */
+export function findRequestGroup(events, requestId) {
+  if (!requestId) return null;
+  return groupEventsByRequestId(events).find((g) => g.request_id === requestId) || null;
+}
+
+/** AI calls with who asked, which channel, and each call's share of all tokens. */
+export function aiCallsWithContext(calls, events) {
+  const list = Array.isArray(calls) ? calls : [];
+  const groups = new Map(
+    groupEventsByRequestId(events)
+      .filter((g) => g.request_id)
+      .map((g) => [g.request_id, g]),
+  );
+  const total = list.reduce((sum, c) => sum + toCount(c.input_tokens) + toCount(c.output_tokens), 0);
+  return list.map((call) => {
+    const group = groups.get(call.request_id);
+    const tokens = toCount(call.input_tokens) + toCount(call.output_tokens);
+    return {
+      ...call,
+      person: group?.person ?? null,
+      channel: group?.channel ?? null,
+      tokens,
+      share: total ? tokens / total : 0,
+      hasRequest: Boolean(group),
+    };
+  });
+}
+
+/** How many requests stopped at each step, most first (only steps that stopped something). */
+export function stoppedByStep(events) {
+  const counts = new Map();
+  for (const group of groupEventsByRequestId(events)) {
+    const stopped = group.steps.find((ev) => isGatewayStep(ev.step) && isStoppedDecision(ev.decision));
+    if (stopped) counts.set(stopped.step, (counts.get(stopped.step) || 0) + 1);
+  }
+  return [...counts.entries()]
+    .map(([step, count]) => ({ step, label: stepFriendly(step), count }))
+    .sort((a, b) => b.count - a.count || GATEWAY_STEPS.indexOf(a.step) - GATEWAY_STEPS.indexOf(b.step));
+}
+
+/** Plain verdict for one message the detector checked (score only, never its text). */
+export function detectorVerdict(item) {
+  if (item?.suspicious) {
+    return item.rule_hit
+      ? { label: 'Removed · matched a rule', tone: 'stop' }
+      : { label: 'Removed', tone: 'stop' };
+  }
+  return { label: 'Passed', tone: 'ok' };
+}

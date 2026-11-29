@@ -195,7 +195,9 @@ def test_k1_question_text_is_not_checked_by_the_detector(client_as, sent_to_ai):
 
 def test_k1_no_new_response_field(client_as, sent_to_ai):
     body = _ask(client_as("ali"), "#dev'i özetle").json()
-    assert set(body) == {"request_id", "status", "answer", "sources", "security"}
+    # Changed (new field removed_messages): it tells where the removed messages came from,
+    # never their text (tests/test_removed_messages.py). security keeps its four fields.
+    assert set(body) == {"request_id", "status", "answer", "sources", "removed_messages", "security"}
     assert set(body["security"]) == {"blocked", "masked", "suspicious", "alarm"}
 
 
