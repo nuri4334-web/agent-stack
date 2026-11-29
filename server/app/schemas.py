@@ -50,6 +50,19 @@ class SourceMessage(BaseModel):
     text: str
 
 
+class RemovedMessage(BaseModel):
+    """A selected message removed before the AI as a hidden instruction (S4-02), told to the asking person.
+
+    Only where and from whom: never the text, never the message id. The person passed the channel/project check, so
+    they can read the message in Slack/Jira themselves.
+    """
+
+    source: Literal["slack", "jira"] = "slack"
+    channel: str  # the Slack channel name or the Jira project key
+    author: str  # the real display name, like the author of a source
+    time: str  # ISO 8601 in UTC
+
+
 class SecuritySummary(BaseModel):
     blocked: int = 0
     masked: int = 0
@@ -62,6 +75,8 @@ class AskResponse(BaseModel):
     status: Literal["ok", "no_access", "needs_target"] = "ok"
     answer: str
     sources: list[SourceMessage] = []
+    # Messages removed before the AI (same number as security.suspicious), oldest first; never text or ids.
+    removed_messages: list[RemovedMessage] = []
     security: SecuritySummary = SecuritySummary()
 
 

@@ -253,6 +253,7 @@ def test_k3_member_blocked_and_missing_channel_get_the_same_body(client_as, sent
         bodies.append(body)
     assert bodies[0] == {
         "status": "no_access", "answer": NEW_NO_ACCESS, "sources": [],
+        "removed_messages": [],  # new field, always [] in no_access (UI branch, 29 Nov)
         "security": {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False},
     }
     assert bodies[1] == bodies[0]
@@ -264,6 +265,7 @@ def test_k3_member_blocked_and_missing_channel_get_the_same_body(client_as, sent
 def test_k3_same_body_also_for_unlinked_and_admin(client_as, sent_to_ai):
     expected = {
         "status": "no_access", "answer": NEW_NO_ACCESS, "sources": [],
+        "removed_messages": [],  # new field, always [] in no_access (UI branch, 29 Nov)
         "security": {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False},
     }
     for name in ("unlinked", "admin", "admin_linked"):

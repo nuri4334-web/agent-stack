@@ -174,6 +174,7 @@ def test_every_refusal_has_the_same_body(client_as, sent_to_ai):
         assert body.pop("request_id")
         assert body == {
             "status": "no_access", "answer": "There is no channel you can ask about with this name.", "sources": [],
+            "removed_messages": [],  # new field, always [] in no_access (UI branch, 29 Nov)
             "security": {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False},
         }
     assert sent_to_ai == []

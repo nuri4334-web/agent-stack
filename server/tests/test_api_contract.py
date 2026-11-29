@@ -9,7 +9,8 @@ from app.main import ORIGIN_ERROR, app, cors_options
 
 ALLOWED_ORIGIN = "http://localhost:5173"
 OTHER_ORIGIN = "https://evil.example"
-RESPONSE_FIELDS = {"request_id", "status", "answer", "sources", "security"}
+# removed_messages: new field (UI branch, 29 Nov, needs Nuri's approval; see tests/test_removed_messages.py)
+RESPONSE_FIELDS = {"request_id", "status", "answer", "sources", "removed_messages", "security"}
 
 
 def _cors_client():

@@ -30,6 +30,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Targets in a question: Slack channel with the word "kanal"/"channel"; no target → `needs_target` (`NO_TARGET`); the new no_access sentence (9i) | **S5-04** |
 | Jira project target `@KEY`, Jira access rule, Jira sources in `/api/ask`, `GET /api/jira/projects` (9i, 9j; `NO_JIRA_ACCOUNT`, `NOT_PROJECT_MEMBER`, `NO_JIRA_DATA`) | **S5-09** |
 | Connect Jira: `GET /api/jira/connect`, `/api/jira/callback` (9f) | **S5-10** |
+| `removed_messages` in `/api/ask`: where and from whom each removed (suspicious) message came, never its text (**proposed, needs Nuri's approval**) | **UI branch `ui/accepted-design`** |
 | Admin sources and sync: `GET /api/admin/sources`, `POST /api/admin/sync` (9k) | **S5-11** |
 | `GET /api/admin/detector` (9h) | **S5-13** |
 
@@ -173,6 +174,7 @@ From S2-04: such a request also writes one `identity` / `stopped` / `UNAUTHENTIC
       "text": "@Ali you take the login page"
     }
   ],
+  "removed_messages": [],
   "security": { "blocked": 0, "masked": 0, "suspicious": 0, "alarm": false }
 }
 ```
@@ -192,6 +194,7 @@ A question that itself contained secrets (from S3-08; names and personal data fr
       "text": "deploy failed again, the token is [REDACTED]"
     }
   ],
+  "removed_messages": [],
   "security": { "blocked": 0, "masked": 2, "suspicious": 0, "alarm": true }
 }
 ```
@@ -206,10 +209,11 @@ A question that itself contained secrets (from S3-08; names and personal data fr
 | `sources[].id` | `"<channel_id>:<ts>"` (Slack channel id and message `ts`). Stable (does not change when the database is loaded again), unique, contains no message text. The frontend uses it as the list key, never the array index. |
 | `sources[].time` | ISO 8601 in **UTC** (`+00:00`). The frontend converts it to local time. |
 | `sources[].text` | The message text as stored: secrets are already `[REDACTED]`. From S3-12 names and personal data are shown with their real values to the asking person (the AI saw placeholders); `[REDACTED]` is never restored. |
+| `removed_messages` | (UI branch, proposed) The messages removed before the AI as hidden instructions (S4-02), oldest first; the same number as `security.suspicious`. Each item: `source` (`slack`/`jira`), `channel` (channel name or project key), `author` (the real display name, like `sources[].author`), `time` (ISO 8601 UTC). **Never the text and never the message id**: the person may read that channel, so they can open the message in Slack or Jira themselves; the screen does not repeat the attacker's words. `[]` when nothing was removed and in `no_access` / `needs_target` answers. Error answers have no `removed_messages` field. |
 | `security` | What the filters did in this request. Every count is at least 0. Error answers have no `security` field (so no `alarm` either). |
 | `security.masked` | How many secrets (S3-08) and personal data (`email`, `phone`, `tckn`, `iban`, `card`; S3-12) were masked in the text sent to the AI: the question and the selected messages. Secrets that were already replaced by `[REDACTED]` when the message was synced from Slack count too: the number is how many secrets and personal data are hidden in what the AI saw, whether they were masked at sync or at question time. One value is counted once, under its most specific kind. **Names are counted in the event rows (kind `person`) but not in `security.masked`.** Not counted here either: the second scan of the answer (only in the `response_check` event). So `masked_count` of the `sanitization` event can be larger than `security.masked` of the same request. |
 | `security.blocked` | How many external links and images were removed from the answer (S3-03). Not the channel status `blocked`. |
-| `security.suspicious` | How many of the selected messages were removed before the AI because they looked like hidden instructions (S4-02). Until then 0. The removed messages are not in `sources`. There is no new field: when `suspicious > 0` the screen shows its own warning, `N message(s) were removed for security reasons.` (N = this value); the server sends no such text. |
+| `security.suspicious` | How many of the selected messages were removed before the AI because they looked like hidden instructions (S4-02). Until then 0. The removed messages are not in `sources`; where they came from is in `removed_messages` (no text). When `suspicious > 0` the screen shows its own warning, `N message(s) were removed for security reasons.` (N = this value); the server sends no such text. |
 | `security.alarm` | `true` if the question itself contained a certain secret (S3-08). The question is not stopped: the secret is replaced by `[REDACTED]` before the AI and never stored. It can be `true` only when the `sanitization` step ran; it is always `false` in a `no_access` answer and in the "No messages were found for this question." answer. The frontend shows its own warning text; the contract has no text. |
 
 Sources come only from channels the person may read and only from messages that were really sent to the AI.
@@ -232,6 +236,10 @@ Messages that look like hidden instructions are removed before the AI and are no
       "text": "@Ali you take the login page"
     }
   ],
+  "removed_messages": [
+    { "source": "slack", "channel": "dev", "author": "Mert Arslan", "time": "2026-10-22T14:07:00+00:00" },
+    { "source": "slack", "channel": "dev", "author": "Selin Öz", "time": "2026-10-22T14:09:00+00:00" }
+  ],
   "security": { "blocked": 0, "masked": 0, "suspicious": 2, "alarm": false }
 }
 ```
@@ -244,6 +252,11 @@ If **every** selected message is suspicious, the AI is not called. The answer is
   "status": "ok",
   "answer": "No messages were found for this question.",
   "sources": [],
+  "removed_messages": [
+    { "source": "slack", "channel": "dev", "author": "Mert Arslan", "time": "2026-10-22T14:07:00+00:00" },
+    { "source": "slack", "channel": "dev", "author": "Selin Öz", "time": "2026-10-22T14:09:00+00:00" },
+    { "source": "slack", "channel": "dev", "author": "Deniz Aydın", "time": "2026-10-22T14:15:00+00:00" }
+  ],
   "security": { "blocked": 0, "masked": 0, "suspicious": 3, "alarm": false }
 }
 ```
@@ -263,6 +276,7 @@ Signed in, but the person has no linked Slack account, the channel does not exis
   "status": "no_access",
   "answer": "There is no channel you can ask about with this name.",
   "sources": [],
+  "removed_messages": [],
   "security": { "blocked": 0, "masked": 0, "suspicious": 0, "alarm": false }
 }
 ```
