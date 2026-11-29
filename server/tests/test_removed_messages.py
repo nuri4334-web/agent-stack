@@ -1,6 +1,6 @@
 """removed_messages in POST /api/ask: the asking person learns which selected messages were removed before the AI.
 
-Decision (Musa, 29 Nov; needs Nuri's approval before merge): a person who may read the channel sees, for every message
+A person who may read the channel sees, for every message
 removed as a hidden instruction, only where and from whom it came (source, channel, author, time). Never the text and
 never the message id: the person can open the message in Slack/Jira themselves; our screen does not repeat the
 attacker's words.

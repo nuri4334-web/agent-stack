@@ -17,7 +17,7 @@ def test_ask_returns_contract_compliant_answer(client_as):
     r = client_as("ali").post("/api/ask", json={"question": "#dev'i özetle"})
     assert r.status_code == 200
     body = r.json()
-    # removed_messages: new field (UI branch, 29 Nov, needs Nuri's approval; see tests/test_removed_messages.py)
+    # removed_messages: new field (see tests/test_removed_messages.py)
     assert set(body) == {"request_id", "status", "answer", "sources", "removed_messages", "security"}
     assert body["status"] == "ok"
     assert len(body["sources"]) == 25
