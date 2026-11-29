@@ -309,9 +309,14 @@ def create_tables(connection: sqlite3.Connection) -> None:
             f"Database schema version ({version}) is older than the code ({SCHEMA_VERSION}). "
             "Delete the database file and load the seed again: python -m app.slack_connector.seed load"
         )
+    if version == SCHEMA_VERSION:
+        # Already set up: write nothing, so parallel requests never wait for (or fail on) the write lock (S5-02).
+        return
     try:
+        # BEGIN IMMEDIATE takes the write lock at once; a parallel first set-up waits (busy timeout) and then finds
+        # every table already there (IF NOT EXISTS).
         connection.executescript(
-            f"BEGIN;\n{SCHEMA_SQL}\nPRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
+            f"BEGIN IMMEDIATE;\n{SCHEMA_SQL}\nPRAGMA user_version = {SCHEMA_VERSION};\nCOMMIT;"
         )
     except sqlite3.Error:
         if connection.in_transaction:

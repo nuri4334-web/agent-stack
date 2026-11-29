@@ -323,6 +323,244 @@ def channels(person: SignedInPerson = Depends(current_person)) -> dict:
 
 # --- S5-02 invites/people/summary ---
 
+from .accounts import invites as invite_rules  # noqa: E402  (S5-02 block: imports stay here, the file head is unchanged)
+from .audit import screen_data, summary as audit_summary  # noqa: E402
+from .audit.rules import parse_bounded_int  # noqa: E402
+from .schemas import (  # noqa: E402
+    AiCallListResponse, FlaggedList, InviteAcceptRequest, InviteCreateRequest, InviteCreateResponse,
+    InviteInfoResponse, PeopleListResponse, RequestDetailResponse, SessionListResponse, SummaryResponse,
+)
+
+# The invite token is in the URL path: the access log keeps the line but hides the token.
+invite_rules.install_access_log_filter()
+
+INVITE_ERROR_STATUS = {
+    "INVALID_REQUEST": 422, "WEAK_PASSWORD": 422, "USERNAME_TAKEN": 409, "PERSON_INACTIVE": 409, "INVITE_INVALID": 404,
+}
+
+
+class TooManyInviteRequests(Exception):
+    def __init__(self, retry_after: int) -> None:
+        super().__init__("too many invite requests")
+        self.retry_after = retry_after
+
+
+@app.exception_handler(TooManyInviteRequests)
+async def handle_too_many_invite_requests(_: Request, exc: TooManyInviteRequests):
+    limited = error_response(429, "TOO_MANY_REQUESTS", "Too many requests. Try again later.")
+    limited.headers["Retry-After"] = str(exc.retry_after)
+    return limited
+
+
+def _invite_limit(kind: str):
+    """First dependency of an endpoint without a session: the per-IP limit comes before anything else is read."""
+    def check(request: Request) -> None:
+        retry_after = invite_rules.invite_limiter.claim(kind, _client_ip(request), _utc_now())
+        if retry_after is not None:
+            raise TooManyInviteRequests(retry_after)
+    return check
+
+
+def _invite_error(error: invite_rules.InviteError) -> JSONResponse:
+    return error_response(INVITE_ERROR_STATUS[error.code], error.code, error.message)
+
+
+async def _read_json_body(request: Request, model):
+    """Reads the body itself (like read_ask_body), so that the session and role checks come before the body check."""
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type != "application/json":
+        raise RequestValidationError([])
+    try:
+        return model.model_validate_json(await request.body())
+    except ValidationError:
+        raise RequestValidationError([]) from None
+
+
+async def read_invite_create_body(request: Request) -> InviteCreateRequest:
+    return await _read_json_body(request, InviteCreateRequest)
+
+
+async def read_invite_accept_body(request: Request) -> InviteAcceptRequest:
+    return await _read_json_body(request, InviteAcceptRequest)
+
+
+def read_hours(request: Request) -> int:
+    try:
+        return audit_summary.parse_hours(request.query_params.getlist("hours"))
+    except ValueError:
+        raise RequestValidationError([]) from None
+
+
+def read_list_limit(request: Request) -> int:
+    try:
+        return parse_bounded_int(
+            request.query_params.getlist("limit"), screen_data.LIST_LIMIT_DEFAULT, 1, screen_data.LIST_LIMIT_MAX,
+        )
+    except ValueError:
+        raise RequestValidationError([]) from None
+
+
+def read_flagged_kind(request: Request) -> str:
+    values = request.query_params.getlist("kind")
+    if not values:
+        return "all"
+    if len(values) != 1 or values[0] not in screen_data.FLAGGED_KINDS:
+        raise RequestValidationError([])
+    return values[0]
+
+
+_ERRORS = {401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 500: {"model": ErrorResponse}}
+
+
+@app.post(
+    "/api/admin/invites",
+    status_code=201,
+    response_model=InviteCreateResponse,
+    responses={**_ERRORS, 409: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+    openapi_extra={"requestBody": {
+        "required": True, "content": {"application/json": {"schema": InviteCreateRequest.model_json_schema()}},
+    }},
+)
+def create_invite(
+    response: Response,
+    admin: SignedInPerson = Depends(current_admin),  # first: session and role before the body
+    body: InviteCreateRequest = Depends(read_invite_create_body),
+):
+    with _database() as connection:
+        try:
+            created = invite_rules.create_invite(
+                connection, username=body.username, name=body.name, created_by=admin.id, now=_utc_now(),
+                ttl_hours=settings.INVITE_TTL_HOURS,
+            )
+        except invite_rules.InviteError as error:
+            return _invite_error(error)
+    response.headers["Cache-Control"] = "no-store"  # the answer holds the only copy of the link
+    return InviteCreateResponse(
+        invite_url=f"{settings.PUBLIC_BASE_URL}/invite/{created.token}", expires_at=created.expires_at,
+    )
+
+
+@app.get(
+    "/api/invites/{token}",
+    response_model=InviteInfoResponse,
+    responses={404: {"model": ErrorResponse}, 429: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+)
+def read_invite(token: str, _: None = Depends(_invite_limit(invite_rules.READ))):
+    with _database() as connection:
+        try:
+            info = invite_rules.read_invite(connection, token, _utc_now())
+        except invite_rules.InviteError as error:
+            return _invite_error(error)
+    return InviteInfoResponse(username=info.username, name=info.name, expires_at=info.expires_at)
+
+
+@app.post(
+    "/api/invites/{token}/accept",
+    status_code=204,
+    response_class=Response,
+    responses={
+        404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 429: {"model": ErrorResponse},
+        500: {"model": ErrorResponse},
+    },
+    openapi_extra={"requestBody": {
+        "required": True, "content": {"application/json": {"schema": InviteAcceptRequest.model_json_schema()}},
+    }},
+)
+def accept_invite(
+    token: str,
+    _: None = Depends(_invite_limit(invite_rules.ACCEPT)),  # first: a request over the limit reads nothing
+    body: InviteAcceptRequest = Depends(read_invite_accept_body),
+):
+    with _database() as connection:
+        try:
+            accepted = invite_rules.accept_invite(connection, token, body.password, _utc_now())
+        except invite_rules.InviteError as error:
+            return _invite_error(error)
+    response = Response(status_code=204)
+    response.set_cookie(
+        SESSION_COOKIE, accepted.session_token, max_age=int(SESSION_LIFETIME.total_seconds()), path="/",
+        secure=settings.SESSION_COOKIE_SECURE, httponly=True, samesite="lax",
+    )
+    return response
+
+
+@app.get("/api/admin/people", response_model=PeopleListResponse, responses=_ERRORS)
+def admin_people(admin: SignedInPerson = Depends(current_admin)) -> PeopleListResponse:
+    with _database() as connection:
+        return PeopleListResponse(people=invite_rules.list_people(connection, _utc_now()))
+
+
+def _set_person_active(admin: SignedInPerson, username: str, active: bool) -> Response:
+    with _database() as connection:
+        try:
+            invite_rules.set_person_active(connection, admin.id, username, active)
+        except invite_rules.PeopleError as error:
+            if error.code == "SELF_DEACTIVATE":
+                return error_response(409, "SELF_DEACTIVATE", "You cannot deactivate yourself.")
+            return error_response(404, "NOT_FOUND", "There is no such person.")
+    return Response(status_code=204)
+
+
+@app.post(
+    "/api/admin/people/{username}/deactivate", status_code=204, response_class=Response,
+    responses={**_ERRORS, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse}},
+)
+def admin_deactivate(username: str, admin: SignedInPerson = Depends(current_admin)):
+    return _set_person_active(admin, username, False)
+
+
+@app.post(
+    "/api/admin/people/{username}/activate", status_code=204, response_class=Response,
+    responses={**_ERRORS, 404: {"model": ErrorResponse}},
+)
+def admin_activate(username: str, admin: SignedInPerson = Depends(current_admin)):
+    return _set_person_active(admin, username, True)
+
+
+@app.get("/api/admin/summary", response_model=SummaryResponse, responses={**_ERRORS, 422: {"model": ErrorResponse}})
+def admin_summary(
+    admin: SignedInPerson = Depends(current_admin), hours: int = Depends(read_hours),
+) -> SummaryResponse:
+    with _database() as connection:
+        return SummaryResponse(**audit_summary.summary_counts(connection, _utc_now(), hours))
+
+
+@app.get(
+    "/api/admin/requests/{request_id}", response_model=RequestDetailResponse,
+    responses={**_ERRORS, 404: {"model": ErrorResponse}},
+)
+def admin_request_detail(request_id: str, admin: SignedInPerson = Depends(current_admin)):
+    with _database() as connection:
+        detail = screen_data.request_detail(connection, request_id)
+    if detail is None:
+        return error_response(404, "NOT_FOUND", "There is no such request.")
+    return detail
+
+
+@app.get(
+    "/api/admin/ai-calls", response_model=AiCallListResponse, responses={**_ERRORS, 422: {"model": ErrorResponse}},
+)
+def admin_ai_calls(admin: SignedInPerson = Depends(current_admin), limit: int = Depends(read_list_limit)):
+    with _database() as connection:
+        return screen_data.ai_calls_overview(connection, limit)
+
+
+@app.get("/api/admin/sessions", response_model=SessionListResponse, responses=_ERRORS)
+def admin_sessions(admin: SignedInPerson = Depends(current_admin)):
+    with _database() as connection:
+        return {"sessions": screen_data.active_sessions(connection, _utc_now())}
+
+
+@app.get("/api/admin/flagged", response_model=FlaggedList, responses={**_ERRORS, 422: {"model": ErrorResponse}})
+def admin_flagged(
+    admin: SignedInPerson = Depends(current_admin),
+    kind: str = Depends(read_flagged_kind),
+    limit: int = Depends(read_list_limit),
+):
+    with _database() as connection:
+        return {"items": screen_data.flagged_items(connection, kind, limit)}
+
+
 
 # --- S5-03 connect slack ---
 

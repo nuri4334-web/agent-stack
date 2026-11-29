@@ -7,6 +7,7 @@ Run (inside server/):
   .venv/Scripts/python -m app.accounts deactivate --username ali
   .venv/Scripts/python -m app.accounts activate --username ali
   .venv/Scripts/python -m app.accounts list
+  .venv/Scripts/python -m app.accounts invite --username ali --name "Ali Kaya"
 
 A password is never a command line argument (it would stay in the shell history): the command asks for it
 twice with hidden input. Nothing is ever printed with a password, a password hash or a session token.
@@ -21,7 +22,7 @@ from pathlib import Path
 
 from .. import settings
 from ..database.schema import connect, create_tables
-from . import store
+from . import invites, store
 from .rules import hash_password, name_problem, normalize_username, password_problem, username_problem
 from .store import AccountError
 
@@ -58,6 +59,9 @@ def _parser() -> argparse.ArgumentParser:
     link = sub.add_parser("link-slack", help="Links a Slack account (link method admin).")
     link.add_argument("--username", required=True)
     link.add_argument("--slack-id", required=True)
+    invite = sub.add_parser("invite", help="Opens an invite and prints the link (works while the server is off).")
+    invite.add_argument("--username", required=True)
+    invite.add_argument("--name", required=True, help="Name shown on the screen.")
     sub.add_parser("list", help="Lists the accounts (never the password hash).")
     return parser
 
@@ -111,6 +115,21 @@ def _run(args, connection, now, write, read_password) -> None:
             return
         for line in _list_lines(accounts):
             write(line)
+        return
+
+    if args.command == "invite":
+        admin_id = invites.first_active_admin_id(connection)
+        if admin_id is None:
+            raise AccountError("No active admin yet: create an admin first (python -m app.accounts create --role admin).")
+        try:
+            created = invites.create_invite(
+                connection, username=args.username, name=args.name, created_by=admin_id, now=now(),
+                ttl_hours=settings.INVITE_TTL_HOURS,
+            )
+        except invites.InviteError as error:
+            raise AccountError(error.message) from None
+        write(f"Invite link (shown only now): {settings.PUBLIC_BASE_URL}/invite/{created.token}")
+        write(f"Valid until {created.expires_at}. It works once.")
         return
 
     if args.command == "create":
