@@ -1,15 +1,17 @@
 import { Fragment } from 'react';
 import Icon from './Icon';
+import Banner from './components/Banner';
+import ErrorBox from './components/ErrorBox';
+import StatTile from './components/StatTile';
+import StepTrack from './components/StepTrack';
 import {
   GATEWAY_STEPS,
   KIND_GROUPS,
   STATUS_LEGEND,
   STEP_ICONS,
-  buildAnswerJourney,
   buildRequestTimeline,
   buildSecurityChecks,
   describeMaskedKinds,
-  explainError,
   explainReason,
   explainRequest,
   placeholderTitle,
@@ -18,9 +20,17 @@ import {
   stepPlain,
   summarizeEvents,
 } from './explain';
-import { useCountUp } from './useMotion';
 
-const TONE_ICONS = { ok: 'check', warn: 'alert', stop: 'x', neutral: 'shield', danger: 'x', warning: 'alert' };
+const TONE_ICONS = {
+  ok: 'check',
+  warn: 'alert',
+  stop: 'x',
+  neutral: 'shield',
+  danger: 'x',
+  warning: 'alert',
+};
+
+export { StatTile };
 
 /** Text with masked placeholders marked as chips. The text itself is never changed. */
 export function MaskedText({ text }) {
@@ -57,66 +67,29 @@ export function ToneIcon({ tone, name, pulse = false }) {
 /** Headline card: icon, one line, one sentence. */
 export function VerdictCard({ tone, icon, title, text, className = '', role, pulse = false, children }) {
   return (
-    <div className={`verdict verdict-${tone} ${className}`} role={role}>
-      <ToneIcon tone={tone} name={icon} pulse={pulse} />
-      <div className="verdict-body">
-        <div className="verdict-title">{title}</div>
-        {text && <p className="verdict-text">{text}</p>}
-        {children}
-      </div>
-    </div>
+    <Banner
+      tone={tone || 'neutral'}
+      icon={icon}
+      title={title}
+      text={text}
+      className={className}
+      role={role}
+      pulse={pulse}
+    >
+      {children}
+    </Banner>
   );
 }
 
 /** The seven safety steps of a chat answer; they light up one by one. */
 export function SafetyJourney({ answerData }) {
-  const items = buildAnswerJourney(answerData);
-  if (items.length === 0) return null;
-  const lastReached = items.reduce((last, item, idx) => (item.state === 'skipped' ? last : idx), 0);
-  return (
-    <ol
-      className="journey"
-      aria-label="Safety checks for this answer"
-      key={answerData?.request_id}
-      style={{ '--progress': lastReached / (items.length - 1) }}
-    >
-      {items.map((item, idx) => (
-        <li
-          key={item.step}
-          className={`journey-step journey-${item.state}`}
-          style={{ '--i': idx }}
-          title={stepPlain(item.step)}
-        >
-          <span className="journey-icon">
-            <Icon name={STEP_ICONS[item.step]} size={18} />
-          </span>
-          <span className="journey-label">{item.label}</span>
-          {item.note && <span className="journey-tag">{item.note}</span>}
-        </li>
-      ))}
-    </ol>
-  );
+  if (!answerData) return null;
+  return <StepTrack answerData={answerData} variant="journey" />;
 }
 
 /** Waiting state: the same seven steps with a moving highlight. */
 export function SafetyJourneyWaiting() {
-  return (
-    <div className="journey-waiting" role="status">
-      <ol className="journey journey-running" aria-hidden="true">
-        {GATEWAY_STEPS.map((step, idx) => (
-          <li key={step} className="journey-step" style={{ '--i': idx }}>
-            <span className="journey-icon">
-              <Icon name={STEP_ICONS[step]} size={18} />
-            </span>
-            <span className="journey-label">{stepFriendly(step)}</span>
-          </li>
-        ))}
-      </ol>
-      <p className="waiting-text">
-        Typing… <span>your question is going through 7 safety checks first.</span>
-      </p>
-    </div>
-  );
+  return <StepTrack waiting />;
 }
 
 /** What each check did, in plain words. */
@@ -138,18 +111,10 @@ export function SecurityChecklist({ answerData }) {
 
 /** Error card: plain title, the server message, what to do. */
 export function ErrorExplanation({ code, message, tone = 'danger', children }) {
-  const info = explainError(code);
-  const cardTone = tone === 'neutral' ? 'neutral' : 'stop';
   return (
-    <div className={`verdict verdict-${cardTone}`} role="alert" data-error-code={code || ''}>
-      <ToneIcon tone={cardTone} name={cardTone === 'neutral' ? 'lock' : 'alert'} />
-      <div className="verdict-body">
-        <div className="verdict-title">{info.title}</div>
-        <p className="verdict-text">{info.detail}</p>
-        {message && <div className="verdict-server">Server message: {message}</div>}
-        {children}
-      </div>
-    </div>
+    <ErrorBox code={code} message={message} tone={tone}>
+      {children}
+    </ErrorBox>
   );
 }
 
@@ -208,38 +173,11 @@ export function KindChips({ maskedKinds }) {
   );
 }
 
-const TIMELINE_STATE_TEXT = {
-  passed: 'passed',
-  stopped: 'stopped',
-  not_run: 'did not run',
-  missing: 'no record',
-};
-
 /** The seven gateway steps of one request (admin). */
 export function RequestTimeline({ steps }) {
   const timeline = buildRequestTimeline(steps);
   if (timeline.length === 0) return null;
-  return (
-    <ol className="timeline" aria-label="Steps of the request">
-      {timeline.map((item, idx) => (
-        <li
-          key={item.step}
-          className={`timeline-step timeline-${item.state}`}
-          style={{ '--i': idx }}
-          title={stepPlain(item.step)}
-        >
-          <span className="timeline-icon">
-            <Icon
-              name={item.state === 'stopped' ? 'x' : item.state === 'passed' ? 'check' : STEP_ICONS[item.step]}
-              size={14}
-            />
-          </span>
-          <span className="timeline-label">{stepFriendly(item.step)}</span>
-          <span className="timeline-state">{TIMELINE_STATE_TEXT[item.state]}</span>
-        </li>
-      ))}
-    </ol>
-  );
+  return <StepTrack steps={timeline} variant="timeline" />;
 }
 
 /** Seven small dots: the shape of one request at a glance. */
@@ -268,21 +206,6 @@ export function RequestExplanation({ group, children }) {
       </div>
       <KindChips maskedKinds={group?.masked_kinds} />
       {children}
-    </div>
-  );
-}
-
-export function StatTile({ label, value, note, tone = 'neutral', icon, index = 0, format }) {
-  const shown = useCountUp(value);
-  const active = value > 0 && tone !== 'neutral';
-  return (
-    <div className={`tile ${active ? `tile-${tone}` : ''}`} style={{ '--i': index }}>
-      <span className="tile-top">
-        {icon && <Icon name={icon} size={18} />}
-        <span className="tile-label">{label}</span>
-      </span>
-      <span className="tile-value">{format ? format(shown) : shown}</span>
-      {note && <span className="tile-note">{note}</span>}
     </div>
   );
 }

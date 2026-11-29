@@ -8,10 +8,12 @@ function prefersReducedMotion() {
   }
 }
 
-/** Counts from 0 up to `target` once (about 900 ms). Shows the number at once with reduced motion. */
+/** Counts from 0 up to `target` once (about 900 ms). Shows the number at once with reduced motion or SSR. */
 export function useCountUp(target, duration = 900) {
   const end = Number.isFinite(Number(target)) ? Number(target) : 0;
-  const [value, setValue] = useState(0);
+  const [value, setValue] = useState(() =>
+    typeof window === 'undefined' || prefersReducedMotion() ? end : 0,
+  );
   useEffect(() => {
     if (typeof window === 'undefined' || prefersReducedMotion() || end === 0) {
       const id = requestAnimationFrame(() => setValue(end));

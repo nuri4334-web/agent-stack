@@ -1,5 +1,12 @@
 import { useState } from 'react';
 import Icon from './Icon';
+import Avatar from './components/Avatar';
+import Button from './components/Button';
+import EmptyState from './components/EmptyState';
+import ScoreBar from './components/ScoreBar';
+import SideNav from './components/SideNav';
+import StatTile from './components/StatTile';
+import { formatClock as clock, formatShortTime as formatTime } from './format';
 import {
   AI_RESULT_INFO,
   CHANNEL_STATUS_INFO,
@@ -24,101 +31,30 @@ import {
 } from './explain';
 import { groupEventsByRequestId } from './security';
 import { cumulative, formatMs, percent, share } from './chartMath';
-import { ColumnChart, LineChart, Meter, RankedBars, ScoreBar, SegmentedBar, StackedColumns } from './Charts';
+import { ColumnChart, LineChart, Meter, RankedBars, SegmentedBar, StackedColumns } from './Charts';
 import {
   KindChips,
   MiniSteps,
   RequestExplanation,
   MaskedText,
   RequestTimeline,
-  StatTile,
   ToneIcon,
   VerdictCard,
 } from './SecurityExplain';
-
-function formatTime(iso) {
-  if (!iso) return '—';
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return iso;
-  return date.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
-}
-
-function clock(iso) {
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return '';
-  return date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
-}
-
-function initials(name) {
-  const clean = (name || '?').replace(/[^\p{L}\p{N} ]/gu, ' ').trim();
-  const parts = clean.split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return '?';
-  return (parts.length > 1 ? parts[0][0] + parts[1][0] : parts[0].slice(0, 2)).toUpperCase();
-}
 
 const isGatewayGroup = (group) => group.steps.some((ev) => isGatewayStep(ev.step));
 
 // ---- Sidebar ---------------------------------------------------------------------------------
 
-const SECTIONS = [
-  {
-    title: 'Monitoring',
-    items: [
-      { id: 'overview', label: 'Overview', icon: 'shield' },
-      { id: 'flagged', label: 'Blocked messages', icon: 'alert' },
-      { id: 'activity', label: 'Activity log', icon: 'clock' },
-      { id: 'ai', label: 'AI calls & tokens', icon: 'sparkle' },
-      { id: 'masked', label: 'Masked texts', icon: 'eyeOff' },
-      { id: 'detector', label: 'Detector', icon: 'radar' },
-    ],
-  },
-  {
-    title: 'Access',
-    items: [
-      { id: 'channels', label: 'Channels & members', icon: 'hash' },
-      { id: 'people', label: 'People & sessions', icon: 'users' },
-      { id: 'sync', label: 'Slack sync', icon: 'slack' },
-    ],
-  },
-];
-
 export function AdminSidebar({ active, onChange, counts = {}, onRefresh, refreshing }) {
   return (
-    <nav className="admin-sidebar" aria-label="Security sections">
-      {SECTIONS.map((section) => (
-        <div key={section.title} className="sidebar-group">
-          <span className="sidebar-title">{section.title}</span>
-          <ul>
-            {section.items.map((item) => {
-              const isActive = active === item.id || (active === 'request' && item.id === 'activity');
-              const count = counts[item.id];
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={`sidebar-item ${isActive ? 'is-active' : ''}`}
-                    aria-current={isActive ? 'page' : undefined}
-                    onClick={() => onChange(item.id)}
-                  >
-                    <Icon name={item.icon} size={18} />
-                    <span>{item.label}</span>
-                    {count !== undefined && count !== null && (
-                      <span className={`sidebar-count ${typeof count === 'string' ? 'sidebar-count-text' : ''}`}>
-                        {count}
-                      </span>
-                    )}
-                  </button>
-                </li>
-              );
-            })}
-          </ul>
-        </div>
-      ))}
-      <button type="button" className="btn-primary btn-icon sidebar-refresh" onClick={onRefresh} disabled={refreshing}>
-        <Icon name="refresh" size={18} className={refreshing ? 'spin' : ''} />
-        {refreshing ? 'Loading…' : 'Refresh all'}
-      </button>
-    </nav>
+    <SideNav
+      active={active}
+      onChange={onChange}
+      counts={counts}
+      onRefresh={onRefresh}
+      refreshing={refreshing}
+    />
   );
 }
 
@@ -181,9 +117,7 @@ function RequestCard({ group, expanded, onOpen, onToggle, index }) {
         onClick={gateway ? onOpen : onToggle}
         aria-expanded={gateway ? undefined : expanded}
       >
-        <span className={`avatar avatar-${headline.tone}`}>
-          {group.person ? initials(group.person) : <Icon name="user" size={16} />}
-        </span>
+        <Avatar name={group.person || ''} tone={headline.tone} />
         <span className="request-main">
           <span className="request-title">{headline.title}</span>
           <span className="request-reason">{headline.reason}</span>
@@ -416,9 +350,7 @@ export function RequestDetail({ requestId, events, aiCalls, maskedTexts, scores,
       </button>
 
       <header className="detail-head">
-        <span className={`avatar avatar-lg avatar-${headline.tone}`}>
-          {group.person ? initials(group.person) : <Icon name="user" size={20} />}
-        </span>
+        <Avatar name={group.person || ''} tone={headline.tone} size="lg" />
         <div>
           <h2>{headline.title}</h2>
           <div className="detail-chips">
@@ -810,9 +742,10 @@ export function FlaggedTab({ items, fallback = false, loading = false, onOpenReq
           <span className="skeleton" />
         </div>
       ) : shown.length === 0 ? (
-        <div className="meta-box empty-state">
-          {filter === 'all' ? 'Nothing was blocked in the latest activity.' : 'None of this kind in the latest activity.'}
-        </div>
+        <EmptyState
+          icon="shield"
+          text={filter === 'all' ? 'Nothing was blocked in the latest activity.' : 'None of this kind in the latest activity.'}
+        />
       ) : (
         <ul className="flagged-list">
           {shown.map((item, idx) => (
@@ -948,11 +881,11 @@ export function ChannelsTab({ resource }) {
                   </p>
                   <div className="avatar-row" aria-label="Members">
                     {members.slice(0, 6).map((m) => (
-                      <span key={m.name} className="avatar avatar-sm" title={m.name}>
-                        {initials(m.name)}
-                      </span>
+                      <Avatar key={m.name} name={m.name} size="sm" />
                     ))}
-                    {members.length > 6 && <span className="avatar avatar-sm avatar-more">+{members.length - 6}</span>}
+                    {members.length > 6 && (
+                      <Avatar initials={`+${members.length - 6}`} size="sm" tone="more" />
+                    )}
                   </div>
                   <p className="channel-members">{members.map((m) => m.name).join(', ') || 'No members synced'}</p>
                 </li>
@@ -980,7 +913,7 @@ export function PeopleTab({ accounts, sessions }) {
               <ul className="people-list">
                 {list.map((acc, idx) => (
                   <li key={acc.username} className={`person-row ${acc.active ? '' : 'is-inactive'}`} style={{ '--i': idx }}>
-                    <span className="avatar">{initials(acc.name)}</span>
+                    <Avatar name={acc.name} />
                     <span className="person-main">
                       <span className="person-name">{acc.name}</span>
                       <span className="person-user">@{acc.username}</span>
@@ -1014,7 +947,7 @@ export function PeopleTab({ accounts, sessions }) {
                     const left = sessionTimeLeft(sess.expires_at, now);
                     return (
                       <li key={`${sess.person}-${sess.created_at}`} className="session-row" style={{ '--i': idx }}>
-                        <span className="avatar avatar-ok">{initials(sess.person)}</span>
+                        <Avatar name={sess.person} tone="ok" />
                         <span className="person-main">
                           <span className="person-name">{sess.person}</span>
                           <span className="person-user">
@@ -1069,10 +1002,9 @@ export function SyncTab({ sync, onSync, syncBusy }) {
                 ) : (
                   <p className="mini-muted">No sync has run yet.</p>
                 )}
-                <button type="button" className="btn-primary btn-icon" onClick={onSync} disabled={running}>
-                  <Icon name="refresh" size={18} className={running ? 'spin' : ''} />
+                <Button variant="primary" icon="refresh" loading={running} onClick={onSync}>
                   {running ? 'Syncing…' : 'Sync now'}
-                </button>
+                </Button>
               </>
             );
           }}
