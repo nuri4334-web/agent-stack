@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useRef, useState } from 'react';
 import Icon from './Icon';
 import Avatar from './components/Avatar';
 import Button from './components/Button';
@@ -10,6 +10,8 @@ import { formatClock as clock, formatShortTime as formatTime } from './format';
 import {
   AI_RESULT_INFO,
   CHANNEL_STATUS_INFO,
+  OVERVIEW_FILTERS,
+  STOPPED_CATEGORIES,
   aiCallsWithContext,
   FLAGGED_KINDS,
   channelStatusInfo,
@@ -18,6 +20,9 @@ import {
   detectorVerdict,
   explainReason,
   explainRequest,
+  extractStoppedRequests,
+  filterActivityGroups,
+  filterStoppedRequests,
   findRequestGroup,
   formatNumber,
   isGatewayStep,
@@ -28,6 +33,7 @@ import {
   stoppedByStep,
   summarizeAiCalls,
   summarizeEvents,
+  summarizeTokenUsage,
 } from './explain';
 import { groupEventsByRequestId } from './security';
 import { cumulative, formatMs, percent, share } from './chartMath';
@@ -124,7 +130,7 @@ function RequestCard({ group, expanded, onOpen, onToggle, index }) {
         </span>
         <span className="request-side">
           <span className={`chip-status chip-${headline.tone}`}>{headline.chip}</span>
-          {gateway && <MiniSteps steps={group.steps} />}
+          {gateway && <MiniSteps steps={group.steps} group={group} />}
           <span className="request-time">{formatTime(group.latest_at)}</span>
         </span>
         <span className="request-chevron" aria-hidden="true">
@@ -140,10 +146,33 @@ function RequestCard({ group, expanded, onOpen, onToggle, index }) {
   );
 }
 
-export function RequestFeed({ events, limit = 6, onOpenRequest }) {
+export function RequestFeed({
+  events,
+  limit = 6,
+  filterKey = null,
+  onClearFilter,
+  onOpenRequest,
+}) {
   const [open, setOpen] = useState({});
-  const groups = groupEventsByRequestId(events).slice(0, limit);
+  const allGroups = filterActivityGroups(events, filterKey);
+  const groups = limit ? allGroups.slice(0, limit) : allGroups;
   if (groups.length === 0) {
+    if (filterKey) {
+      const meta = OVERVIEW_FILTERS[filterKey];
+      return (
+        <EmptyState
+          icon="shield"
+          title={`No matching items for "${meta?.label || filterKey}"`}
+          text="There are no events matching this status in the latest activity."
+        >
+          {onClearFilter && (
+            <Button variant="secondary" size="sm" onClick={onClearFilter}>
+              Show all activity
+            </Button>
+          )}
+        </EmptyState>
+      );
+    }
     return <VerdictCard tone="neutral" icon="clock" title="Nothing happened yet" text="Questions, sign-ins and Slack syncs will appear here." />;
   }
   return (
@@ -191,6 +220,8 @@ function HealthItem({ icon, tone, title, value, onOpen }) {
 }
 
 export function OverviewTab({ events, eventsLoading, aiCalls, detector, sync, onOpen, onOpenRequest }) {
+  const [kpiFilter, setKpiFilter] = useState(null);
+  const activityRef = useRef(null);
   const summary = summarizeEvents(events);
   const stops = stoppedByStep(events);
   const ai = aiCalls.status === 'ok' ? summarizeAiCalls(aiCalls.data) : null;
@@ -198,18 +229,65 @@ export function OverviewTab({ events, eventsLoading, aiCalls, detector, sync, on
   const last = sync.status === 'ok' ? sync.data?.last_run : null;
   const notConnected = 'Not connected yet';
 
+  const filteredMatches = kpiFilter ? filterActivityGroups(events, kpiFilter) : null;
+  const activeFilterMeta = kpiFilter ? OVERVIEW_FILTERS[kpiFilter] : null;
+
+  const toggleKpiFilter = (key) => {
+    setKpiFilter((prev) => {
+      const next = prev === key ? null : key;
+      if (next && activityRef.current?.scrollIntoView) {
+        activityRef.current.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
+      return next;
+    });
+  };
+
   return (
     <div className="tab-panel">
       <PageHead
         title="Overview"
-        lead="What the assistant protected in the latest activity. Click a question to see every step it went through."
+        lead="What the assistant protected in the latest activity. Click any summary card to filter activity, or open a question to inspect every step."
       />
 
       <div className="kpi-row">
-        <StatTile label="Questions asked" value={summary.requests} icon="chat" index={0} />
-        <StatTile label="Stopped" value={summary.stoppedRequests} note="blocked at a safety check" tone="stop" icon="x" index={1} />
-        <StatTile label="Secrets in questions" value={summary.alarms} note="hidden before the AI" tone="stop" icon="alert" index={2} />
-        <StatTile label="Values hidden" value={summary.masked} note="keys, personal data, names" icon="eyeOff" index={3} />
+        <StatTile
+          label="Questions asked"
+          value={summary.requests}
+          note={kpiFilter === 'questions' ? 'Filtering latest activity' : 'click to filter'}
+          icon="chat"
+          index={0}
+          selected={kpiFilter === 'questions'}
+          onClick={() => toggleKpiFilter('questions')}
+        />
+        <StatTile
+          label="Stopped"
+          value={summary.stoppedRequests}
+          note={kpiFilter === 'stopped' ? 'Filtering latest activity' : 'blocked at a safety check'}
+          tone="stop"
+          icon="x"
+          index={1}
+          selected={kpiFilter === 'stopped'}
+          onClick={() => toggleKpiFilter('stopped')}
+        />
+        <StatTile
+          label="Secrets in questions"
+          value={summary.alarms}
+          note={kpiFilter === 'alarms' ? 'Filtering latest activity' : 'hidden before the AI'}
+          tone="stop"
+          icon="alert"
+          index={2}
+          selected={kpiFilter === 'alarms'}
+          onClick={() => toggleKpiFilter('alarms')}
+        />
+        <StatTile
+          label="Values hidden"
+          value={summary.masked}
+          note={kpiFilter === 'masked' ? 'Filtering latest activity' : 'keys, personal data, names'}
+          icon="eyeOff"
+          index={3}
+          selected={kpiFilter === 'masked'}
+          onClick={() => toggleKpiFilter('masked')}
+        />
       </div>
 
       <div className="panel-grid">
@@ -237,14 +315,41 @@ export function OverviewTab({ events, eventsLoading, aiCalls, detector, sync, on
         </section>
       </div>
 
-      <section className="panel">
+      <section className="panel" ref={activityRef}>
         <div className="section-head">
-          <h3>Latest activity</h3>
-          <button type="button" className="link-button" onClick={() => onOpen('activity')}>
-            See the full log
-          </button>
+          <h3>{activeFilterMeta ? `Latest activity · ${activeFilterMeta.label}` : 'Latest activity'}</h3>
+          <div className="section-actions">
+            {kpiFilter === 'stopped' && (
+              <button type="button" className="link-button" onClick={() => onOpen('stopped')}>
+                Open Stopped requests
+              </button>
+            )}
+            <button type="button" className="link-button" onClick={() => onOpen('activity')}>
+              See the full log
+            </button>
+          </div>
         </div>
-        <RequestFeed events={events} limit={6} onOpenRequest={onOpenRequest} />
+        {activeFilterMeta && (
+          <div className="activity-filter-bar" role="status" data-testid="overview-active-filter">
+            <span className="chip-status chip-dark">
+              Filter: {activeFilterMeta.label} ({filteredMatches.length})
+            </span>
+            <button
+              type="button"
+              className="link-button"
+              onClick={() => setKpiFilter(null)}
+            >
+              Clear filter
+            </button>
+          </div>
+        )}
+        <RequestFeed
+          events={events}
+          limit={kpiFilter ? 50 : 6}
+          filterKey={kpiFilter}
+          onClearFilter={() => setKpiFilter(null)}
+          onOpenRequest={onOpenRequest}
+        />
       </section>
 
       <div className="health-row">
@@ -331,7 +436,48 @@ export function RequestDetail({ requestId, events, aiCalls, maskedTexts, scores,
   const eventsByStep = new Map(group.steps.map((ev) => [ev.step, ev]));
   const calls = aiCalls.status === 'ok' ? aiCallsWithContext(aiCalls.data, events) : [];
   const call = calls.find((c) => c.request_id === requestId) || null;
+  const tokenStats = aiCalls.status === 'ok' ? summarizeTokenUsage(aiCalls.data, { requestId }) : null;
   const texts = (maskedTexts || []).filter((t) => t.request_id === requestId);
+  const requestTokenColumns =
+    call && tokenStats
+      ? [
+          {
+            key: 'req-in',
+            label: 'Sent (req)',
+            value: Number(call.input_tokens) || 0,
+            tone: 'base',
+            showValue: true,
+          },
+          {
+            key: 'req-out',
+            label: 'Received (req)',
+            value: Number(call.output_tokens) || 0,
+            tone: 'base',
+            showValue: true,
+          },
+          {
+            key: 'req-total',
+            label: 'This request',
+            value: tokenStats.requestTokens,
+            tone: 'focus',
+            showValue: true,
+          },
+          {
+            key: 'today-total',
+            label: 'Used today',
+            value: tokenStats.todayTokens,
+            tone: 'base',
+            showValue: true,
+          },
+          {
+            key: 'all-total',
+            label: 'All total',
+            value: tokenStats.totalTokens,
+            tone: 'base',
+            showValue: true,
+          },
+        ]
+      : [];
 
   const columns = steps.map((s) => ({
     key: s.step,
@@ -437,14 +583,61 @@ export function RequestDetail({ requestId, events, aiCalls, maskedTexts, scores,
                   <dd>{call.output_tokens == null ? '—' : formatNumber(call.output_tokens)}</dd>
                 </div>
               </dl>
+              <div className="token-summary-strip" data-testid="request-token-summary">
+                <span className="token-stat-pill token-stat-focus">
+                  <span className="token-stat-label">This request</span>
+                  <strong>{formatNumber(tokenStats?.requestTokens ?? call.tokens)}</strong>
+                </span>
+                <span className="token-stat-pill">
+                  <span className="token-stat-label">Used today</span>
+                  <strong>{formatNumber(tokenStats?.todayTokens ?? 0)}</strong>
+                </span>
+                <span className="token-stat-pill">
+                  <span className="token-stat-label">Total tokens</span>
+                  <strong>{formatNumber(tokenStats?.totalTokens ?? call.tokens)}</strong>
+                </span>
+              </div>
+              {requestTokenColumns.length > 0 && (
+                <div className="request-token-chart" data-testid="request-token-chart">
+                  <ColumnChart
+                    data={requestTokenColumns}
+                    format={formatNumber}
+                    tickFormat={formatNumber}
+                    height={150}
+                    label="Tokens used by this request compared with today and total"
+                  />
+                </div>
+              )}
               <Meter
                 value={call.share}
                 label="Share of all tokens in the latest AI calls"
-                detail={`${formatNumber(call.tokens)} of ${formatNumber(calls.reduce((s, c) => s + c.tokens, 0))} tokens.`}
+                detail={`${formatNumber(call.tokens)} of ${formatNumber(tokenStats?.totalTokens ?? calls.reduce((s, c) => s + c.tokens, 0))} total tokens${
+                  tokenStats && tokenStats.todayTokens > 0
+                    ? ` · ${percent(tokenStats.requestShareOfToday, 1)} of today's ${formatNumber(tokenStats.todayTokens)} tokens`
+                    : ''
+                }.`}
               />
             </>
           ) : (
-            <p className="mini-muted">The AI was not called for this request, so nothing was sent and no tokens were used.</p>
+            <>
+              <p className="mini-muted">The AI was not called for this request, so nothing was sent and no tokens were used.</p>
+              {tokenStats && tokenStats.totalTokens > 0 && (
+                <div className="token-summary-strip" data-testid="request-token-summary">
+                  <span className="token-stat-pill">
+                    <span className="token-stat-label">This request</span>
+                    <strong>0</strong>
+                  </span>
+                  <span className="token-stat-pill">
+                    <span className="token-stat-label">Used today</span>
+                    <strong>{formatNumber(tokenStats.todayTokens)}</strong>
+                  </span>
+                  <span className="token-stat-pill">
+                    <span className="token-stat-label">Total tokens</span>
+                    <strong>{formatNumber(tokenStats.totalTokens)}</strong>
+                  </span>
+                </div>
+              )}
+            </>
           )}
         </section>
       </div>
@@ -507,28 +700,293 @@ export function RequestDetail({ requestId, events, aiCalls, maskedTexts, scores,
   );
 }
 
+// ---- Stopped requests --------------------------------------------------------------------------
+
+export function StoppedRequestsTab({ events, maskedTexts = [], loading = false, onOpenRequest }) {
+  const [category, setCategory] = useState('all');
+  const [personFilter, setPersonFilter] = useState('');
+  const [channelFilter, setChannelFilter] = useState('');
+  const [query, setQuery] = useState('');
+
+  const allStopped = extractStoppedRequests(events, maskedTexts);
+  const categoryCounts = { all: allStopped.length };
+  for (const cat of STOPPED_CATEGORIES) {
+    if (cat.id !== 'all') {
+      categoryCounts[cat.id] = allStopped.filter((item) => item.category === cat.id).length;
+    }
+  }
+  const people = [...new Set(allStopped.map((item) => item.person || 'Anonymous'))].sort();
+  const channels = [...new Set(allStopped.map((item) => item.channel).filter(Boolean))].sort();
+  const shown = filterStoppedRequests(allStopped, {
+    category,
+    person: personFilter,
+    channel: channelFilter,
+    query,
+  });
+  const hasFilters = category !== 'all' || Boolean(personFilter) || Boolean(channelFilter) || Boolean(query.trim());
+
+  const clearFilters = () => {
+    setCategory('all');
+    setPersonFilter('');
+    setChannelFilter('');
+    setQuery('');
+  };
+
+  return (
+    <div className="tab-panel" data-testid="stopped-requests-tab">
+      <PageHead
+        title="Stopped requests"
+        lead="Every request blocked before or during AI handling: who asked, what channel or action was requested, which safety check stopped it, and why."
+      />
+
+      <div className="kpi-row">
+        <StatTile
+          label="Total stopped"
+          value={allStopped.length}
+          note="click to show all"
+          tone="stop"
+          icon="x"
+          index={0}
+          selected={category === 'all' && !personFilter && !channelFilter && !query}
+          onClick={clearFilters}
+        />
+        <StatTile
+          label="Access denied"
+          value={categoryCounts.access || 0}
+          note="channel or account rules"
+          tone="stop"
+          icon="lock"
+          index={1}
+          selected={category === 'access'}
+          onClick={() => setCategory((prev) => (prev === 'access' ? 'all' : 'access'))}
+        />
+        <StatTile
+          label="Sign-in & session"
+          value={categoryCounts.auth || 0}
+          note="unauthenticated or locked"
+          tone="warn"
+          icon="user"
+          index={2}
+          selected={category === 'auth'}
+          onClick={() => setCategory((prev) => (prev === 'auth' ? 'all' : 'auth'))}
+        />
+        <StatTile
+          label="Safety / detector"
+          value={categoryCounts.safety || 0}
+          note="detector down or blocked"
+          tone="warn"
+          icon="radar"
+          index={3}
+          selected={category === 'safety'}
+          onClick={() => setCategory((prev) => (prev === 'safety' ? 'all' : 'safety'))}
+        />
+      </div>
+
+      <div className="stopped-controls">
+        <div className="flagged-filters" role="tablist" aria-label="Stopped request category">
+          {STOPPED_CATEGORIES.map((cat) => (
+            <button
+              key={cat.id}
+              type="button"
+              role="tab"
+              aria-selected={category === cat.id}
+              className={`flagged-filter ${category === cat.id ? 'is-on' : ''}`}
+              onClick={() => setCategory(cat.id)}
+            >
+              {cat.label}
+              <span className="flagged-count">{categoryCounts[cat.id] || 0}</span>
+            </button>
+          ))}
+        </div>
+
+        <div className="stopped-filter-inputs">
+          <input
+            type="search"
+            className="text-input stopped-search"
+            placeholder="Filter by person, #channel, or reason…"
+            aria-label="Filter stopped requests"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+          />
+          {people.length > 0 && (
+            <select
+              className="text-input stopped-select"
+              aria-label="Filter by person"
+              value={personFilter}
+              onChange={(e) => setPersonFilter(e.target.value)}
+            >
+              <option value="">All people</option>
+              {people.map((p) => (
+                <option key={p} value={p === 'Anonymous' ? 'anonymous' : p}>
+                  {p}
+                </option>
+              ))}
+            </select>
+          )}
+          {channels.length > 0 && (
+            <select
+              className="text-input stopped-select"
+              aria-label="Filter by channel"
+              value={channelFilter}
+              onChange={(e) => setChannelFilter(e.target.value)}
+            >
+              <option value="">All channels</option>
+              {channels.map((ch) => (
+                <option key={ch} value={ch}>
+                  #{ch}
+                </option>
+              ))}
+            </select>
+          )}
+          {hasFilters && (
+            <Button variant="ghost" size="sm" onClick={clearFilters}>
+              Clear filters
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {loading && allStopped.length === 0 ? (
+        <div className="skeleton-stack" aria-busy="true" aria-label="Loading stopped requests">
+          <span className="skeleton" />
+          <span className="skeleton" />
+        </div>
+      ) : shown.length === 0 ? (
+        <EmptyState
+          icon="shieldCheck"
+          title={allStopped.length === 0 ? 'No stopped requests' : 'No stopped requests match these filters'}
+          text={
+            allStopped.length === 0
+              ? 'No question or sign-in was blocked in the latest activity.'
+              : 'Try clearing one of the filters above.'
+          }
+        >
+          {hasFilters && (
+            <Button variant="secondary" size="sm" onClick={clearFilters}>
+              Show all stopped requests
+            </Button>
+          )}
+        </EmptyState>
+      ) : (
+        <ul className="stopped-list">
+          {shown.map((item, idx) => (
+            <li key={item.key} className="flagged-card flagged-stop stopped-card" style={{ '--i': idx }}>
+              <div className="flagged-head">
+                <Avatar name={item.person || ''} tone="stop" />
+                <div className="flagged-title">
+                  <strong>{item.attemptedAction}</strong>
+                  <span className="flagged-meta">
+                    {item.target && <span className="flagged-where">{item.target}</span>}
+                    <span>Stopped at: {item.stepLabel}</span>
+                    <span>{formatTime(item.createdAt)}</span>
+                  </span>
+                </div>
+                <div className="stopped-card-right">
+                  <span className="chip-status chip-stop">{item.reasonCode || 'STOPPED'}</span>
+                  {item.isGateway && <MiniSteps steps={item.group.steps} group={item.group} />}
+                </div>
+              </div>
+
+              <div className="stopped-detail">
+                <p className="stopped-reason-line">
+                  <strong>Why it stopped:</strong> {item.reasonShort}
+                  {item.reasonDetail ? ` — ${item.reasonDetail}` : ''}
+                </p>
+                {item.maskedText ? (
+                  <div className="masked-block">
+                    <span className="chip-status chip-neutral">Masked text</span>
+                    <pre>
+                      <MaskedText text={item.maskedText} />
+                    </pre>
+                  </div>
+                ) : (
+                  <p className="stopped-privacy-note">
+                    <Icon name="lock" size={14} /> Question text is never stored when a request is
+                    stopped before sanitization; only the requester, target channel/project, stopping
+                    check, and reason are recorded.
+                  </p>
+                )}
+              </div>
+
+              <div className="flagged-foot">
+                <span className={`chip-status ${item.aiCalled ? 'chip-warn' : 'chip-neutral'}`}>
+                  {item.aiCalled ? 'AI called before stop' : 'AI was not called'}
+                </span>
+                {item.requestId && <span className="chip-status chip-neutral mono">Request {item.requestId}</span>}
+                {item.requestId && item.isGateway && onOpenRequest && (
+                  <button type="button" className="link-button" onClick={() => onOpenRequest(item.requestId)}>
+                    Inspect request →
+                  </button>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
 // ---- AI calls & tokens -------------------------------------------------------------------------
 
 export function AiUsageTab({ resource, events, onOpenRequest }) {
+  const [tokenView, setTokenView] = useState('call');
+  const [failedOnly, setFailedOnly] = useState(false);
+
   return (
     <div className="tab-panel">
       <PageHead
         title="AI calls & tokens"
-        lead="Every time the assistant asked the AI. The AI only ever receives masked text, and these records hold no question or answer text."
+        lead="Total token usage, today's usage, and every individual AI call. Click any bar or row to inspect that request's dedicated token breakdown."
       />
       <ResourceState resource={resource} what="AI usage">
         {(raw) => {
           const calls = aiCallsWithContext(raw, events);
           const summary = summarizeAiCalls(raw);
-          const oldestFirst = [...calls].reverse();
+          const tokenStats = summarizeTokenUsage(raw);
+          const shownCalls = failedOnly ? calls.filter((c) => c.result !== 'ok') : calls;
+          const oldestFirst = [...shownCalls].reverse();
           const who = (c) => `${c.person || 'someone'}${c.channel ? ` in #${c.channel}` : ''}`;
+          const avgTokens = summary.count ? Math.round(tokenStats.totalTokens / summary.count) : 0;
           return (
             <>
-              <div className="kpi-row">
-                <StatTile label="AI calls" value={summary.count} icon="sparkle" index={0} />
-                <StatTile label="Tokens used" value={summary.inputTokens + summary.outputTokens} icon="chat" index={1} format={formatNumber} />
-                <StatTile label="Average time" value={summary.avgMs} icon="clock" index={2} format={(v) => formatMs(v)} />
-                <StatTile label="Failed calls" value={summary.failed} tone="stop" icon="alert" index={3} />
+              <div className="kpi-row kpi-row-five">
+                <StatTile
+                  label="AI calls"
+                  value={summary.count}
+                  note={failedOnly ? 'click to show all' : `${summary.ok} answered`}
+                  icon="sparkle"
+                  index={0}
+                  selected={!failedOnly}
+                  onClick={() => setFailedOnly(false)}
+                />
+                <StatTile
+                  label="Total tokens"
+                  value={tokenStats.totalTokens}
+                  note={`${formatNumber(tokenStats.totalInput)} sent · ${formatNumber(tokenStats.totalOutput)} received`}
+                  icon="chat"
+                  index={1}
+                  format={formatNumber}
+                />
+                <StatTile
+                  label="Used today"
+                  value={tokenStats.todayTokens}
+                  note={`${tokenStats.todayCalls} ${tokenStats.todayCalls === 1 ? 'call' : 'calls'} today · ${percent(tokenStats.todayShare)} of total`}
+                  icon="clock"
+                  index={2}
+                  format={formatNumber}
+                />
+                <StatTile label="Average time" value={summary.avgMs} icon="clock" index={3} format={(v) => formatMs(v)} />
+                <StatTile
+                  label="Failed calls"
+                  value={summary.failed}
+                  note={failedOnly ? 'showing failed only' : 'click to filter'}
+                  tone="stop"
+                  icon="alert"
+                  index={4}
+                  selected={failedOnly}
+                  onClick={() => setFailedOnly((prev) => !prev)}
+                />
               </div>
 
               <div className="panel-grid">
@@ -551,30 +1009,91 @@ export function AiUsageTab({ resource, events, onOpenRequest }) {
                   />
                 </section>
                 <section className="panel">
-                  <h3>Tokens per call</h3>
-                  <p className="panel-note">What went to the AI and what came back. A call that failed has no tokens.</p>
-                  <StackedColumns
-                    data={oldestFirst.map((c) => ({
-                      key: `${c.request_id}`,
-                      label: `${clock(c.created_at)} · ${who(c)}`,
-                      short: clock(c.created_at),
-                      a: c.input_tokens,
-                      b: c.output_tokens,
-                      requestId: c.hasRequest ? c.request_id : null,
-                    }))}
-                    series={[
-                      { name: 'Sent to the AI', short: 'sent', tone: 'focus' },
-                      { name: 'In its answer', short: 'received', tone: 'second' },
-                    ]}
-                    format={formatNumber}
-                    label="Tokens per AI call"
-                    onSelect={(d) => d.requestId && onOpenRequest(d.requestId)}
-                  />
+                  <div className="section-head">
+                    <h3>Token usage</h3>
+                    <div className="mini-toggle" role="group" aria-label="Token chart view">
+                      <button
+                        type="button"
+                        className={tokenView === 'call' ? 'is-on' : ''}
+                        onClick={() => setTokenView('call')}
+                      >
+                        Per call
+                      </button>
+                      <button
+                        type="button"
+                        className={tokenView === 'day' ? 'is-on' : ''}
+                        onClick={() => setTokenView('day')}
+                      >
+                        By day
+                      </button>
+                    </div>
+                  </div>
+                  <div className="token-summary-strip" data-testid="ai-token-summary">
+                    <span className="token-stat-pill token-stat-focus">
+                      <span className="token-stat-label">Total tokens</span>
+                      <strong>{formatNumber(tokenStats.totalTokens)}</strong>
+                    </span>
+                    <span className="token-stat-pill">
+                      <span className="token-stat-label">Used today</span>
+                      <strong>{formatNumber(tokenStats.todayTokens)}</strong>
+                    </span>
+                    <span className="token-stat-pill">
+                      <span className="token-stat-label">Avg / call</span>
+                      <strong>{formatNumber(avgTokens)}</strong>
+                    </span>
+                  </div>
+                  <p className="panel-note">
+                    {tokenView === 'day'
+                      ? 'Daily token totals (sent + received), highlighting today. Switch to "Per call" and click any bar to inspect a single request.'
+                      : 'Tokens sent to the AI and received back per call. Click a bar to inspect that request’s token breakdown.'}
+                  </p>
+                  {tokenView === 'day' ? (
+                    <StackedColumns
+                      data={tokenStats.byDay.map((d) => ({
+                        key: d.dateKey,
+                        label: `${d.label} (${d.calls} ${d.calls === 1 ? 'call' : 'calls'})`,
+                        short: d.label,
+                        a: d.inputTokens,
+                        b: d.outputTokens,
+                      }))}
+                      series={[
+                        { name: 'Sent to the AI', short: 'sent', tone: 'focus' },
+                        { name: 'In its answer', short: 'received', tone: 'second' },
+                      ]}
+                      format={formatNumber}
+                      label="Daily token usage"
+                    />
+                  ) : (
+                    <StackedColumns
+                      data={oldestFirst.map((c) => ({
+                        key: `${c.request_id}`,
+                        label: `${clock(c.created_at)} · ${who(c)} (${formatNumber(c.tokens)} total)`,
+                        short: clock(c.created_at),
+                        a: c.input_tokens,
+                        b: c.output_tokens,
+                        requestId: c.hasRequest ? c.request_id : null,
+                      }))}
+                      series={[
+                        { name: 'Sent to the AI', short: 'sent', tone: 'focus' },
+                        { name: 'In its answer', short: 'received', tone: 'second' },
+                      ]}
+                      format={formatNumber}
+                      label="Tokens per AI call"
+                      onSelect={(d) => d.requestId && onOpenRequest(d.requestId)}
+                    />
+                  )}
                 </section>
               </div>
 
               <section className="panel">
-                <h3>Every call</h3>
+                <div className="section-head">
+                  <h3>{failedOnly ? `Failed calls (${shownCalls.length})` : 'Every call'}</h3>
+                  {failedOnly && (
+                    <button type="button" className="link-button" onClick={() => setFailedOnly(false)}>
+                      Show all calls
+                    </button>
+                  )}
+                </div>
                 <div className="table-container">
                   <table className="calls-table">
                     <thead>
@@ -591,7 +1110,7 @@ export function AiUsageTab({ resource, events, onOpenRequest }) {
                       </tr>
                     </thead>
                     <tbody>
-                      {calls.map((c) => {
+                      {shownCalls.map((c) => {
                         const info = AI_RESULT_INFO[c.result] || { label: c.result, tone: 'neutral' };
                         const inT = Number(c.input_tokens) || 0;
                         const outT = Number(c.output_tokens) || 0;
@@ -615,7 +1134,7 @@ export function AiUsageTab({ resource, events, onOpenRequest }) {
                                     <span className="chart-bar-second" style={{ flexGrow: outT }} />
                                   </span>
                                   <span className="cell-note">
-                                    {formatNumber(inT)} · {formatNumber(outT)}
+                                    {formatNumber(inT)} · {formatNumber(outT)} ({formatNumber(c.tokens)} total)
                                   </span>
                                 </>
                               ) : (

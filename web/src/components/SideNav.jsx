@@ -6,6 +6,7 @@ const DEFAULT_SECTIONS = [
     title: 'Monitoring',
     items: [
       { id: 'overview', label: 'Overview', icon: 'shield' },
+      { id: 'stopped', label: 'Stopped requests', icon: 'x' },
       { id: 'flagged', label: 'Blocked messages', icon: 'alert' },
       { id: 'activity', label: 'Activity log', icon: 'clock' },
       { id: 'ai', label: 'AI calls & tokens', icon: 'sparkle' },

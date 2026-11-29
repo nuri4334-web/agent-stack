@@ -19,6 +19,12 @@ Dal: `s5-05-ui-foundation` (başlangıç: `main` = `a6803be`).
   - `Blocked: … | Masked: … | Suspicious: … · Request ID …` ham kod satırı küçük rozetlere dönüştürüldü; istek kimliği yalnızca admin oturumunda gösterilir.
   - `"Preview · sample data"` rozeti yalnızca önizleme modunda bırakıldı.
 
+- **Admin ekranı etkileşimli iyileştirmeleri:**
+  - `Overview` üst KPI kutuları (`Questions asked`, `Stopped`, `Secrets in questions`, `Values hidden`) tıklandığında `Latest activity` akışını ilgili duruma göre filtreler ve aktif filtre bandı gösterir (`AI calls & tokens` sekmesinde `Failed calls` da filtreler).
+  - `Latest activity` ve `Stopped requests` kartlarındaki 7 baloncuk (`MiniSteps`) üzerine gelindiğinde durdurulma nedeni, gizlenen değerler veya başarılı geçiş özeti + 7 adım dökümünü gösteren hover durum raporu tooltip'i eklendi.
+  - Sol menü `MONITORING` altına `Stopped requests` (`/security/stopped`) sekmesi eklendi: durdurulan istekler kategori, kişi, kanal ve arama ile filtrelenir; ne istendiği, hangi adımda neden durdurulduğu ve varsa maskelenmiş metin gösterilir (sanitasyon öncesi durdurulan soruların ham metni güvenlik kuralı gereği tutulmaz).
+  - `AI calls & tokens` sekmesine toplam token + bugün kullanılan token özeti ve `Per call` / `By day` geçişi; `RequestDetail` (istek inceleme) içine ise o isteğe özel token grafiği (gönderilen/alınan, bu istek, bugün ve toplam karşılaştırması) eklendi.
+
 ## Neden
 S5-06 (kullanıcı ekranları) ve S5-07 (admin Security ekranları) kartlarının tek tip bileşenler, net tema değişkenleri, URL yönlendirmesi ve bakımı kolay küçük dosyalar üzerinde ilerleyebilmesi için.
 
@@ -33,7 +39,7 @@ S5-06 (kullanıcı ekranları) ve S5-07 (admin Security ekranları) kartlarını
 
 ## Testler
 - Baseline (`a6803be`, `web/`): 76 geçti, 0 başarısız.
-- Sonra (`web/`): **95 geçti** (+19 yeni S5-05 kabul testi: K1–K8), 0 başarısız.
+- Sonra (`web/`): **106 geçti** (+19 S5-05 kabul testi K1–K8, +11 admin etkileşim/grafik testi), 0 başarısız.
 - `npm run lint`: temiz (0 hata, 0 uyarı).
 - `npm run build`: temiz (`vite build`, 47 modül).
 - Anahtar taraması (`xoxb-`, `ATATT`, `AIza`, `-----BEGIN`): temiz.

@@ -8,6 +8,7 @@
 
 export const SECURITY_SECTIONS = [
   'overview',
+  'stopped',
   'flagged',
   'activity',
   'ai',

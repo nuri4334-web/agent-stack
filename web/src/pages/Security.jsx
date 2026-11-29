@@ -21,6 +21,7 @@ import {
   PeopleTab,
   RequestDetail,
   ResourceState,
+  StoppedRequestsTab,
   SyncTab,
 } from '../AdminViews';
 import Badge from '../components/Badge';
@@ -44,6 +45,7 @@ import {
   truncateMaskedText,
 } from '../security';
 import {
+  extractStoppedRequests,
   flaggedFromMaskedTexts,
   formatKindCounts,
   normalizeFlagged,
@@ -579,7 +581,10 @@ export function Security({
     }
   };
 
+  const stoppedCount = extractStoppedRequests(events, maskedTexts).length;
+
   const adminCounts = {
+    stopped: stoppedCount || undefined,
     activity: events.length ? groupEventsByRequestId(events).length : undefined,
     ai: aiCalls.status === 'ok' ? aiCalls.data.length : undefined,
     flagged: flaggedItems.length || undefined,
@@ -625,6 +630,15 @@ export function Security({
               detector={detector}
               sync={slackSync}
               onOpen={handleSelectTab}
+              onOpenRequest={handleOpenRequest}
+            />
+          )}
+
+          {!eventsError && activeTab === 'stopped' && (
+            <StoppedRequestsTab
+              events={events}
+              maskedTexts={maskedTexts}
+              loading={eventsLoading}
               onOpenRequest={handleOpenRequest}
             />
           )}
