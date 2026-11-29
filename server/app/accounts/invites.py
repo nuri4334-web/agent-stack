@@ -122,17 +122,27 @@ def reset_invite_attempts() -> None:
 
 _TOKEN_IN_PATH = re.compile(r"(/api/invites/)[^/?#\s\"]+")
 
+# Connect Slack / Connect Jira (S5-03): the callback address carries a one-time code and state in its query.
+# Only those two values are hidden; the rest of the line and the other parameters (error=access_denied) stay.
+_CALLBACK_PATH = re.compile(r"/api/(?:slack|jira)/callback\?[^\s\"]*")
+_CODE_OR_STATE = re.compile(r"(?<![A-Za-z0-9_])(code|state)=[^&#\s\"]*")
+
+
+def _hide_secrets(text: str) -> str:
+    text = _TOKEN_IN_PATH.sub(r"\1[hidden]", text)
+    return _CALLBACK_PATH.sub(lambda m: _CODE_OR_STATE.sub(r"\1=[hidden]", m.group(0)), text)
+
 
 class InviteTokenLogFilter(logging.Filter):
-    """Keeps the access log line, but hides the token of /api/invites/<token>[/accept]."""
+    """Keeps the access log line, but hides the invite token and the code/state of the connect callbacks."""
 
     def filter(self, record: logging.LogRecord) -> bool:
         if isinstance(record.args, tuple):
             record.args = tuple(
-                _TOKEN_IN_PATH.sub(r"\1[hidden]", arg) if isinstance(arg, str) else arg for arg in record.args
+                _hide_secrets(arg) if isinstance(arg, str) else arg for arg in record.args
             )
         if isinstance(record.msg, str):
-            record.msg = _TOKEN_IN_PATH.sub(r"\1[hidden]", record.msg)
+            record.msg = _hide_secrets(record.msg)
         return True
 
 
