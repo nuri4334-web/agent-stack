@@ -1105,3 +1105,449 @@ export function detectorVerdict(item) {
   }
   return { label: 'Passed', tone: 'ok' };
 }
+
+// ---- Admin interactive filters, MiniSteps hover reports, Stopped requests, Token usage -------
+
+export const OVERVIEW_FILTERS = {
+  questions: { id: 'questions', label: 'Questions asked' },
+  stopped: { id: 'stopped', label: 'Stopped requests' },
+  alarms: { id: 'alarms', label: 'Secrets in questions' },
+  masked: { id: 'masked', label: 'Values hidden' },
+};
+
+/** Filters grouped audit activity according to an Overview KPI tile filter. */
+export function filterActivityGroups(events, filterKey = null) {
+  const groups = groupEventsByRequestId(events);
+  if (!filterKey) return groups;
+  const isGateway = (g) => Array.isArray(g.steps) && g.steps.some((ev) => isGatewayStep(ev.step));
+  if (filterKey === 'questions') {
+    return groups.filter((g) => isGateway(g));
+  }
+  if (filterKey === 'stopped') {
+    return groups.filter((g) => isGateway(g) && isStoppedDecision(g.decision));
+  }
+  if (filterKey === 'alarms') {
+    return groups.filter((g) => isGateway(g) && g.alarm === true);
+  }
+  if (filterKey === 'masked') {
+    return groups.filter(
+      (g) =>
+        isGateway(g) &&
+        (toCount(g.masked_count) > 0 || Object.keys(g.masked_kinds || {}).length > 0),
+    );
+  }
+  return groups;
+}
+
+/**
+ * Builds a concise plain-English hover status report for the 7 mini dots on an activity row.
+ * Accepts either a full grouped request object or a bare steps array.
+ */
+export function describeMiniStepsStatus(groupOrSteps) {
+  const isGroup = groupOrSteps && !Array.isArray(groupOrSteps) && typeof groupOrSteps === 'object';
+  const steps = isGroup
+    ? Array.isArray(groupOrSteps.steps)
+      ? groupOrSteps.steps
+      : []
+    : Array.isArray(groupOrSteps)
+      ? groupOrSteps
+      : [];
+  const timeline = buildRequestTimeline(steps);
+  if (timeline.length === 0) return null;
+
+  const group = isGroup ? groupOrSteps : null;
+  const channel = group?.channel || steps.find((ev) => ev?.channel)?.channel || null;
+  const person = group?.person || steps.find((ev) => ev?.person)?.person || null;
+  const whereText = channel ? `#${channel}` : null;
+
+  const stoppedItem = timeline.find((item) => item.state === 'stopped');
+  const alarm = group?.alarm === true || steps.some((ev) => ev?.alarm === true);
+  const suspicious = group
+    ? toCount(group.suspicious_count)
+    : steps.reduce((sum, ev) => sum + toCount(ev?.suspicious_count), 0);
+  const blocked = group
+    ? toCount(group.blocked_count)
+    : steps.reduce((sum, ev) => sum + toCount(ev?.blocked_count), 0);
+  const maskedCount = group
+    ? toCount(group.masked_count)
+    : steps.reduce((sum, ev) => sum + toCount(ev?.masked_count), 0);
+  const maskedKinds = group?.masked_kinds || {};
+  const kindsText = formatKindCounts(maskedKinds);
+
+  const enrichedSteps = timeline.map((item) => {
+    const ev = item.event;
+    let visualState = item.state;
+    let detail =
+      item.state === 'passed'
+        ? 'Passed'
+        : item.state === 'stopped'
+          ? 'Stopped'
+          : item.state === 'not_run'
+            ? 'Did not run'
+            : 'No record';
+    if (item.state === 'stopped' && ev) {
+      const r = explainReason(ev.reason_code, ev.decision);
+      detail = r ? `Stopped: ${r.short}` : 'Stopped';
+    } else if (item.state === 'passed' && ev) {
+      if (item.step === 'sanitization') {
+        if (ev.alarm === true) {
+          visualState = 'warn';
+          detail = 'Secret found in question (ALARM)';
+        } else if (toCount(ev.suspicious_count) > 0) {
+          visualState = 'warn';
+          detail = `${toCount(ev.suspicious_count)} suspicious message${s(toCount(ev.suspicious_count))} removed`;
+        } else if (toCount(ev.masked_count) > 0) {
+          detail = `${toCount(ev.masked_count)} value${s(toCount(ev.masked_count))} hidden`;
+        }
+      } else if (item.step === 'response_check' && toCount(ev.blocked_count) > 0) {
+        visualState = 'warn';
+        detail = `${toCount(ev.blocked_count)} link${s(toCount(ev.blocked_count))} removed`;
+      }
+    }
+    return {
+      step: item.step,
+      label: stepFriendly(item.step),
+      state: item.state,
+      visualState,
+      detail,
+    };
+  });
+
+  const passedCount = enrichedSteps.filter((st) => st.state === 'passed').length;
+  const skippedCount = enrichedSteps.filter((st) => st.state === 'not_run').length;
+
+  if (stoppedItem) {
+    const ev = stoppedItem.event || {};
+    const code = ev.reason_code || group?.reason_code || null;
+    const reason = explainReason(code, ev.decision || group?.decision || 'stopped');
+    const stepName = stepFriendly(stoppedItem.step);
+    let summary;
+    if (code === 'NOT_CHANNEL_MEMBER') {
+      summary = whereText
+        ? `Stopped: ${person || 'User'} tried to ask about ${whereText}, which they are not a member of. The AI was not called.`
+        : 'Stopped: User is not a member of the requested channel. The AI was not called.';
+    } else if (code === 'CHANNEL_NOT_ALLOWED') {
+      summary = whereText
+        ? `Stopped: ${whereText} is not open to the assistant. The AI was not called.`
+        : 'Stopped: Requested channel is not open to the assistant. The AI was not called.';
+    } else if (code === 'NO_SLACK_ACCOUNT' || code === 'NO_JIRA_ACCOUNT') {
+      summary = `Stopped: ${reason?.short || 'No linked account'}. The AI was not called.`;
+    } else if (code === 'UNAUTHENTICATED') {
+      summary = 'Stopped: Request had no active session. The AI was not called.';
+    } else if (code === 'SECURITY_CHECK_UNAVAILABLE') {
+      summary = 'Stopped: Hidden instruction detector was unavailable (fail-closed). The AI was not called.';
+    } else {
+      summary = `Stopped at "${stepName}": ${reason?.short || 'Blocked by safety check'}. The AI was not called.`;
+    }
+    return {
+      tone: 'stop',
+      headline: `Stopped at ${stepName}`,
+      summary,
+      passedCount,
+      stoppedStep: stepName,
+      skippedCount,
+      steps: enrichedSteps,
+    };
+  }
+
+  if (alarm) {
+    return {
+      tone: 'stop',
+      headline: 'Secret found in question (ALARM)',
+      summary: kindsText
+        ? `A secret in the question was hidden before the AI (${kindsText}).`
+        : 'A secret in the question was hidden before the AI saw it.',
+      passedCount,
+      stoppedStep: null,
+      skippedCount,
+      steps: enrichedSteps,
+    };
+  }
+
+  if (suspicious > 0 || blocked > 0) {
+    const parts = [];
+    if (suspicious > 0) {
+      parts.push(`${suspicious} suspicious message${s(suspicious)} removed before the AI`);
+    }
+    if (blocked > 0) {
+      parts.push(`${blocked} external link${s(blocked)} removed from the answer`);
+    }
+    if (kindsText) {
+      parts.push(`hidden: ${kindsText}`);
+    }
+    return {
+      tone: 'warn',
+      headline: 'Answered with safety removals',
+      summary: `Answered safely: ${parts.join(' · ')}.`,
+      passedCount,
+      stoppedStep: null,
+      skippedCount,
+      steps: enrichedSteps,
+    };
+  }
+
+  if (maskedCount > 0 || kindsText) {
+    return {
+      tone: 'ok',
+      headline: 'Passed · sensitive values hidden',
+      summary: kindsText
+        ? `All ${passedCount} safety checks passed. Hidden before the AI: ${kindsText}.`
+        : `All ${passedCount} safety checks passed. ${maskedCount} private value${s(maskedCount)} hidden before the AI.`,
+      passedCount,
+      stoppedStep: null,
+      skippedCount,
+      steps: enrichedSteps,
+    };
+  }
+
+  return {
+    tone: 'ok',
+    headline: 'All 7 safety checks passed',
+    summary: 'Answered normally. Nothing private was found and nothing had to be removed.',
+    passedCount,
+    stoppedStep: null,
+    skippedCount,
+    steps: enrichedSteps,
+  };
+}
+
+export const STOPPED_CATEGORIES = [
+  { id: 'all', label: 'All stopped' },
+  { id: 'access', label: 'Access denied' },
+  { id: 'auth', label: 'Sign-in & session' },
+  { id: 'safety', label: 'Safety / detector' },
+  { id: 'other', label: 'No data / AI error' },
+];
+
+function classifyStoppedCategory(step, reasonCode) {
+  if (
+    step === 'authorization' ||
+    reasonCode === 'NOT_CHANNEL_MEMBER' ||
+    reasonCode === 'CHANNEL_NOT_ALLOWED' ||
+    reasonCode === 'NO_SLACK_ACCOUNT' ||
+    reasonCode === 'NO_JIRA_ACCOUNT' ||
+    reasonCode === 'PROJECT_NOT_ALLOWED' ||
+    reasonCode === 'NOT_PROJECT_MEMBER'
+  ) {
+    return 'access';
+  }
+  if (
+    step === 'identity' ||
+    step === 'login' ||
+    reasonCode === 'UNAUTHENTICATED' ||
+    reasonCode === 'INVALID_CREDENTIALS' ||
+    reasonCode === 'TOO_MANY_ATTEMPTS'
+  ) {
+    return 'auth';
+  }
+  if (
+    step === 'sanitization' ||
+    step === 'response_check' ||
+    reasonCode === 'SECURITY_CHECK_UNAVAILABLE'
+  ) {
+    return 'safety';
+  }
+  return 'other';
+}
+
+/**
+ * Extracts every stopped request from audit events with safe metadata explaining
+ * who asked, what target they asked about, which step stopped it, why, and any
+ * masked prompt text (only when available after sanitization; raw text is never stored).
+ */
+export function extractStoppedRequests(events, maskedTexts = []) {
+  const groups = groupEventsByRequestId(events);
+  const maskedByRequest = new Map();
+  for (const item of Array.isArray(maskedTexts) ? maskedTexts : []) {
+    if (item?.request_id && !maskedByRequest.has(item.request_id)) {
+      maskedByRequest.set(item.request_id, item);
+    }
+  }
+
+  const results = [];
+  for (const group of groups) {
+    if (!isStoppedDecision(group.decision)) continue;
+    const steps = Array.isArray(group.steps) ? group.steps : [];
+    const stoppedEv =
+      steps.find((ev) => isStoppedDecision(ev?.decision)) || steps[0] || {};
+    const stepKey = stoppedEv.step || 'unknown';
+    const isGateway = steps.some((ev) => isGatewayStep(ev?.step));
+    const reasonCode = group.reason_code || stoppedEv.reason_code || null;
+    const reason = explainReason(reasonCode, group.decision);
+    const category = classifyStoppedCategory(stepKey, reasonCode);
+    const who = group.person || 'Anonymous';
+    const target = group.channel ? `#${group.channel}` : null;
+
+    let attemptedAction;
+    if (stepKey === 'login') {
+      attemptedAction = `${who} tried to sign in`;
+    } else if (stepKey === 'slack_sync') {
+      attemptedAction = target ? `Slack sync for ${target}` : 'Slack sync failed';
+    } else if (!group.person) {
+      attemptedAction = target
+        ? `Unauthenticated request targeting ${target}`
+        : 'Unauthenticated request to the AI assistant';
+    } else if (target) {
+      attemptedAction = `${who} asked the AI about ${target}`;
+    } else {
+      attemptedAction = `${who} asked the AI without a valid channel or project`;
+    }
+
+    const maskedEntry = group.request_id ? maskedByRequest.get(group.request_id) || null : null;
+    results.push({
+      key: group.groupKey,
+      requestId: group.request_id || null,
+      createdAt: group.latest_at,
+      person: group.person || null,
+      who,
+      channel: group.channel || null,
+      target,
+      isGateway,
+      category,
+      step: stepKey,
+      stepLabel: stepFriendly(stepKey),
+      reasonCode,
+      reasonShort: reason?.short || 'Blocked by a safety check',
+      reasonDetail: reason?.detail || '',
+      attemptedAction,
+      aiCalled: steps.some((ev) => ev?.step === 'ask_ai' && ev?.decision === 'passed'),
+      maskedText: maskedEntry?.text || null,
+      group,
+    });
+  }
+  return results;
+}
+
+/** Filters extracted stopped requests by category, person, channel, and text query. */
+export function filterStoppedRequests(items, filters = {}) {
+  const list = Array.isArray(items) ? items : [];
+  const category = filters.category || 'all';
+  const person = (filters.person || '').trim().toLowerCase();
+  const channel = (filters.channel || '').trim().toLowerCase();
+  const query = (filters.query || '').trim().toLowerCase();
+
+  return list.filter((item) => {
+    if (category !== 'all' && item.category !== category) return false;
+    if (person && (item.person || 'anonymous').toLowerCase() !== person) return false;
+    if (channel && (item.channel || '').toLowerCase() !== channel) return false;
+    if (query) {
+      const hay = [
+        item.who,
+        item.target,
+        item.attemptedAction,
+        item.stepLabel,
+        item.reasonCode,
+        item.reasonShort,
+        item.reasonDetail,
+        item.requestId,
+      ]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase();
+      if (!hay.includes(query)) return false;
+    }
+    return true;
+  });
+}
+
+function localDayKey(isoOrDate) {
+  const d = isoOrDate instanceof Date ? isoOrDate : new Date(isoOrDate);
+  if (Number.isNaN(d.getTime())) return null;
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const day = String(d.getDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+function formatDayShort(dateKey, todayKey) {
+  if (!dateKey) return 'Unknown';
+  if (dateKey === todayKey) return 'Today';
+  const [y, m, d] = dateKey.split('-').map(Number);
+  const date = new Date(y, (m || 1) - 1, d || 1);
+  return date.toLocaleDateString('en-GB', { day: '2-digit', month: 'short' });
+}
+
+/**
+ * Computes total tokens, today's tokens, daily breakdown (oldest to newest),
+ * and optionally a single request's token usage and its shares of today and total.
+ */
+export function summarizeTokenUsage(calls, { now = Date.now(), requestId = null } = {}) {
+  const list = Array.isArray(calls) ? calls : [];
+  const todayKey = localDayKey(new Date(now));
+
+  let totalInput = 0;
+  let totalOutput = 0;
+  let todayInput = 0;
+  let todayOutput = 0;
+  let todayCalls = 0;
+  const dayMap = new Map();
+
+  let requestFound = false;
+  let requestInput = 0;
+  let requestOutput = 0;
+
+  for (const call of list) {
+    const inT = toCount(call?.input_tokens);
+    const outT = toCount(call?.output_tokens);
+    const callTotal = inT + outT;
+    totalInput += inT;
+    totalOutput += outT;
+
+    const dayKey = localDayKey(call?.created_at);
+    if (dayKey) {
+      if (!dayMap.has(dayKey)) {
+        dayMap.set(dayKey, {
+          dateKey: dayKey,
+          label: formatDayShort(dayKey, todayKey),
+          isToday: dayKey === todayKey,
+          inputTokens: 0,
+          outputTokens: 0,
+          totalTokens: 0,
+          calls: 0,
+        });
+      }
+      const bucket = dayMap.get(dayKey);
+      bucket.inputTokens += inT;
+      bucket.outputTokens += outT;
+      bucket.totalTokens += callTotal;
+      bucket.calls += 1;
+
+      if (dayKey === todayKey) {
+        todayInput += inT;
+        todayOutput += outT;
+        todayCalls += 1;
+      }
+    }
+
+    if (requestId && call?.request_id === requestId) {
+      requestFound = true;
+      requestInput += inT;
+      requestOutput += outT;
+    }
+  }
+
+  const totalTokens = totalInput + totalOutput;
+  const todayTokens = todayInput + todayOutput;
+  const requestTokens = requestInput + requestOutput;
+  const byDay = [...dayMap.values()].sort((a, b) => a.dateKey.localeCompare(b.dateKey));
+
+  return {
+    totalTokens,
+    totalInput,
+    totalOutput,
+    totalCalls: list.length,
+    todayDateKey: todayKey,
+    todayTokens,
+    todayInput,
+    todayOutput,
+    todayCalls,
+    todayShare: totalTokens > 0 ? todayTokens / totalTokens : 0,
+    byDay,
+    requestFound,
+    requestTokens,
+    requestInput,
+    requestOutput,
+    requestShareOfTotal: totalTokens > 0 ? requestTokens / totalTokens : 0,
+    requestShareOfToday: todayTokens > 0 ? requestTokens / todayTokens : 0,
+  };
+}

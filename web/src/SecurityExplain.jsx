@@ -1,4 +1,4 @@
-import { Fragment } from 'react';
+import { Fragment, useState } from 'react';
 import Icon from './Icon';
 import Banner from './components/Banner';
 import ErrorBox from './components/ErrorBox';
@@ -12,6 +12,7 @@ import {
   buildRequestTimeline,
   buildSecurityChecks,
   describeMaskedKinds,
+  describeMiniStepsStatus,
   explainReason,
   explainRequest,
   placeholderTitle,
@@ -180,15 +181,61 @@ export function RequestTimeline({ steps }) {
   return <StepTrack steps={timeline} variant="timeline" />;
 }
 
-/** Seven small dots: the shape of one request at a glance. */
-export function MiniSteps({ steps }) {
-  const timeline = buildRequestTimeline(steps);
-  if (timeline.length === 0) return null;
+/** Seven small dots: the shape of one request at a glance, with a hover status report tooltip. */
+export function MiniSteps({ steps, group }) {
+  const [hovered, setHovered] = useState(false);
+  const [hoveredStep, setHoveredStep] = useState(null);
+  const report = describeMiniStepsStatus(group || steps);
+  if (!report || report.steps.length === 0) return null;
+
+  const activeStep = hoveredStep
+    ? report.steps.find((item) => item.step === hoveredStep) || null
+    : null;
+
   return (
-    <span className="mini-steps" aria-hidden="true">
-      {timeline.map((item) => (
-        <span key={item.step} className={`mini-step mini-${item.state}`} />
-      ))}
+    <span
+      className={`mini-steps-wrap ${hovered ? 'is-hovered' : ''}`}
+      data-testid="mini-steps"
+      title={report.summary}
+      aria-label={report.summary}
+      onPointerEnter={() => setHovered(true)}
+      onPointerLeave={() => {
+        setHovered(false);
+        setHoveredStep(null);
+      }}
+    >
+      <span className="mini-steps" aria-hidden="true">
+        {report.steps.map((item) => (
+          <span
+            key={item.step}
+            className={`mini-step mini-${item.visualState} ${hoveredStep === item.step ? 'is-focused' : ''}`}
+            onPointerEnter={() => setHoveredStep(item.step)}
+            onPointerLeave={() => setHoveredStep(null)}
+          />
+        ))}
+      </span>
+      <span
+        className={`mini-steps-tooltip mini-steps-tooltip-${report.tone}`}
+        role="tooltip"
+        data-testid="mini-steps-tooltip"
+      >
+        <span className="mini-tip-head">
+          <span className={`dot dot-${report.tone === 'stop' ? 'danger' : report.tone === 'warn' ? 'warning' : 'success'}`} aria-hidden="true" />
+          <strong>{activeStep ? `${activeStep.label}: ${activeStep.detail}` : report.headline}</strong>
+        </span>
+        <span className="mini-tip-body">{report.summary}</span>
+        <span className="mini-tip-list">
+          {report.steps.map((item) => (
+            <span
+              key={item.step}
+              className={`mini-tip-step mini-tip-step-${item.visualState} ${hoveredStep === item.step ? 'is-current' : ''}`}
+            >
+              <span className={`mini-step mini-${item.visualState}`} aria-hidden="true" />
+              <span>{item.label}</span>
+            </span>
+          ))}
+        </span>
+      </span>
     </span>
   );
 }
