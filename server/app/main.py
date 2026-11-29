@@ -62,8 +62,14 @@ def cors_options(origins: list[str]) -> dict[str, object]:
 async def lifespan(application: FastAPI):
     ready = is_ready()
     log.info("detector ready" if ready else "detector not available")
-    # S5-11: scheduler start/stop
-    yield
+    # S5-11: scheduler start/stop (SYNC_INTERVAL_MINUTES = 0: no loop; sync_scheduler is imported in the S5-11 block)
+    scheduler = sync_scheduler.Scheduler(settings.SYNC_INTERVAL_MINUTES)
+    scheduler.start()
+    application.state.sync_scheduler = scheduler
+    try:
+        yield
+    finally:
+        scheduler.stop()
 
 
 app = FastAPI(title="Agent Stack", version="0.1.0", lifespan=lifespan)
@@ -328,6 +334,46 @@ def channels(person: SignedInPerson = Depends(current_person)) -> dict:
 
 
 # --- S5-11 sources/sync ---
+from . import sync_scheduler  # noqa: E402  (imported here so each card keeps to its own block)
+from .schemas import SourcesResponse, SyncStartedResponse  # noqa: E402
+
+
+@app.get(
+    "/api/admin/sources",
+    response_model=SourcesResponse,
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+)
+def admin_sources(admin: SignedInPerson = Depends(current_admin)) -> SourcesResponse:
+    with _database() as connection:
+        return sync_scheduler.read_sources(connection)
+
+
+async def read_json_post(request: Request) -> None:
+    """POST bodies are JSON only (API contract 4, CSRF); the body of /api/admin/sync itself is not used."""
+    content_type = request.headers.get("content-type", "").split(";")[0].strip().lower()
+    if content_type != "application/json":
+        raise RequestValidationError([])
+
+
+@app.post(
+    "/api/admin/sync",
+    status_code=202,
+    response_model=SyncStartedResponse,
+    responses={
+        401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 409: {"model": ErrorResponse},
+        422: {"model": ErrorResponse}, 500: {"model": ErrorResponse},
+    },
+)
+def admin_sync(
+    admin: SignedInPerson = Depends(current_admin),  # first: session and role before the body
+    _: None = Depends(read_json_post),
+):
+    try:
+        sync_scheduler.start_admin_sync()
+    except sync_scheduler.SyncRunning:
+        return error_response(409, "SYNC_RUNNING", "A sync is already running. Try again when it has finished.")
+    return SyncStartedResponse(started=True)
+
 
 
 # --- S5-13 detector ---
