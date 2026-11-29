@@ -1,26 +1,26 @@
 import { useEffect, useRef, useState } from 'react';
-import { askQuestion, getChannels } from '../api';
+import { askQuestion, getChannels, getJiraProjects } from '../api';
 import Icon from '../Icon';
 import Badge from '../components/Badge';
 import Banner from '../components/Banner';
 import Button from '../components/Button';
 import Card from '../components/Card';
+import ConnectCard from '../components/ConnectCard';
 import ErrorBox from '../components/ErrorBox';
 import StepTrack from '../components/StepTrack';
+import TargetPicker from '../components/TargetPicker';
 import { HowItWorks, MaskedText, SecurityChecklist } from '../SecurityExplain';
+import { clearConnectParams, parseConnectQuery } from '../connectErrors';
 import { formatLocalTime } from '../format';
+import { getCurrentSearch } from '../router';
 import {
-  CHANNEL_PICKER_HINT,
   SECRET_ALARM_WARNING,
-  applyChannelSelection,
   canSubmitQuestion,
   filterChannels,
-  getActiveChannelQuery,
   getDisplayedQuestion,
   getSuspiciousWarning,
   normalizeChannelList,
   normalizeSecuritySummary,
-  tokenizeQuestionChannels,
 } from '../security';
 import {
   ALARM_EXPLANATION,
@@ -32,18 +32,40 @@ import {
   suspiciousExplanation,
   wasAiCalled,
 } from '../explain';
+import { stepsFromResponse } from '../steps';
+import {
+  TARGET_PICKER_HINT,
+  appendTargetChip,
+  applyTargetSelection,
+  filterProjects,
+  formatSourceMeta,
+  getActiveTargetQuery,
+  normalizeProjectList,
+  tokenizeQuestionTargets,
+} from '../targets';
+
+const NEEDS_TARGET_DEFAULT = 'Which channel or project? Pick one with # or @.';
 
 /** Renders an answer, security alerts, 7-step safety track, sources, and summary badges. */
-export function ChatAnswerView({ answerData, isAdmin = false }) {
+export function ChatAnswerView({
+  answerData,
+  isAdmin = false,
+  channels = [],
+  projects = [],
+  onPickTarget,
+}) {
   if (!answerData) return null;
 
   const isNoAccess = answerData.status === 'no_access';
+  const isNeedsTarget = answerData.status === 'needs_target';
   const sources = Array.isArray(answerData.sources) ? answerData.sources : [];
   const security = normalizeSecuritySummary(answerData.security);
   const suspiciousWarning = getSuspiciousWarning(security);
   const removedMessages = removedMessagesOf(answerData);
   const aiCalled = wasAiCalled(answerData);
   const verdict = buildVerdict(answerData);
+  const chipChannels = normalizeChannelList(channels);
+  const chipProjects = normalizeProjectList(projects);
 
   return (
     <div className="answer-view" key={answerData.request_id}>
@@ -107,6 +129,43 @@ export function ChatAnswerView({ answerData, isAdmin = false }) {
           }
           text={NO_ACCESS_EXPLANATION}
         />
+      ) : isNeedsTarget ? (
+        <Banner
+          tone="neutral"
+          icon="info"
+          className="needs-target-box"
+          role="status"
+          data-testid="needs-target-card"
+          title={answerData.answer || NEEDS_TARGET_DEFAULT}
+          text="Choose one of your Slack channels or Jira projects below to add it to your question."
+        >
+          {(chipChannels.length > 0 || chipProjects.length > 0) && (
+            <div className="target-chips" role="group" aria-label="Available channels and projects">
+              {chipChannels.map((ch) => (
+                <button
+                  key={`slack-${ch}`}
+                  type="button"
+                  className="target-chip target-chip-slack"
+                  data-testid={`target-chip-slack-${ch}`}
+                  onClick={() => onPickTarget?.('slack', ch)}
+                >
+                  #{ch}
+                </button>
+              ))}
+              {chipProjects.map((proj) => (
+                <button
+                  key={`jira-${proj.key}`}
+                  type="button"
+                  className="target-chip target-chip-jira"
+                  data-testid={`target-chip-jira-${proj.key}`}
+                  onClick={() => onPickTarget?.('jira', proj.key)}
+                >
+                  @{proj.key}
+                </button>
+              ))}
+            </div>
+          )}
+        </Banner>
       ) : (
         <div className="answer-bubble">
           <span className="answer-avatar" aria-hidden="true">
@@ -130,18 +189,30 @@ export function ChatAnswerView({ answerData, isAdmin = false }) {
           <div className="muted small">No sources</div>
         ) : (
           <ul className="sources-list">
-            {sources.map((s, idx) => (
-              <li key={s.id} className="source-item" style={{ '--i': idx }}>
-                <div className="source-meta">
-                  <span className="source-channel">#{s.channel}</span>
-                  <span className="strong">{s.author}</span>
-                  <span className="muted">{formatLocalTime(s.time)}</span>
-                </div>
-                <div className="source-text">
-                  <MaskedText text={s.text} />
-                </div>
-              </li>
-            ))}
+            {sources.map((s, idx) => {
+              const meta = formatSourceMeta(s);
+              return (
+                <li
+                  key={s.id}
+                  className="source-item"
+                  data-source={meta.source}
+                  style={{ '--i': idx }}
+                >
+                  <div className="source-meta">
+                    <span
+                      className={`source-channel ${meta.isJira ? 'source-jira' : 'source-slack'}`}
+                    >
+                      {meta.badge}
+                    </span>
+                    <span className="strong">{s.author}</span>
+                    <span className="muted">{formatLocalTime(s.time)}</span>
+                  </div>
+                  <div className="source-text">
+                    <MaskedText text={s.text} />
+                  </div>
+                </li>
+              );
+            })}
           </ul>
         )}
       </section>
@@ -176,16 +247,33 @@ export function ChatAnswerView({ answerData, isAdmin = false }) {
   );
 }
 
-/** Main chat page: channel picker, question input, safety checks, answer, and how-it-works guide. */
-export function Chat({ currentUser = null, onSessionLost }) {
+/** Main chat page: Connect Slack/Jira cards, #/@ target picker, question input, safety checks, and answer. */
+export function Chat({
+  currentUser = null,
+  onSessionLost,
+  initialSearch = null,
+  initialChannels = null,
+  initialProjects = null,
+}) {
   const [question, setQuestion] = useState('');
   const [sentQuestion, setSentQuestion] = useState('');
   const [typing, setTyping] = useState(false);
   const [answerData, setAnswerData] = useState(null);
   const [errorInfo, setErrorInfo] = useState(null);
 
-  const [channels, setChannels] = useState([]);
-  const [channelsLoaded, setChannelsLoaded] = useState(false);
+  const [connectNotice, setConnectNotice] = useState(
+    () => parseConnectQuery(initialSearch ?? getCurrentSearch()).notice,
+  );
+
+  const [channels, setChannels] = useState(() =>
+    initialChannels ? normalizeChannelList(initialChannels) : [],
+  );
+  const [channelsLoaded, setChannelsLoaded] = useState(() => Boolean(initialChannels));
+  const [projects, setProjects] = useState(() =>
+    initialProjects ? normalizeProjectList(initialProjects) : [],
+  );
+  const [projectsLoaded, setProjectsLoaded] = useState(() => Boolean(initialProjects));
+
   const [cursorPos, setCursorPos] = useState(0);
   const [pickerDismissed, setPickerDismissed] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
@@ -196,49 +284,97 @@ export function Chat({ currentUser = null, onSessionLost }) {
 
   const isAdmin = currentUser?.role === 'admin';
 
-  // Fetch accessible channels once when the user is signed in
+  // Clean ?connected= / ?connect_error= from the address bar once read (History replaceState).
   useEffect(() => {
-    if (!currentUser) return undefined;
+    if (typeof window === 'undefined') return;
+    clearConnectParams(window);
+  }, []);
+
+  // Fetch accessible Slack channels and Jira projects once when the user is signed in.
+  useEffect(() => {
+    if (!currentUser || (initialChannels && initialProjects)) return undefined;
     let cancelled = false;
-    async function loadChannels() {
-      try {
-        const list = await getChannels();
-        if (!cancelled) {
-          setChannels(normalizeChannelList(list));
-          setChannelsLoaded(true);
+
+    async function loadTargets() {
+      if (!initialChannels) {
+        try {
+          const list = await getChannels();
+          if (!cancelled) {
+            setChannels(normalizeChannelList(list));
+            setChannelsLoaded(true);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            if (err?.status === 401) {
+              onSessionLost?.();
+              return;
+            }
+            setChannels([]);
+            setChannelsLoaded(false);
+          }
         }
-      } catch {
-        if (!cancelled) {
-          setChannels([]);
-          setChannelsLoaded(false);
+      }
+
+      if (!initialProjects) {
+        try {
+          const list = await getJiraProjects();
+          if (!cancelled) {
+            setProjects(normalizeProjectList(list));
+            setProjectsLoaded(true);
+          }
+        } catch (err) {
+          if (!cancelled) {
+            if (err?.status === 401) {
+              onSessionLost?.();
+              return;
+            }
+            setProjects([]);
+            setProjectsLoaded(false);
+          }
         }
       }
     }
-    loadChannels();
+
+    loadTargets();
     return () => {
       cancelled = true;
     };
-  }, [currentUser]);
+  }, [currentUser, initialChannels, initialProjects, onSessionLost]);
 
   const effectiveChannels = currentUser ? channels : [];
-  const activeChannelQuery = getActiveChannelQuery(question, cursorPos);
-  const filteredChannels =
-    activeChannelQuery && channelsLoaded
-      ? filterChannels(effectiveChannels, activeChannelQuery.query)
-      : [];
+  const effectiveProjects = currentUser ? projects : [];
+  const activeQuery = getActiveTargetQuery(question, cursorPos);
+
+  const isJiraQuery = activeQuery?.kind === 'jira';
+  const filteredTargets = activeQuery
+    ? isJiraQuery
+      ? projectsLoaded
+        ? filterProjects(effectiveProjects, activeQuery.query)
+        : []
+      : channelsLoaded
+        ? filterChannels(effectiveChannels, activeQuery.query)
+        : []
+    : [];
+
+  const activeListLoaded = activeQuery ? (isJiraQuery ? projectsLoaded : channelsLoaded) : false;
+  const activeHasAnyItems = activeQuery
+    ? isJiraQuery
+      ? effectiveProjects.length > 0
+      : effectiveChannels.length > 0
+    : false;
+
   const isPickerOpen = Boolean(
     currentUser &&
-      channelsLoaded &&
-      activeChannelQuery &&
+      activeQuery &&
+      activeListLoaded &&
       !pickerDismissed &&
-      filteredChannels.length > 0,
+      (filteredTargets.length > 0 || !activeHasAnyItems),
   );
   const safeHighlightedIndex =
-    filteredChannels.length > 0
-      ? Math.min(highlightedIndex, filteredChannels.length - 1)
-      : 0;
-  const questionSegments = tokenizeQuestionChannels(question, effectiveChannels);
-  const hasUnknownChannel = questionSegments.some((s) => s.color === 'red');
+    filteredTargets.length > 0 ? Math.min(highlightedIndex, filteredTargets.length - 1) : 0;
+
+  const questionSegments = tokenizeQuestionTargets(question, effectiveChannels, effectiveProjects);
+  const hasUnknownTarget = questionSegments.some((s) => s.color === 'red');
 
   const handleQuestionChange = (e) => {
     const nextValue = e.target.value;
@@ -252,13 +388,20 @@ export function Chat({ currentUser = null, onSessionLost }) {
     setHighlightedIndex(0);
   };
 
-  const handleSelectChannel = (channelName) => {
+  const handleSelectTarget = (value) => {
     const currentCursor = cursorPosRef.current || question.length;
-    const active = getActiveChannelQuery(question, currentCursor);
+    const active = getActiveTargetQuery(question, currentCursor);
     if (!active) return;
-    const cleaned = channelName.trim().replace(/^#+/, '').toLowerCase();
-    const nextValue = applyChannelSelection(question, cleaned, currentCursor);
-    const nextCursor = active.start + cleaned.length + 2;
+    const nextValue = applyTargetSelection(question, value, currentCursor);
+    const insertedLength =
+      active.kind === 'jira'
+        ? String(typeof value === 'string' ? value : value?.key || '')
+            .trim()
+            .replace(/^@+/, '').length
+        : String(typeof value === 'string' ? value : value?.name || '')
+            .trim()
+            .replace(/^#+/, '').length;
+    const nextCursor = active.start + insertedLength + 2;
     cursorPosRef.current = nextCursor;
     setQuestion(nextValue);
     setCursorPos(nextCursor);
@@ -267,35 +410,46 @@ export function Chat({ currentUser = null, onSessionLost }) {
     questionInputRef.current?.focus();
   };
 
+  const handlePickTargetChip = (kind, value) => {
+    const nextValue = appendTargetChip(question, kind, value);
+    const nextCursor = nextValue.length;
+    cursorPosRef.current = nextCursor;
+    setQuestion(nextValue);
+    setCursorPos(nextCursor);
+    setPickerDismissed(true);
+    setHighlightedIndex(0);
+    questionInputRef.current?.focus();
+  };
+
   const handleQuestionKeyDown = (e) => {
     if (!isPickerOpen) return;
 
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      setPickerDismissed(true);
+      return;
+    }
+
+    if (filteredTargets.length === 0) return;
+
     if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setHighlightedIndex((prev) => (prev + 1) % filteredChannels.length);
+      setHighlightedIndex((prev) => (prev + 1) % filteredTargets.length);
       return;
     }
 
     if (e.key === 'ArrowUp') {
       e.preventDefault();
-      setHighlightedIndex(
-        (prev) => (prev - 1 + filteredChannels.length) % filteredChannels.length,
-      );
+      setHighlightedIndex((prev) => (prev - 1 + filteredTargets.length) % filteredTargets.length);
       return;
     }
 
     if (e.key === 'Enter') {
-      const selected = filteredChannels[safeHighlightedIndex];
+      const selected = filteredTargets[safeHighlightedIndex];
       if (selected) {
         e.preventDefault();
-        handleSelectChannel(selected);
+        handleSelectTarget(isJiraQuery ? selected.key : selected);
       }
-      return;
-    }
-
-    if (e.key === 'Escape') {
-      e.preventDefault();
-      setPickerDismissed(true);
     }
   };
 
@@ -340,16 +494,23 @@ export function Chat({ currentUser = null, onSessionLost }) {
 
   const security = normalizeSecuritySummary(answerData?.security);
   const displayedQuestion = getDisplayedQuestion(sentQuestion, security);
+  const errorSteps = errorInfo ? stepsFromResponse(null, errorInfo) : [];
 
   return (
     <div className="chat-layout">
       <section className="chat-hero">
-        <h1>Ask about your team&apos;s Slack</h1>
+        <h1>Ask about your team&apos;s Slack and Jira</h1>
         <p className="page-lead">
-          Answers come only from channels you can see. Secrets and personal data are hidden before
-          the AI reads anything.
+          Answers come only from channels and projects you can see. Secrets and personal data are
+          hidden before the AI reads anything.
         </p>
       </section>
+
+      <ConnectCard
+        currentUser={currentUser}
+        notice={connectNotice}
+        onDismissNotice={() => setConnectNotice(null)}
+      />
 
       <Card variant="large" className="chat-card">
         {!displayedQuestion && !typing && !errorInfo && !answerData && (
@@ -358,7 +519,8 @@ export function Chat({ currentUser = null, onSessionLost }) {
               <Icon name="chat" size={28} />
             </span>
             <p>
-              Try <span className="example">What happened in #dev this week?</span>
+              Try <span className="example">What happened in #dev this week?</span> or{' '}
+              <span className="example">Open tasks in @DEV</span>
             </p>
           </div>
         )}
@@ -374,10 +536,26 @@ export function Chat({ currentUser = null, onSessionLost }) {
         {typing && <StepTrack waiting />}
 
         {errorInfo && !typing && (
-          <ErrorBox code={errorInfo.code} message={errorInfo.message} />
+          <>
+            <ErrorBox code={errorInfo.code} message={errorInfo.message} />
+            {errorSteps.length > 0 && (
+              <section className="answer-section">
+                <h4>Safety checks</h4>
+                <StepTrack steps={errorSteps} variant="journey" />
+              </section>
+            )}
+          </>
         )}
 
-        {answerData && !typing && <ChatAnswerView answerData={answerData} isAdmin={isAdmin} />}
+        {answerData && !typing && (
+          <ChatAnswerView
+            answerData={answerData}
+            isAdmin={isAdmin}
+            channels={effectiveChannels}
+            projects={effectiveProjects}
+            onPickTarget={handlePickTargetChip}
+          />
+        )}
 
         <form className="input-row" onSubmit={sendQuestion}>
           <div className="question-input-wrapper">
@@ -390,9 +568,11 @@ export function Chat({ currentUser = null, onSessionLost }) {
                 seg.color ? (
                   <span
                     key={`${idx}-${seg.text}`}
-                    className={`channel-token channel-token-${seg.color}`}
+                    className={`channel-token channel-token-${seg.color} target-token target-token-${seg.color}`}
                     data-testid={`channel-token-${seg.color}`}
-                    data-channel={seg.channel}
+                    data-target-kind={seg.kind}
+                    data-channel={seg.channel || undefined}
+                    data-project={seg.project || undefined}
                     data-color={seg.color}
                   >
                     {seg.text}
@@ -409,7 +589,7 @@ export function Chat({ currentUser = null, onSessionLost }) {
               className={`text-input ${
                 questionSegments.some((s) => s.color) ? 'has-channel-tokens' : ''
               }`}
-              placeholder="Type your question... (e.g. summarize #dev)"
+              placeholder="Type your question… (e.g. #dev or @DEV)"
               value={question}
               onChange={handleQuestionChange}
               onKeyDown={handleQuestionKeyDown}
@@ -418,33 +598,14 @@ export function Chat({ currentUser = null, onSessionLost }) {
               aria-label="Your question"
             />
 
-            {isPickerOpen && (
-              <ul
-                className="channel-picker-dropdown"
-                role="listbox"
-                aria-label="Channels"
-                data-testid="channel-picker"
-              >
-                {filteredChannels.map((ch, idx) => (
-                  <li
-                    key={ch}
-                    role="option"
-                    aria-selected={idx === safeHighlightedIndex}
-                    className={`channel-picker-item ${
-                      idx === safeHighlightedIndex ? 'active' : ''
-                    }`}
-                    data-testid={`channel-option-${ch}`}
-                    onMouseDown={(e) => {
-                      e.preventDefault();
-                      handleSelectChannel(ch);
-                    }}
-                    onClick={() => handleSelectChannel(ch)}
-                  >
-                    {ch}
-                  </li>
-                ))}
-              </ul>
-            )}
+            <TargetPicker
+              open={isPickerOpen}
+              kind={activeQuery?.kind || 'slack'}
+              items={filteredTargets}
+              hasAnyItems={activeHasAnyItems}
+              highlightedIndex={safeHighlightedIndex}
+              onSelect={handleSelectTarget}
+            />
           </div>
           <Button type="submit" variant="primary" icon="send" className="btn-send" disabled={typing}>
             Send
@@ -452,13 +613,13 @@ export function Chat({ currentUser = null, onSessionLost }) {
         </form>
 
         <p className="channel-picker-hint" data-testid="channel-picker-hint">
-          {CHANNEL_PICKER_HINT}
+          {TARGET_PICKER_HINT}
         </p>
 
-        {hasUnknownChannel && (
+        {hasUnknownTarget && (
           <p className="channel-picker-hint text-danger">
-            A red channel name is not in your list. You can still send it, but the answer will be
-            &quot;no access&quot;; whether the channel exists is not revealed on purpose.
+            A red name is not in your list (Jira project keys must be UPPERCASE, like @DEV). You can
+            still send it, but unrecognized channels or projects get no access.
           </p>
         )}
       </Card>

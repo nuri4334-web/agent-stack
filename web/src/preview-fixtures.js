@@ -11,6 +11,7 @@ export const PREVIEW_ADMIN = {
   name: 'Demo Admin',
   role: 'admin',
   slack_linked: true,
+  jira_linked: true,
 };
 
 // Ali: an ordinary user, member of #dev and #genel, not of #yonetim.
@@ -19,9 +20,14 @@ export const PREVIEW_USER = {
   name: 'Ali Kaya',
   role: 'user',
   slack_linked: true,
+  jira_linked: true,
 };
 
 export const PREVIEW_CHANNELS = [{ name: 'dev' }, { name: 'genel' }];
+export const PREVIEW_PROJECTS = [
+  { key: 'DEV', name: 'Development' },
+  { key: 'OPS', name: 'Operations' },
+];
 
 const DENIZ_LOGIN = {
   id: 'C0C83M051QD:1792665328.994119',
@@ -103,8 +109,39 @@ export const ANSWERS = {
     data: {
       request_id: '9a1b2c3d4e5f',
       status: 'no_access',
-      answer: 'There is no channel you can ask about with this name.',
+      answer: 'There is no channel or project you can ask about with this name.',
       sources: [],
+      security: { blocked: 0, masked: 0, suspicious: 0, alarm: false },
+    },
+  },
+  jira: {
+    question: 'What is open in @DEV?',
+    data: {
+      request_id: '4b5c6d7e8f9a',
+      status: 'ok',
+      answer: 'DEV-12 (Login page redesign) is in progress with Ayşe Yılmaz.',
+      sources: [
+        {
+          source: 'jira',
+          id: 'jira:10001:DEV-12',
+          channel: 'DEV',
+          author: 'Ayşe Yılmaz',
+          time: '2026-10-23T09:15:00+00:00',
+          text: 'DEV-12 Login page redesign — ready for review',
+        },
+      ],
+      removed_messages: [],
+      security: { blocked: 0, masked: 0, suspicious: 0, alarm: false },
+    },
+  },
+  needsTarget: {
+    question: 'What happened this week?',
+    data: {
+      request_id: '8c9d0e1f2a3b',
+      status: 'needs_target',
+      answer: 'Which channel or project? Pick one with # or @.',
+      sources: [],
+      removed_messages: [],
       security: { blocked: 0, masked: 0, suspicious: 0, alarm: false },
     },
   },
@@ -303,11 +340,14 @@ export const FLAGGED_ITEMS = [
 
 /** Picks a fake /api/ask answer from the question text (preview only). */
 export function pickPreviewAnswer(question) {
-  const q = (question || '').toLowerCase();
-  if (q.includes('#yonetim') || q.includes('#ik')) return ANSWERS.noAccess.data;
-  if (/token|key|password/.test(q)) return ANSWERS.alarm.data;
-  if (/summarize|last messages/.test(q)) return ANSWERS.allSuspicious.data;
-  if (q.includes('#dev')) return ANSWERS.suspicious.data;
+  const q = (question || '').trim();
+  const lower = q.toLowerCase();
+  if (lower.includes('#yonetim') || lower.includes('#ik')) return ANSWERS.noAccess.data;
+  if (/@[A-Z][A-Z0-9]{1,9}\b/.test(q)) return ANSWERS.jira.data;
+  if (!/#[\p{L}\p{N}_-]+/u.test(q)) return ANSWERS.needsTarget.data;
+  if (/token|key|password/.test(lower)) return ANSWERS.alarm.data;
+  if (/summarize|last messages/.test(lower)) return ANSWERS.allSuspicious.data;
+  if (lower.includes('#dev')) return ANSWERS.suspicious.data;
   return ANSWERS.clean.data;
 }
 

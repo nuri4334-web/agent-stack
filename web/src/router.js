@@ -98,10 +98,22 @@ export function getCurrentPathname(win = typeof window !== 'undefined' ? window 
   return win.location.pathname || '/';
 }
 
+/** Reads the current search query string safely (returns '' when window is absent). */
+export function getCurrentSearch(win = typeof window !== 'undefined' ? window : null) {
+  if (!win || !win.location) return '';
+  return win.location.search || '';
+}
+
 /** Pushes a new path using History API without triggering a page reload. */
 export function pushPath(path, win = typeof window !== 'undefined' ? window : null) {
   if (!win || !win.history || typeof win.history.pushState !== 'function' || !path) return;
   if (!win.location || win.location.pathname !== path) {
     win.history.pushState({}, '', path);
   }
+}
+
+/** Replaces the current URL via History API without adding a history entry or reloading. */
+export function replaceUrl(url, win = typeof window !== 'undefined' ? window : null) {
+  if (!win || !win.history || typeof win.history.replaceState !== 'function' || !url) return;
+  win.history.replaceState({}, '', url);
 }

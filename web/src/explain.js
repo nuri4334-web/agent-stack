@@ -165,6 +165,30 @@ const REASONS = {
     short: 'Some channels failed',
     detail: "The sync finished but at least one channel failed. The details are on that channel's own row.",
   },
+  NO_TARGET: {
+    short: 'No channel or project named',
+    detail:
+      'The question did not name a Slack channel (#channel) or Jira project (@KEY). Nothing was read and the AI was not called.',
+  },
+  NO_JIRA_ACCOUNT: {
+    short: 'No linked Jira account',
+    detail:
+      "The person's account has no linked Jira account, so they can read no Jira project. The admin role gives no project access either.",
+  },
+  PROJECT_NOT_ALLOWED: {
+    short: 'Project not open to the assistant',
+    detail:
+      'The Jira project does not exist, is not open to the assistant, or is blocklisted.',
+  },
+  NOT_PROJECT_MEMBER: {
+    short: 'No access to the project',
+    detail:
+      "The person's Jira account does not have permission to browse this project. No project item was read.",
+  },
+  NO_JIRA_DATA: {
+    short: 'No Jira data',
+    detail: 'The database has no Jira data yet. Jira sync has to run first.',
+  },
 };
 
 const UNEXPECTED_STOP = {
@@ -276,7 +300,7 @@ export const ALARM_EXPLANATION =
   'A certain key or token was found in your question. The question was not stopped, but the key was replaced by [REDACTED] before the AI and was never stored, which is why your question also shows [REDACTED]. Because you typed the key somewhere, treat it as leaked and create a new one.';
 
 export const NO_ACCESS_EXPLANATION =
-  'Your question was not answered and was never sent to the AI. Possible reasons: the channel does not exist, it is not open to the assistant, your Slack account is not a member of it, or your account has no linked Slack account. The screen does not say which one on purpose: otherwise it would reveal which private channels exist. The real reason is visible only to admins in the Security Panel.';
+  'Your question was not answered and was never sent to the AI. Possible reasons: the channel or project does not exist, it is not open to the assistant, your account does not have access to it, or your account has no linked Slack or Jira account. The screen does not say which one on purpose: otherwise it would reveal which private channels or projects exist. The real reason is visible only to admins in the Security Panel.';
 
 export function suspiciousExplanation(allRemoved = false) {
   const base =
@@ -396,6 +420,9 @@ export function sourcesNote(answerData) {
   if (answerData.status === 'no_access') {
     return 'The question stopped at the authorization step, so no message was read.';
   }
+  if (answerData.status === 'needs_target') {
+    return 'No channel or project was picked, so no message was read.';
+  }
   const suspicious = toCount(answerData.security?.suspicious);
   if (!wasAiCalled(answerData)) {
     return suspicious > 0
@@ -432,13 +459,37 @@ export function buildSecurityChecks(answerData) {
         id: 'authorization',
         tone: 'danger',
         label: 'What you can see',
-        text: 'Stopped. You cannot ask about this channel with this assistant; see above.',
+        text: 'Stopped. You cannot ask about this channel or project with this assistant; see above.',
       },
       {
         id: 'rest',
         tone: 'muted',
         label: 'Other steps',
         text: 'Did not run: the question stopped at authorization, so no message was selected and the AI was not called.',
+      },
+    ];
+  }
+
+  if (answerData.status === 'needs_target') {
+    return [
+      identity,
+      {
+        id: 'authorization',
+        tone: 'success',
+        label: 'What you can see',
+        text: 'Your account permissions were checked.',
+      },
+      {
+        id: 'data_selection',
+        tone: 'neutral',
+        label: 'Finding messages',
+        text: 'No channel or project was named in the question. Pick one with # or @.',
+      },
+      {
+        id: 'rest',
+        tone: 'muted',
+        label: 'Other steps',
+        text: 'Did not run: pick a channel or project first, so nothing was sent to the AI.',
       },
     ];
   }
@@ -575,6 +626,22 @@ const ERRORS = {
     title: 'Too many wrong attempts',
     detail:
       '5 wrong attempts in 15 minutes. Until the time is up, even the right password is refused; this stops password guessing.',
+  },
+  INVITE_INVALID: {
+    title: 'Invite link unavailable',
+    detail: 'This invite link is not valid. Ask your admin for a new one.',
+  },
+  WEAK_PASSWORD: {
+    title: 'Choose a stronger password',
+    detail: 'Use at least 12 characters. Your invite link is still valid.',
+  },
+  TOO_MANY_REQUESTS: {
+    title: 'Too many requests',
+    detail: 'Please wait a few minutes before trying again.',
+  },
+  CONNECT_NOT_CONFIGURED: {
+    title: 'Connecting is not set up yet',
+    detail: 'Connecting is not set up yet. Tell your admin.',
   },
 };
 
@@ -780,7 +847,7 @@ export function stepFriendly(step) {
 
 const STEP_PLAIN = {
   identity: 'We make sure it is really you. Nobody can ask in someone else’s name.',
-  authorization: 'We only look in channels you are a member of. Being an admin gives no extra access.',
+  authorization: 'We only look in channels and projects you can see. Being an admin gives no extra access.',
   data_selection: 'We pick the messages that match your question, and only those.',
   sanitization: 'Passwords, keys and personal details are hidden. Messages that try to trick the AI are left out.',
   ask_ai: 'The AI only sees the cleaned-up text, never the real secrets.',
@@ -816,6 +883,14 @@ export function buildAnswerJourney(answerData) {
       item('identity', 'done'),
       item('authorization', 'stopped', 'No access'),
       ...skipped(GATEWAY_STEPS.slice(2)),
+    ];
+  }
+  if (answerData.status === 'needs_target') {
+    return [
+      item('identity', 'done'),
+      item('authorization', 'done'),
+      item('data_selection', 'ended', 'Pick # or @'),
+      ...skipped(GATEWAY_STEPS.slice(3)),
     ];
   }
   if (!wasAiCalled(answerData)) {
@@ -857,7 +932,9 @@ export function buildAnswerJourney(answerData) {
  * (ALARM, suspicious messages and no access have their own boxes).
  */
 export function buildVerdict(answerData) {
-  if (!answerData || answerData.status === 'no_access') return null;
+  if (!answerData || answerData.status === 'no_access' || answerData.status === 'needs_target') {
+    return null;
+  }
   const security = answerData.security || {};
   if (security.alarm === true || toCount(security.suspicious) > 0) return null;
   const masked = toCount(security.masked);
