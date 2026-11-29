@@ -305,6 +305,32 @@ types a password twice and is signed in. The password is never set by the admin.
   S5-13 records the detector scores.
 Details: [`docs/data-model.md`](../docs/data-model.md) ("Accounts (S2-02)").
 
+### Connect Slack (S5-03)
+
+A signed-in person links their own Slack account with Slack's OpenID ("Sign in with Slack") screen. Sign-in to this
+app stays user name + password; Slack is used only to read the person's Slack user id and team id once.
+
+Slack app settings (api.slack.com → Your Apps → your app):
+
+1. **OAuth & Permissions → Redirect URLs:** add `http://localhost:8000/api/slack/callback` (it must match
+   `SLACK_REDIRECT_URI` exactly). If Slack refuses an `http://localhost` address, use an https tunnel and set both
+   `SLACK_REDIRECT_URI` and the Slack setting to the tunnel address; the code does not change.
+2. **OAuth & Permissions → User Token Scopes:** add `openid` and `profile`.
+3. **Basic Information → App Credentials:** copy the Client ID and Client Secret into `.env` as `SLACK_CLIENT_ID` and
+   `SLACK_CLIENT_SECRET`.
+4. `SLACK_TEAM_ID` in `.env` = the workspace id (`T…`). A Slack account of another workspace is refused.
+
+How it works:
+
+- `GET /api/slack/connect` (needs a session) redirects to Slack. Any of the three settings empty → `503
+  CONNECT_NOT_CONFIGURED`.
+- `GET /api/slack/callback` always answers `302` to `PUBLIC_BASE_URL/?connected=slack` or
+  `PUBLIC_BASE_URL/?connect_error=<CODE>` (`STATE_INVALID`, `PROVIDER_REFUSED`, `WRONG_WORKSPACE`, `UNKNOWN_ACCOUNT`,
+  `ACCOUNT_TAKEN`). The account must already be in `slack_users` (run the sync or the seed first) and must not be a bot.
+- The access token, client secret, code and state are never stored, logged or returned. The access log hides only the
+  `code` and `state` values of `/api/slack/callback` and `/api/jira/callback`.
+- Connecting does not write an audit event (decision S5-K15). The person's old Slack link is replaced by the new one.
+
 ## Sign-in and local development
 
 Identity comes only from the server session: `POST /api/auth/login` sets the `agentstack_session` cookie,

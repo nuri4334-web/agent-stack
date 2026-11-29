@@ -563,6 +563,51 @@ def admin_flagged(
 
 
 # --- S5-03 connect slack ---
+from .accounts import connect_slack  # noqa: E402  (imported here so each card keeps to its own block)
+
+
+def _connect_redirect(query: str) -> Response:
+    # Always to PUBLIC_BASE_URL only; nothing from the request is copied into the address.
+    return Response(
+        status_code=302,
+        headers={
+            "Location": f"{settings.PUBLIC_BASE_URL}/?{query}", "Cache-Control": "no-store",
+            "Referrer-Policy": "no-referrer",
+        },
+    )
+
+
+@app.get(
+    "/api/slack/connect", status_code=302, response_class=Response,
+    responses={401: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+def slack_connect(person: SignedInPerson = Depends(current_person)):
+    try:
+        with _database() as connection:
+            url = connect_slack.start_connect(connection, person.id, _utc_now())
+    except connect_slack.NotConfigured:
+        return error_response(503, "CONNECT_NOT_CONFIGURED", "Connect Slack is not set up on the server.")
+    return Response(status_code=302, headers={"Location": url, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@app.get("/api/slack/callback", status_code=302, response_class=Response)
+def slack_callback(request: Request):
+    try:
+        try:
+            person_id = current_person(request).id
+        except NotSignedIn:
+            person_id = None
+        params = request.query_params
+        with _database() as connection:
+            failure = connect_slack.finish_callback(
+                connection, person_id, params.get("state"), params.get("code"), params.get("error"), _utc_now(),
+            )
+    except Exception as error:  # never a 500 here: only the error type is logged (no message, no trace)
+        log.error("connect_slack: callback failed (%s)", type(error).__name__)
+        failure = connect_slack.PROVIDER_REFUSED
+    if failure is None:
+        return _connect_redirect("connected=slack")
+    return _connect_redirect(f"connect_error={failure}")
 
 
 # --- S5-09 jira projects ---
