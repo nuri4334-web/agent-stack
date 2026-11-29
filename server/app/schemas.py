@@ -242,3 +242,86 @@ class ErrorDetail(BaseModel):
 
 class ErrorResponse(BaseModel):
     error: ErrorDetail
+
+
+# --- S5-02: Security screen data (API contract 9h). Never a raw value, token, hash or session id. ---
+
+class FlaggedItem(BaseModel):
+    kind: Literal["removed", "secret_masked", "question_secret"]
+    source: Literal["slack", "jira"] | None
+    channel: str | None
+    author: str | None
+    time: str  # ISO 8601 in UTC
+    masked_text: str | None
+    kinds: dict[str, int]  # kind -> count, never a value
+    score: float | None
+    rule_hit: bool | None
+    request_id: str | None
+
+
+class FlaggedList(BaseModel):  # GET /api/admin/flagged
+    items: list[FlaggedItem]
+
+
+class AiCallDetail(BaseModel):
+    created_at: str
+    model: str
+    result: str
+    messages_sent: int
+    duration_ms: float
+    input_tokens: int | None
+    output_tokens: int | None
+
+
+class DetectorScoreItem(BaseModel):
+    created_at: str
+    source: Literal["slack", "jira"]
+    channel: str
+    score: float | None
+    rule_hit: bool
+    removed: bool
+
+
+class RequestDetailResponse(BaseModel):  # GET /api/admin/requests/{request_id}
+    events: list[AuditEventItem]
+    ai_call: AiCallDetail | None
+    detector_scores: list[DetectorScoreItem]
+    masked_text: str | None
+    removed: list[FlaggedItem]
+
+
+class AiCallTotals(BaseModel):
+    calls: int
+    tokens: int
+    avg_duration_ms: float
+    failed: int
+
+
+class AiCallItem(BaseModel):
+    request_id: str
+    created_at: str
+    username: str | None
+    targets: list[str]  # channel names / project keys
+    model: str
+    result: str
+    messages_sent: int
+    duration_ms: float
+    input_tokens: int | None
+    output_tokens: int | None
+
+
+class AiCallListResponse(BaseModel):  # GET /api/admin/ai-calls
+    totals: AiCallTotals
+    calls: list[AiCallItem]
+
+
+class SessionItem(BaseModel):
+    username: str
+    name: str
+    created_at: str
+    last_seen_at: str
+    expires_at: str
+
+
+class SessionListResponse(BaseModel):  # GET /api/admin/sessions
+    sessions: list[SessionItem]

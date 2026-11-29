@@ -103,3 +103,18 @@ def parse_event_limit(values: list[str]) -> int:
     if not 1 <= limit <= EVENT_LIST_MAX:
         raise ValueError("Invalid limit.")
     return limit
+
+
+def parse_bounded_int(values: list[str], default: int, minimum: int, maximum: int) -> int:
+    """A query value that is a whole number (digits only) from minimum to maximum; none -> the default (S5-02).
+
+    Anything else is a ValueError ("5.0", "+5", " 5", "1_0", an empty value, a repeated parameter).
+    """
+    if not values:
+        return default
+    if len(values) != 1 or not _WHOLE_NUMBER.fullmatch(values[0]):
+        raise ValueError("Invalid number.")
+    number = int(values[0])
+    if not minimum <= number <= maximum:
+        raise ValueError("Invalid number.")
+    return number

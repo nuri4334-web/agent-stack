@@ -75,13 +75,29 @@ def list_events(connection: sqlite3.Connection, limit: int) -> list[dict[str, ob
         "ORDER BY e.id DESC LIMIT ?",
         (limit,),
     ).fetchall()
-    events = []
-    for row in rows:
-        event = dict(zip(EVENT_LIST_FIELDS, row))
-        event["masked_kinds"] = json.loads(event["masked_kinds"])
-        event["alarm"] = bool(event["alarm"])
-        events.append(event)
-    return events
+    return [_event_item(row) for row in rows]
+
+
+def _event_item(row: tuple) -> dict[str, object]:
+    event = dict(zip(EVENT_LIST_FIELDS, row))
+    event["masked_kinds"] = json.loads(event["masked_kinds"])
+    event["alarm"] = bool(event["alarm"])
+    return event
+
+
+def list_request_events(connection: sqlite3.Connection, request_id: str) -> list[dict[str, object]]:
+    """All events of one request, newest first, in the same item format as list_events (S5-02)."""
+    rows = connection.execute(
+        "SELECT e.created_at, e.request_id, p.username, c.name, e.step, e.decision, e.reason_code, "
+        "e.message_count, e.blocked_count, e.masked_count, e.suspicious_count, e.masked_kinds, e.alarm, "
+        "e.duration_ms "
+        "FROM audit_events e "
+        "LEFT JOIN people p ON p.id = e.person_id "
+        "LEFT JOIN channels c ON c.slack_id = e.channel_id "
+        "WHERE e.request_id = ? ORDER BY e.id DESC",
+        (request_id,),
+    ).fetchall()
+    return [_event_item(row) for row in rows]
 
 
 def write_ai_call(

@@ -15,7 +15,7 @@ Python (FastAPI) server. All logic is here; the frontend has no keys.
 | `filters/` | Secret and name masking, hidden instruction detection. | Musa |
 | `audit/` | The decision and duration of every step; contains no message text. | Nuri |
 | `database/` | SQLite tables. | Nuri |
-| `accounts/` | Accounts: password and session token rules, login flow, attempt limit, sessions, account commands (server only). | Nuri |
+| `accounts/` | Accounts: password and session token rules, login flow, attempt limit, sessions, invites, account commands (server only). | Nuri |
 | `data_selection/` | Selects the messages that go to the AI for a question. | Nuri |
 
 ## Single path rule
@@ -280,6 +280,29 @@ Inside `server/`, with the venv, the demo accounts:
 Other commands: `set-password --username ali` (ends the account's sessions), `deactivate --username ali`
 (the account stays, cannot log in, its sessions end), `activate --username ali`.
 A Slack account can be linked to one person only. Exit codes: 0 ok, 1 system error, 2 user error.
+
+### Invite links (S5-02)
+
+An admin opens an invite instead of choosing a password for the person. The person opens the link, sees their name,
+types a password twice and is signed in. The password is never set by the admin.
+
+- On the screen (S5-06) the admin presses "Invite"; the API is `POST /api/admin/invites` (`docs/api-contract.md` 9d).
+  Without the server: `.venv/Scripts/python -m app.accounts invite --username ali --name "Ali Kaya"` prints the link
+  `PUBLIC_BASE_URL/invite/<token>` (the command needs at least one active admin account; the first one is the creator).
+- The link works **once** and for at most `INVITE_TTL_HOURS` hours (default 72). A new invite for a person without a
+  password replaces the old one and saves the new name. The role is always `user`. A person who is inactive and has no
+  password gets `409 PERSON_INACTIVE`; a person with a password gets `409 USERNAME_TAKEN`.
+- The link is shown only in the create answer or the command output. The database keeps only its SHA-256. The server
+  access log keeps the request line but hides the token (`/api/invites/[hidden]`). Send the link in a private message.
+- A weak password (`WEAK_PASSWORD`, shorter than 12 characters) does not use the invite up; the person can try again.
+- Without a session the invite endpoints allow at most 20 reads and 20 accepts per IP address in 15 minutes
+  (in memory, like the login limit: one server process).
+- A person who is waiting for an invite cannot sign in (the login answer is the same as for a wrong password).
+- `GET /api/admin/people` lists the people; `POST /api/admin/people/<username>/deactivate` and `/activate` close and
+  open a person (an admin cannot close themselves).
+- Admin data endpoints of S5-02: `GET /api/admin/summary` (counts of the last 1–168 hours), `/requests/<id>`,
+  `/ai-calls`, `/sessions`, `/flagged`. They show only masked text. The Jira targets of `ai-calls` stay empty until
+  S5-13 records the detector scores.
 Details: [`docs/data-model.md`](../docs/data-model.md) ("Accounts (S2-02)").
 
 ## Sign-in and local development
