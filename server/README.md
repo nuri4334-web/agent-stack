@@ -208,6 +208,57 @@ A channel name can be changed in Slack; its ID cannot, so a name never allows a 
   print `WARNING: ALLOWED_CHANNELS now takes channel IDs ...` and the server logs the same warning once.
 - A value that is not an ID in `BLOCKED_CHANNELS` (e.g. `ik`) stops `sync` and `seed load` (exit code 2, nothing is written).
 
+## Jira data
+
+The issues and comments of allowed Jira projects, the people of the site and who may browse which project (S5-08).
+Inside `server/`, with the venv:
+
+```powershell
+# Sync from Jira (JIRA_BASE_URL, JIRA_EMAIL, JIRA_API_TOKEN in .env). Running it again does not duplicate items.
+.venv/Scripts/python -m app.jira_connector.sync
+# Items updated in the last 7 days; or first delete all Jira items and access rows
+.venv/Scripts/python -m app.jira_connector.sync --days 7
+.venv/Scripts/python -m app.jira_connector.sync --from-scratch
+# Without a Jira site: load the demo data (demo-data/jira-seed.json) into an empty database
+.venv/Scripts/python -m app.jira_connector.seed load
+# Write the synced Jira data to the seed file (only allowed projects, only masked text)
+.venv/Scripts/python -m app.jira_connector.seed export --file ../demo-data/jira-seed.json --overwrite
+```
+
+Settings (`.env`):
+
+| Setting | Meaning |
+|---|---|
+| `JIRA_BASE_URL` | `https://<site>.atlassian.net`. Empty: the sync prints `Jira is not configured`, sends nothing and writes nothing (exit 0). |
+| `JIRA_EMAIL`, `JIRA_API_TOKEN` | The read account (Basic auth). The token: id.atlassian.com → Security → API tokens. Never printed or logged. |
+| `ALLOWED_JIRA_PROJECTS` | Jira **project ids** (digits, e.g. `10001`), comma separated. A key (`DEV`) or a name opens nothing: the commands print a warning. |
+| `BLOCKED_JIRA_PROJECTS` | Project ids that are never read; always wins (sync, seed load, question time). A value that is not digits stops sync and seed load (exit 2, nothing written). |
+
+- **Where to find a project id:** open `https://<site>.atlassian.net/rest/api/3/project/DEV` in the browser while
+  signed in to Jira (replace `DEV` with the project key); the id is the `id` field of the answer.
+- **The demo data** uses the ids `10001` (DEV) and `10002` (OPS). For a demo with `seed load` set
+  `ALLOWED_JIRA_PROJECTS=10001,10002`; with a real site use the real ids (they will differ).
+- No request ever carries the id of a blocked or excluded project, not even the permission check. An excluded or
+  blocked project loses its stored items and access rows at the next sync.
+- Who may browse what comes from Jira (`permissions/check`, BROWSE_PROJECTS) at every sync: a person removed from a
+  project loses access at the next sync. Someone no longer in the site's user list keeps their items as author but
+  browses nothing.
+- Secrets are masked before writing (`[REDACTED]`, the same filter as Slack); `check_db` scans Jira items too.
+- A 429 answer is retried after `Retry-After` (at most 3 attempts); a project that still fails writes nothing and the
+  run ends with `error` (exit 1). Every run is a row in `sync_runs` (`trigger='command'`).
+- Exit codes of the sync: 0 ok (or not configured), 1 at least one project failed, 2 could not start / invalid settings.
+
+**Writing the demo data to the team's Jira site (once, developer tool):**
+
+```powershell
+.venv/Scripts/python -m tools.jira_populate           # dry run: shows what it would write, sends nothing
+.venv/Scripts/python -m tools.jira_populate --apply   # writes
+```
+
+It finds DEV and OPS by key and writes only to projects whose real id is on `ALLOWED_JIRA_PROJECTS` (never HR).
+The read account needs "Create issues" and "Add comments" for this one run; Jira writes everything under that account.
+Every issue gets the label `agentstack-demo`; a project that already has one is skipped. The server never writes to Jira.
+
 ## Accounts
 
 Accounts are created only on the server, with a command; there is no default password. The command asks for the
