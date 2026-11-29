@@ -17,8 +17,12 @@ from .audit.event_limit import UnauthenticatedEventLimiter, unauthenticated_even
 from .audit.log import AuditWriteError, write_ai_call, write_event
 from .audit.rules import add_counts, gateway_event, screen_masked
 from .data_selection.jira import decide_jira_access, jira_people_names, jira_targets_in_question, select_jira_items
-from .data_selection.rules import MESSAGE_LIMIT, channels_in_question, decide_access, named_channel_id
-from .data_selection.selection import member_channel_ids, people_names, question_time_channels, select_messages
+from .data_selection.rules import (
+    MESSAGE_LIMIT, channel_words_in_question, channels_in_question, decide_access, named_channel_id,
+)
+from .data_selection.selection import (
+    allowed_channel_names, member_channel_ids, people_names, question_time_channels, select_messages,
+)
 from .database.masked_texts import MaskedTextWriteError, write_masked_text
 from .database.schema import connect, create_tables
 from .database.suspicious_messages import SuspiciousMessageWriteError, write_suspicious_messages
@@ -46,7 +50,7 @@ def _detector_says_suspicious(text: str) -> bool:
 # The hidden instruction check of the sanitization step; it gets the message text as stored in the database.
 SUSPICIOUS_CHECK: Callable[[str], bool] = _detector_says_suspicious
 
-NO_ACCESS_ANSWER = "There is no channel you can ask about with this name."
+NO_ACCESS_ANSWER = "There is no channel or project you can ask about with this name."
 NO_MESSAGES_ANSWER = "No messages were found for this question."
 NEEDS_TARGET_ANSWER = "Which channel or project? Pick one with # or @."  # S5-04 produces this status; S5-01 only wires it
 
@@ -112,9 +116,20 @@ def identity(c: RequestContext) -> None:
         c.stopped = True
 
 
+def _names_a_slack_channel(c: RequestContext) -> bool:
+    """Does the question name a Slack channel: "#name" or "name kanalı" (S5-04). The same decision as the access rule.
+
+    Only the channel names are read (no Slack account, no message), so the Slack rules still do not run for a
+    question that names only Jira projects.
+    """
+    return bool(channels_in_question(c.question)) or bool(
+        channel_words_in_question(c.question, allowed_channel_names(c.connection))
+    )
+
+
 def _jira_only_question(c: RequestContext) -> bool:
-    """The question names only Jira projects ("@KEY") and no "#channel": the Slack rules do not run at all (S5-01)."""
-    return bool(jira_targets_in_question(c.question)) and not channels_in_question(c.question)
+    """The question names only Jira projects ("@KEY") and no Slack channel: the Slack rules do not run at all (S5-01)."""
+    return bool(jira_targets_in_question(c.question)) and not _names_a_slack_channel(c)
 
 
 # --- 2. Authorization (S2-05): only allowed channels the person's Slack account is a member of; the role plays no part.
@@ -162,6 +177,12 @@ def data_selection(c: RequestContext) -> None:
         c.status = "no_access"
         c.stopped = True
         return
+    if not _names_a_slack_channel(c) and not jira_targets_in_question(c.question):
+        # S5-04: no "#channel", no "name kanalı", no "@KEY": the question is not answered from "all channels" any more.
+        c.status = "needs_target"
+        c.reason_code = "NO_TARGET"
+        c.stopped = True
+        return
     if _jira_only_question(c):
         _select_jira(c, [])
         return
@@ -174,6 +195,10 @@ def data_selection(c: RequestContext) -> None:
             "or 'python -m app.slack_connector.sync' first."
         )
         c.reason_code = "NO_SLACK_DATA"
+        c.stopped = True
+    elif selection.result == "no_target":
+        c.status = "needs_target"  # second layer: the same decision as above, made by the selection rule
+        c.reason_code = "NO_TARGET"
         c.stopped = True
     elif selection.result == "channel_not_allowed":
         c.status = "no_access"

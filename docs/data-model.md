@@ -404,13 +404,14 @@ Raw secret check (S3-05), the proof that the database keeps no secret:
 
 Code: `server/app/data_selection/`. The gateway's step 3 (`gateway.data_selection`) selects the messages that go to the AI like this:
 
-- A channel name is recognized only in the `#name` form; the name goes on with letters, digits, `_` and `-` and stops at an apostrophe (`#dev'i`, `#yonetim'de` → `dev`, `yonetim`). Upper/lower case does not matter. If more than one name appears, all are selected.
-- Names without `#` are not recognized ("genel olarak…", "dev bir sorun", "yonetim hakkında"); these questions go to all allowed channels.
+- A channel name is recognized in the `#name` form and (S5-04) in the word form "`name` kanal / kanalı / kanalın / kanalını / kanalında / channel" (`dev kanalını özetle`). In `#name` the name goes on with letters, digits, `_` and `-` and stops at an apostrophe (`#dev'i`, `#yonetim'de` → `dev`, `yonetim`). Upper/lower case and Turkish letters do not matter (`#İK` = `ik`, `Yönetim kanalı` = `yonetim`). If more than one name appears, all are selected (first the `#` names, then the word-form ones).
+- The word form knows only channels that are `allowed` at question time; an excluded, blocked or unknown name with "kanalı" is no target. Bare names without `#` or the word ("genel olarak…", "dev bir sorun", "yonetim hakkında") are not recognized either.
+- A question with no target at all (no `#name`, no word form, no `@KEY`) reads nothing: the answer is `needs_target` (reason code `NO_TARGET`, step `data_selection`), the AI is not called. It used to go to all allowed channels.
 - `#` expressions made only of digits ("PR #17", "#1 öncelik") are not channel names; they are ignored.
 - The name in the question is turned into a channel row by the `name` in the table; the permission is checked from that row's id and status.
 - If at least one of the names in the question is not in the database, belongs to more than one row (e.g. a stale old name), or is not `allowed` (e.g. `#ik`, `#bugs`), the request stops: the AI is not called, the answer status is `no_access`. Authorization (step 2) decides this first; data selection applies the same channel rule again as a second layer.
 - At question time a channel is read only if it is `allowed` in the table **and** by the current `.env` lists (`ALLOWED_CHANNELS`, `BLOCKED_CHANNELS`); so a channel blocked or removed from the allow list in `.env` is not read even before the next sync or seed load. List warnings are written to the server log once per process.
-- Only the channels of the authorization decision are read (see "Authorization chain"). If the question has no channel name, these are all allowed channels the person's Slack account is a member of (with the same question-time check).
+- Only the channels of the authorization decision are read (see "Authorization chain"). If the question has no target, no channel is read (S5-04: `needs_target`).
 - The query also always applies the `channels.status = 'allowed'` condition; a message of an `excluded` or `blocked` channel is never selected by any path.
 - At most 50 messages (in total, not per channel) are selected: the newest 50 messages (by `ts`), sent to the AI from oldest to newest.
 - Author name: `real_name`, otherwise `display_name`, otherwise `slack_id`. The `<@U…>` and `<#C…>` mentions in the text are turned into readable names only in the data sent to the AI (`@Ali Kaya`, `#yonetim`); `clean_text` does not change, other `<…>` forms stay as they are.

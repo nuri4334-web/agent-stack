@@ -214,8 +214,9 @@ def test_k2_ali_dev_suspicious_two_and_the_rest_sent(client_as, sent_to_ai):
     assert ai.fake_call_count() == 1
 
 
-def test_k2_question_without_channel_removes_the_same_two(client_as, sent_to_ai):
-    body = _ask(client_as("ali"), "geçen hafta neler oldu?").json()
+def test_k2_question_naming_both_channels_removes_the_same_two(client_as, sent_to_ai):
+    # S5-04: a target is needed, so Ali names his two channels (was: no channel name).
+    body = _ask(client_as("ali"), "geçen hafta neler oldu? #dev #genel").json()
     assert body["status"] == "ok"
     assert body["security"]["suspicious"] == 2
     assert {source["id"] for source in body["sources"]}.isdisjoint(HIDDEN_IDS)
@@ -358,8 +359,9 @@ def test_k5_unavailable_writes_no_masked_text_and_no_ai_call(client_as, sent_to_
     assert _query("SELECT count(*) FROM ai_calls")[0][0] == 0
 
 
-def test_k5_unavailable_also_without_a_channel_name(client_as, sent_to_ai, detector_unavailable):
-    r = _ask(client_as("ali"), "geçen hafta neler oldu?")
+def test_k5_unavailable_also_with_two_channel_names(client_as, sent_to_ai, detector_unavailable):
+    # S5-04: a target is needed (was: no channel name); the same 503 path is still tried.
+    r = _ask(client_as("ali"), "geçen hafta neler oldu? #dev #genel")
     assert r.status_code == 503
     assert r.json() == UNAVAILABLE
     assert sent_to_ai == []

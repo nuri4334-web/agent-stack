@@ -11,7 +11,7 @@ ORDINARY = "deploy failed again, can you look at the login page?"
 
 
 def test_no_access_answer_text():
-    assert gateway.NO_ACCESS_ANSWER == "There is no channel you can ask about with this name."
+    assert gateway.NO_ACCESS_ANSWER == "There is no channel or project you can ask about with this name."
 
 
 def test_security_check_unavailable_is_a_gateway_reason_code():

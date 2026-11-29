@@ -71,6 +71,14 @@ def question_time_channels(
     ]
 
 
+def allowed_channel_names(connection: sqlite3.Connection) -> list[str]:
+    """The names of the channels that are allowed at question time (S5-04): the names a "name kanalı" can mean.
+
+    Only names are read: no Slack account and no message is needed. Excluded and blocked names are not listed.
+    """
+    return [name for _, name, status in question_time_channels(connection) if status == ALLOWED]
+
+
 def member_channel_ids(connection: sqlite3.Connection, slack_user_id: str) -> frozenset[str]:
     """The channels the Slack account is a member of, as of the last sync."""
     return frozenset(channel_id for (channel_id,) in connection.execute(
