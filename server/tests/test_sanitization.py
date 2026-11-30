@@ -11,6 +11,7 @@ from fastapi.testclient import TestClient
 
 from app import ai, gateway, settings
 from app.data_selection.rules import split_suspicious
+from app.data_selection.jira import jira_people_names
 from app.data_selection.selection import people_names
 from app.database.schema import connect, create_tables
 from app.filters.types import FilterResult
@@ -291,7 +292,8 @@ def test_vault_counts_reach_events_but_names_not_the_screen(client_as, sent_to_a
     assert len(vault.calls) == calls
     connection = connect(settings.DATABASE_PATH)
     try:
-        people = people_names(connection)
+        # S5-09: the Jira display names are masked too (S5-01 joined the two lists).
+        people = people_names(connection) + jira_people_names(connection)
     finally:
         connection.close()
     assert people

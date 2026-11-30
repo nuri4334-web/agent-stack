@@ -611,9 +611,57 @@ def slack_callback(request: Request):
 
 
 # --- S5-09 jira projects ---
+from .data_selection.jira import listable_jira_projects  # noqa: E402  (imported here so each card keeps to its own block)
+from .schemas import JiraProjectItem, JiraProjectList  # noqa: E402
+
+
+@app.get(
+    "/api/jira/projects",
+    response_model=JiraProjectList,
+    responses={401: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+)
+def jira_projects(person: SignedInPerson = Depends(current_person)) -> JiraProjectList:
+    # The same decision as "@KEY" at question time; no linked Jira account -> an empty list. No audit event (like /api/channels).
+    with _database() as connection:
+        projects = listable_jira_projects(connection, person.jira_account_id)
+    return JiraProjectList(projects=[JiraProjectItem(key=key, name=name) for key, name in projects])
 
 
 # --- S5-10 connect jira ---
+from .accounts import connect_jira  # noqa: E402  (imported here so each card keeps to its own block)
+
+
+@app.get(
+    "/api/jira/connect", status_code=302, response_class=Response,
+    responses={401: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+def jira_connect(person: SignedInPerson = Depends(current_person)):
+    try:
+        with _database() as connection:
+            url = connect_jira.start_connect(connection, person.id, _utc_now())
+    except connect_jira.NotConfigured:
+        return error_response(503, "CONNECT_NOT_CONFIGURED", "Connect Jira is not set up on the server.")
+    return Response(status_code=302, headers={"Location": url, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@app.get("/api/jira/callback", status_code=302, response_class=Response)
+def jira_callback(request: Request):
+    try:
+        try:
+            person_id = current_person(request).id
+        except NotSignedIn:
+            person_id = None
+        params = request.query_params
+        with _database() as connection:
+            failure = connect_jira.finish_callback(
+                connection, person_id, params.get("state"), params.get("code"), params.get("error"), _utc_now(),
+            )
+    except Exception as error:  # never a 500 here: only the error type is logged (no message, no trace)
+        log.error("connect_jira: callback failed (%s)", type(error).__name__)
+        failure = connect_jira.PROVIDER_REFUSED
+    if failure is None:
+        return _connect_redirect("connected=jira")
+    return _connect_redirect(f"connect_error={failure}")
 
 
 # --- S5-11 sources/sync ---
@@ -660,3 +708,21 @@ def admin_sync(
 
 
 # --- S5-13 detector ---
+from .database import detector_records  # noqa: E402  (imported here so each card keeps to its own block)
+from .filters import injection as injection_detector  # noqa: E402
+
+
+@app.get(
+    "/api/admin/detector",
+    responses={401: {"model": ErrorResponse}, 403: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+)
+def admin_detector(admin: SignedInPerson = Depends(current_admin)) -> dict:
+    # The status is read on every request and never loads the model (API contract C9). Numbers only, never text.
+    status = "ready" if injection_detector.is_warm() else "unavailable"
+    with _database() as connection:
+        return {
+            "status": status,
+            "threshold": injection_detector.THRESHOLD,
+            "last_measurement": detector_records.last_measurement(connection),
+            "recent": detector_records.recent_scores(connection),
+        }

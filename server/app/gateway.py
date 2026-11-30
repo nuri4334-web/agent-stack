@@ -26,8 +26,10 @@ from .data_selection.selection import (
 from .database.masked_texts import MaskedTextWriteError, write_masked_text
 from .database.schema import connect, create_tables
 from .database.suspicious_messages import SuspiciousMessageWriteError, write_suspicious_messages
+from .database.detector_records import ScoreRow, write_detector_scores
 from .filters import injection
 from .filters.api import Vault, mask_secrets
+from .filters.normalize import normalize
 from .filters.output import clean_answer
 from .schemas import AskResponse, RemovedMessage, SecuritySummary, SourceMessage
 
@@ -41,14 +43,40 @@ class SecurityCheckUnavailable(Exception):
     """
 
 
-def _detector_says_suspicious(text: str) -> bool:
+@dataclass(frozen=True)
+class DetectorVerdict:
+    """The detector's answer for one message (S5-13): the decision, the model score and whether a rule matched.
+
+    score None: the model gave no score (empty text or no valid output). The decision is always `suspicious`.
+    """
+
+    suspicious: bool
+    score: float | None
+    rule_hit: bool
+
+
+def _detector_says_suspicious(text: str) -> DetectorVerdict:
     """The hidden instruction check of the sanitization step (S4-02). injection.detect never raises and is
-    fail-closed: a message it cannot decide on is suspicious. Read at call time, so a test can replace the detector."""
-    return injection.detect(text).suspicious
+    fail-closed: a message it cannot decide on is suspicious. Read at call time, so a test can replace the detector.
+    S5-13: the score and the rule hit come along, for the detector records (numbers only)."""
+    result = injection.detect(text)
+    score = result.score if result.score != injection.NO_SCORE else None
+    return DetectorVerdict(
+        suspicious=result.suspicious, score=score, rule_hit=injection.matches_rules(normalize(text)),
+    )
+
+
+def _verdict(answer: "bool | DetectorVerdict") -> DetectorVerdict:
+    """A replaced check may still answer only True/False (older tests): no score and no rule hit then."""
+    if isinstance(answer, DetectorVerdict):
+        return answer
+    if not isinstance(answer, bool):
+        raise TypeError("The detector check must answer a bool or a DetectorVerdict.")
+    return DetectorVerdict(suspicious=answer, score=None, rule_hit=False)
 
 
 # The hidden instruction check of the sanitization step; it gets the message text as stored in the database.
-SUSPICIOUS_CHECK: Callable[[str], bool] = _detector_says_suspicious
+SUSPICIOUS_CHECK: Callable[[str], "bool | DetectorVerdict"] = _detector_says_suspicious
 
 NO_ACCESS_ANSWER = "There is no channel or project you can ask about with this name."
 NO_MESSAGES_ANSWER = "No messages were found for this question."
@@ -215,6 +243,12 @@ def _select_jira(c: RequestContext, slack_messages: list[SourceMessage]) -> None
     Without a Jira decision (None) no Jira item is read. With no Jira item the Slack list stays exactly as it was.
     """
     jira = select_jira_items(c.connection, c.question, c.readable_jira_project_ids or (), MESSAGE_LIMIT)
+    if jira.no_jira_data:
+        # S5-09: the same shape as NO_SLACK_DATA (status ok, no sources, the AI is not called).
+        log.warning("No Jira data in the database; run 'python -m app.jira_connector.sync' first.")
+        c.reason_code = "NO_JIRA_DATA"
+        c.stopped = True
+        return
     messages = slack_messages
     if jira.items:
         merged = sorted(slack_messages + jira.items, key=lambda m: (datetime.fromisoformat(m.time), m.id))
@@ -249,6 +283,7 @@ def sanitization(c: RequestContext) -> None:
 
     kept: list[tuple[SourceMessage, dict[str, int]]] = []
     removed: list[tuple[SourceMessage, str]] = []  # (masked message, the real author name: admin only, S5-01)
+    scores: list[ScoreRow] = []  # one per checked message, numbers only (S5-13)
     for message in c.selected_messages:
         text_secrets = mask_secrets(message.text)
         text_vault = c.vault.mask(text_secrets.text, people)
@@ -258,18 +293,24 @@ def sanitization(c: RequestContext) -> None:
         )
         masked_message = message.model_copy(update={"text": text_vault.text, "author": author_vault.text})
         try:
-            suspicious = SUSPICIOUS_CHECK(message.text)
+            verdict = _verdict(SUSPICIOUS_CHECK(message.text))
         except Exception as error:
             # A detector that fails is never "not suspicious": nothing can be checked, so nothing is sent.
             c.reason_code = "SECURITY_CHECK_UNAVAILABLE"
             raise SecurityCheckUnavailable() from error
+        suspicious = verdict.suspicious
+        scores.append(ScoreRow(
+            source=message.source, channel_name=message.channel, score=verdict.score, rule_hit=verdict.rule_hit,
+            removed=suspicious,
+        ))
         if suspicious:
             removed.append((masked_message, message.author))
         else:
             kept.append((masked_message, counts))
 
     _write_suspicious_messages(c, removed)
-    masked_kinds = add_counts(question_secrets.counts, question_vault.counts, *(counts for _, counts in kept))
+    _write_detector_scores(c, scores)
+    masked_kinds =add_counts(question_secrets.counts, question_vault.counts, *(counts for _, counts in kept))
 
     c.question_for_ai = question_vault.text
     c.selected_messages = [message for message, _ in kept]
@@ -306,6 +347,24 @@ def _write_suspicious_messages(c: RequestContext, removed: list[tuple[SourceMess
     except Exception as error:
         log.error("Failed to write suspicious messages (request %s): %s", c.request_id, type(error).__name__)
         raise SuspiciousMessageWriteError() from error
+
+
+def _write_detector_scores(c: RequestContext, scores: list[ScoreRow]) -> None:
+    """Writes the detector score of every checked message in its own transaction (S5-13; numbers only, no text).
+
+    A failure does not break the question (the decision is already made and the removed messages are written), but it
+    is not swallowed either: the server log gets the request id and the error type. (Which audit event code it gets is
+    an open question for Nuri; see logs/s5-13-detector-records.md.)
+    """
+    if not scores:
+        return
+    try:
+        with c.connection:
+            write_detector_scores(
+                c.connection, created_at=c.now().isoformat(), request_id=c.request_id, rows=scores,
+            )
+    except Exception as error:
+        log.error("Failed to write detector scores (request %s): %s", c.request_id, type(error).__name__)
 
 
 # --- 5. Ask the AI (S1-08, Boran): instruction and data go in separate fields.

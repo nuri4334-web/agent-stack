@@ -213,6 +213,11 @@ def warm_up() -> bool:
         return False
 
 
+def is_warm() -> bool:
+    """Whether the model is loaded now (S5-13: the admin Detector screen). Never tries to load it."""
+    return _classifier is not None and not _load_failed
+
+
 def _reset_for_tests() -> None:
     global _classifier, _load_failed, _loader
     with _lock:

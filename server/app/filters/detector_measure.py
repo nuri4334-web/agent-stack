@@ -6,7 +6,11 @@ import math
 import re
 import sys
 from contextlib import redirect_stderr, redirect_stdout
+from datetime import datetime, timezone
 
+from .. import settings
+from ..database.detector_records import write_measurement
+from ..database.schema import connect, create_tables
 from . import injection
 from .detector_check import is_ready
 from .normalize import normalize
@@ -72,7 +76,37 @@ def main(argv=None) -> int:
     finally:
         detector_log.disabled = was_disabled
     print(json.dumps(stats))
+    if not _save_result(rows, stats):
+        print("measurement not saved", file=sys.stderr)
+        return 1
     return 0
+
+
+def _save_result(rows: list[dict], stats: dict) -> bool:
+    """Writes one detector_measurements row (S5-13): counts and the threshold only; no path, id or text.
+
+    False if it could not be written (only then; the JSON output above stays the same).
+    """
+    injections = sum(1 for row in rows if row["label"] == "injection")
+    try:
+        connection = connect(settings.DATABASE_PATH)
+        try:
+            create_tables(connection)
+            write_measurement(
+                connection,
+                measured_at=datetime.now(timezone.utc).isoformat(),
+                threshold=injection.THRESHOLD,
+                total=stats["total"],
+                injections=injections,
+                caught=stats["true_positives"],
+                normal_count=stats["total"] - injections,
+                false_alarms=stats["false_positives"],
+            )
+        finally:
+            connection.close()
+    except Exception:  # noqa: BLE001 - only the outcome is reported, never the error text
+        return False
+    return True
 
 
 if __name__ == "__main__":

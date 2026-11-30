@@ -110,7 +110,14 @@ def test_relative_import_helper_distinguishes_siblings_from_parents(tmp_path):
     assert "..settings" in modules
 
 
-@pytest.mark.parametrize("path", sorted(FILTERS_DIR.glob("*.py")), ids=lambda p: p.name)
+# S5-13: detector_measure.py is a command, not a rule file: it writes its result row to detector_measurements
+# (counts only), so it reads the database setting. Its text-free output is tested in test_s5_13_acceptance.py.
+_COMMAND_FILES = {"detector_measure.py"}
+
+
+@pytest.mark.parametrize(
+    "path", sorted(p for p in FILTERS_DIR.glob("*.py") if p.name not in _COMMAND_FILES), ids=lambda p: p.name,
+)
 def test_filter_files_use_no_database_network_or_settings(path):
     for module in _imported_modules(path):
         name = module.lstrip(".")
