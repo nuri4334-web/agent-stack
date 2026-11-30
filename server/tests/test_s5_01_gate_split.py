@@ -50,21 +50,22 @@ def test_jira_targets_in_question(question, keys):
 
 
 def test_decide_jira_access_safe_default():
+    # S5-09 wrote the real rule; what needs no database stays safe: no target passes empty, no account is refused.
     assert decide_jira_access(None, "#dev'i özetle", None) == AccessDecision()
-    assert decide_jira_access(None, "@DEV'i özetle", "acc-ayse") == AccessDecision("PROJECT_NOT_ALLOWED")
+    assert decide_jira_access(None, "@DEV'i özetle", None) == AccessDecision("NO_JIRA_ACCOUNT")
 
 
 def test_the_empty_modules_return_safe_defaults():
+    # S5-09: without "@KEY" or without a Jira account nothing is read (the database is not even opened).
     from app.data_selection import jira
-    assert jira.select_jira_items(None, "@DEV", ("10001",), 50) == JiraSelection()
-    assert jira.listable_jira_projects(None, "acc-ali") == []
-    assert jira.jira_people_names(None) == ()
+    assert jira.select_jira_items(None, "#dev", ("10001",), 50) == JiraSelection()
+    assert jira.listable_jira_projects(None, None) == []
 
 
-# --- K3: a Jira question is refused
+# --- K3: a refused Jira question (S5-09: HR is blocked and XYZ unknown for everyone; was every @KEY in S5-01)
 
 @pytest.mark.parametrize("who", ["ali", "ayse"])
-@pytest.mark.parametrize("question", ["@DEV'i özetle", "@OPS ne oldu?", "#dev ve @DEV'de ne oldu?"])
+@pytest.mark.parametrize("question", ["@HR ne oldu?", "@XYZ ne oldu?", "#dev ve @HR'de ne oldu?"])
 def test_k3_an_at_key_question_is_no_access_and_the_ai_is_not_called(client_as, sent_to_ai, who, question):
     body = _ask(client_as(who), question)
     assert body["status"] == "no_access"
@@ -74,10 +75,11 @@ def test_k3_an_at_key_question_is_no_access_and_the_ai_is_not_called(client_as, 
     assert _events(body["request_id"])[-1] == ("authorization", "stopped", "PROJECT_NOT_ALLOWED")
 
 
-def test_p2_an_admin_without_slack_asking_only_a_project_gets_project_not_allowed(client_as, sent_to_ai):
+def test_p2_an_admin_without_slack_asking_only_a_project_gets_no_jira_account(client_as, sent_to_ai):
+    # S5-09: the Jira rule decides (admin has no Jira account); never NO_SLACK_ACCOUNT.
     body = _ask(client_as("admin"), "@DEV'i özetle")
     assert body["status"] == "no_access" and sent_to_ai == []
-    assert _events(body["request_id"])[-1] == ("authorization", "stopped", "PROJECT_NOT_ALLOWED")
+    assert _events(body["request_id"])[-1] == ("authorization", "stopped", "NO_JIRA_ACCOUNT")
 
 
 def test_p2_a_channel_plus_a_project_runs_the_slack_rule_first(client_as, sent_to_ai):
@@ -90,7 +92,8 @@ def test_p2_a_jira_only_question_never_reads_slack(client_as, sent_to_ai, monkey
     monkeypatch.setattr(gateway, "question_time_channels", lambda connection: pytest.fail("Slack rules ran"))
     monkeypatch.setattr(gateway, "select_messages", lambda *a, **k: pytest.fail("Slack messages were selected"))
     body = _ask(client_as("ali"), "@DEV'i özetle")
-    assert body["status"] == "no_access"
+    assert body["status"] == "ok"  # S5-09: answered from Jira only (was no_access by the S5-01 safe default)
+    assert {source["source"] for source in body["sources"]} == {"jira"}
 
 
 def test_an_email_or_a_slack_mention_in_the_question_is_not_a_project(client_as, sent_to_ai):

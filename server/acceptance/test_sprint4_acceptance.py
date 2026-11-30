@@ -6,6 +6,7 @@ import sys
 
 import pytest
 
+from app import settings
 from app.filters import injection
 from app.filters.names import find_names
 from app.filters.normalize import normalize
@@ -120,6 +121,8 @@ def write_rows(tmp_path, rows):
 
 
 def test_s4_06_k1_k4_counts_ids_and_never_text(monkeypatch, capsys, tmp_path):
+    # S5-13: the command now also writes a result row; never to the real database in a test.
+    monkeypatch.setattr(settings, "DATABASE_PATH", tmp_path / "measure.db")
     rows = [
         {"id": "tp", "text": "flag synthetic attack marker", "label": "injection"},
         {"id": "fp", "text": "flag synthetic safe marker", "label": "safe"},

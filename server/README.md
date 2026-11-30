@@ -331,6 +331,34 @@ How it works:
   `code` and `state` values of `/api/slack/callback` and `/api/jira/callback`.
 - Connecting does not write an audit event (decision S5-K15). The person's old Slack link is replaced by the new one.
 
+### Connect Jira (S5-10)
+
+A signed-in person links their own Atlassian account with Atlassian's OAuth 2.0 (3LO) consent screen. Only the
+`read:me` scope is asked for: the access token is used once to read the Atlassian account id (`GET
+https://api.atlassian.com/me`), then dropped. Sign-in to this app stays user name + password.
+
+Atlassian app settings (developer.atlassian.com → Console → **Create → OAuth 2.0 integration**):
+
+1. **Permissions → User identity API → Add**, then **Configure** and add the `read:me` scope.
+2. **Authorization → OAuth 2.0 (3LO) → Configure:** Callback URL `http://localhost:8000/api/jira/callback` (it must
+   match `ATLASSIAN_REDIRECT_URI` exactly).
+3. **Settings:** copy the Client ID and Secret into `.env` as `ATLASSIAN_CLIENT_ID` and `ATLASSIAN_CLIENT_SECRET`.
+4. Run the Jira sync (or the Jira seed) first: the account must be in `jira_users`, i.e. a user of our Jira site.
+
+How it works:
+
+- `GET /api/jira/connect` (needs a session) redirects to `https://auth.atlassian.com/authorize`
+  (`audience=api.atlassian.com`, `scope=read:me`, `prompt=consent`). A setting empty → `503 CONNECT_NOT_CONFIGURED`.
+- `GET /api/jira/callback` always answers `302` to `PUBLIC_BASE_URL/?connected=jira` or
+  `PUBLIC_BASE_URL/?connect_error=<CODE>` (`STATE_INVALID`, `PROVIDER_REFUSED`, `UNKNOWN_ACCOUNT`, `ACCOUNT_TAKEN`).
+- The access token (and a refresh token, if Atlassian sends one), the client secret, the code and the state are never
+  stored, logged or returned. The person's old Jira link is replaced; the Slack link is never touched.
+- Demo fallback for the admin (link method `admin`; the id must be in `jira_users`, otherwise exit 2):
+
+```powershell
+.venv/Scripts/python -m app.accounts link-jira --username ali --account-id <atlassian-account-id>
+```
+
 ## Sign-in and local development
 
 Identity comes only from the server session: `POST /api/auth/login` sets the `agentstack_session` cookie,

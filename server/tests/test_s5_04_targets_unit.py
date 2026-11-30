@@ -162,7 +162,8 @@ def test_person_without_slack_gets_no_slack_account_before_the_target_check(clie
 
 def test_jira_only_question_with_a_word_form_unknown_name_stays_jira_only(client_as, sent_to_ai):
     body = _ask(client_as("admin"), "xyz kanalı ve @DEV")
-    assert _events(body["request_id"])[-1][2] == "PROJECT_NOT_ALLOWED"  # no Slack rule: no NO_SLACK_ACCOUNT
+    # No Slack rule: no NO_SLACK_ACCOUNT. S5-09: the Jira rule refuses (admin has no Jira account; was PROJECT_NOT_ALLOWED).
+    assert _events(body["request_id"])[-1][2] == "NO_JIRA_ACCOUNT"
 
 
 def test_word_form_with_a_jira_key_runs_the_slack_rule_first(client_as, sent_to_ai):

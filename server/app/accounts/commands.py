@@ -4,6 +4,7 @@ Run (inside server/):
   .venv/Scripts/python -m app.accounts create --username ali --name "Ali Kaya" [--role admin]
   .venv/Scripts/python -m app.accounts set-password --username ali
   .venv/Scripts/python -m app.accounts link-slack --username ali --slack-id U0CA5HH3M1V
+  .venv/Scripts/python -m app.accounts link-jira --username ali --account-id 5b10ac8d82e05b22cc7d4ef5
   .venv/Scripts/python -m app.accounts deactivate --username ali
   .venv/Scripts/python -m app.accounts activate --username ali
   .venv/Scripts/python -m app.accounts list
@@ -22,7 +23,7 @@ from pathlib import Path
 
 from .. import settings
 from ..database.schema import connect, create_tables
-from . import invites, store
+from . import connect_jira, invites, store
 from .rules import hash_password, name_problem, normalize_username, password_problem, username_problem
 from .store import AccountError
 
@@ -59,6 +60,9 @@ def _parser() -> argparse.ArgumentParser:
     link = sub.add_parser("link-slack", help="Links a Slack account (link method admin).")
     link.add_argument("--username", required=True)
     link.add_argument("--slack-id", required=True)
+    link_jira = sub.add_parser("link-jira", help="Links a Jira (Atlassian) account (link method admin; S5-10).")
+    link_jira.add_argument("--username", required=True)
+    link_jira.add_argument("--account-id", required=True)
     invite = sub.add_parser("invite", help="Opens an invite and prints the link (works while the server is off).")
     invite.add_argument("--username", required=True)
     invite.add_argument("--name", required=True, help="Name shown on the screen.")
@@ -158,6 +162,14 @@ def _run(args, connection, now, write, read_password) -> None:
         slack_id = args.slack_id.strip()
         store.link_slack_account(connection, person["id"], slack_id, linked_at=now().isoformat())
         write(f"Slack account {slack_id} linked to {username}.")
+    elif args.command == "link-jira":
+        account_id = args.account_id.strip()
+        failure = connect_jira.link_jira_account(connection, person["id"], account_id, now(), link_method="admin")
+        if failure == connect_jira.UNKNOWN_ACCOUNT:
+            raise AccountError("This Jira account is not in the database; run the Jira sync first.")
+        if failure == connect_jira.ACCOUNT_TAKEN:
+            raise AccountError("This Jira account is already linked to another account.")
+        write(f"Jira account linked to {username}.")
     elif args.command == "deactivate":
         if not person["is_active"]:
             write(f"{username} is already inactive.")

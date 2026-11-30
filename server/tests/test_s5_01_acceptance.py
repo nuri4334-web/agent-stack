@@ -227,11 +227,11 @@ def test_k2_env_example_lists_every_new_setting():
         assert value == "" or "EXAMPLE" in value, f"{secret} in .env.example must be empty or contain EXAMPLE"
 
 
-# --- K3 a Jira target is refused safely (default of this card) ------------------------------------------------------
+# --- K3 a Jira target is refused safely (S5-09: the real rule; ali may not browse OPS) ------------------------------------------------------
 
 def test_k3_jira_target_is_refused_without_calling_the_ai(client_as, sent_to_ai):
     ali = client_as("ali")
-    refused = s.ask(ali, "@DEV'i özetle")
+    refused = s.ask(ali, "@OPS'u özetle")  # S5-09: was @DEV (refused by the S5-01 safe default)
     assert refused.status_code == 200
     body = refused.json()
     assert body["status"] == "no_access"
@@ -243,10 +243,11 @@ def test_k3_jira_target_is_refused_without_calling_the_ai(client_as, sent_to_ai)
 
     row, _ = s.event_row(client_as("admin"), body["request_id"], "authorization")
     assert row is not None and row["decision"] == "stopped"
-    assert row["reason_code"] == "PROJECT_NOT_ALLOWED"
+    assert row["reason_code"] == "NOT_PROJECT_MEMBER"
 
 
-@pytest.mark.parametrize("question", ["@OPS'u özetle", "#dev ve @DEV'de ne oldu?", "@DEV2 neler oldu"])
+# S5-09: "#dev ve @DEV" is answered now for ali; "#dev ve @OPS" is the mixed question that must stop entirely.
+@pytest.mark.parametrize("question", ["@OPS'u özetle", "#dev ve @OPS'ta ne oldu?", "@DEV2 neler oldu"])
 def test_k3_any_jira_target_stops_the_whole_question(client_as, sent_to_ai, question):
     r = s.ask(client_as("ali"), question)
     assert r.json()["status"] == "no_access"
@@ -270,14 +271,14 @@ def test_k3c_non_upper_case_at_words_are_plain_text(client_as, question):
 # --- K3b decision P2 (Nuri, 28 Nov): a question with only Jira targets does not need a Slack account ----------------
 
 def test_k3b_jira_only_question_skips_the_slack_account_check(client_as, sent_to_ai):
-    """admin has no Slack account. '@DEV' alone must reach the Jira rule (PROJECT_NOT_ALLOWED in this card),
-    not stop at NO_SLACK_ACCOUNT."""
+    """admin has no Slack account. '@DEV' alone must reach the Jira rule (S5-09: NO_JIRA_ACCOUNT, admin has no
+    Jira account either), not stop at NO_SLACK_ACCOUNT."""
     admin = client_as("admin")
     body = s.ask(admin, "@DEV'i özetle").json()
     assert body["status"] == "no_access"
     assert sent_to_ai == []
     row, _ = s.event_row(admin, body["request_id"], "authorization")
-    assert row is not None and row["reason_code"] == "PROJECT_NOT_ALLOWED"
+    assert row is not None and row["reason_code"] == "NO_JIRA_ACCOUNT"
 
 
 def test_k3b_mixed_question_still_needs_slack_first(client_as):
