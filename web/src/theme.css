@@ -163,6 +163,7 @@
   --on-dark-subtle: rgba(255, 255, 255, 0.78);
   --on-dark-chip: rgba(255, 255, 255, 0.16);
   --header-bg: rgba(255, 255, 255, 0.92);
+  --backdrop: rgba(14, 15, 12, 0.48);
   --hover-tint: rgba(255, 255, 255, 0.7);
   --skeleton-hi: #f1f3ef;
   --row-alarm: #fff6f5;
@@ -228,6 +229,7 @@
     --info-text: #7cc4f0;
     --on-info: #0e0f0c;
     --header-bg: rgba(13, 16, 11, 0.88);
+    --backdrop: rgba(0, 0, 0, 0.68);
     --hover-tint: rgba(255, 255, 255, 0.08);
     --skeleton-hi: #30362b;
     --row-alarm: #2b1819;
@@ -286,6 +288,7 @@
   --info-text: #7cc4f0;
   --on-info: #0e0f0c;
   --header-bg: rgba(13, 16, 11, 0.88);
+  --backdrop: rgba(0, 0, 0, 0.68);
   --hover-tint: rgba(255, 255, 255, 0.08);
   --skeleton-hi: #30362b;
   --row-alarm: #2b1819;

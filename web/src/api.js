@@ -450,18 +450,17 @@ export function getJiraConnectUrl(baseUrl = API_URL) {
   return getConnectUrl('jira', baseUrl);
 }
 
-// ---- Proposed admin endpoints (not in the server yet) ----------------------------------
-// Some of these are from the earlier draft and differ from API contract v6 (S5-07 aligns them). Until the server has them, a 404 or 405
-// becomes NOT_AVAILABLE and the screen says "not connected yet" instead of failing.
+// ---- Admin endpoints (API contract v6, sections 9d, 9e, 9g, 9h, 9k) --------------------
 
-async function adminRequest(path, { method = 'GET', body } = {}) {
+async function adminRequest(path, { method = 'GET', body, allowNotFound = false } = {}) {
+  const hasBody = body !== undefined;
   let response;
   try {
     response = await fetch(`${API_URL}${path}`, {
       method,
       credentials: 'include',
-      headers: body ? { 'Content-Type': 'application/json' } : undefined,
-      body: body ? JSON.stringify(body) : undefined,
+      headers: hasBody ? { 'Content-Type': 'application/json' } : undefined,
+      body: hasBody ? JSON.stringify(body) : undefined,
     });
   } catch {
     throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
@@ -473,8 +472,8 @@ async function adminRequest(path, { method = 'GET', body } = {}) {
   if (response.status === 403) {
     throw new ApiError(403, 'FORBIDDEN', "You don't have permission.");
   }
-  if (response.status === 404 || response.status === 405) {
-    throw new ApiError(response.status, 'NOT_AVAILABLE', 'This part is not connected to the server yet.');
+  if (response.status === 204) {
+    return null;
   }
 
   let data = null;
@@ -482,8 +481,27 @@ async function adminRequest(path, { method = 'GET', body } = {}) {
     data = await response.json();
   } catch {
     if (response.ok) {
-      throw new ApiError(response.status, 'INVALID_RESPONSE', 'Received an invalid response from the server.');
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        'Received an invalid response from the server.',
+      );
     }
+  }
+
+  if (response.status === 404 || response.status === 405) {
+    if (allowNotFound || data?.error?.code) {
+      throw new ApiError(
+        response.status,
+        data?.error?.code || 'NOT_FOUND',
+        data?.error?.message || 'The requested item was not found.',
+      );
+    }
+    throw new ApiError(
+      response.status,
+      'NOT_AVAILABLE',
+      'This part is not connected to the server yet.',
+    );
   }
 
   if (!response.ok) {
@@ -494,60 +512,108 @@ async function adminRequest(path, { method = 'GET', body } = {}) {
   return data;
 }
 
-/** AI call records: model, result, messages sent, tokens, duration. Never question or answer text. */
-export async function getAdminAiCalls(limit = 50) {
-  const data = await adminRequest(`/api/admin/ai-calls?limit=${limit}`);
-  return Array.isArray(data?.calls) ? data.calls : [];
+/** Security overview summary counts from audit_events (GET /api/admin/summary?hours=24, v6 9g). */
+export async function getAdminSummary(hours = 24) {
+  return adminRequest(`/api/admin/summary?hours=${encodeURIComponent(hours)}`);
 }
 
-/** Every synced channel with its status (allowed / excluded / blocked) and members. */
-export async function getAdminChannels() {
-  const data = await adminRequest('/api/admin/channels');
-  return Array.isArray(data?.channels) ? data.channels : [];
+/** Full detail of a single request (GET /api/admin/requests/{id}, v6 9h). Unknown id -> 404 NOT_FOUND. */
+export async function getAdminRequestDetail(requestId) {
+  const cleanId = typeof requestId === 'string' ? requestId.trim() : '';
+  if (!cleanId) {
+    throw new ApiError(404, 'NOT_FOUND', 'There is no such request.');
+  }
+  return adminRequest(`/api/admin/requests/${encodeURIComponent(cleanId)}`, {
+    allowNotFound: true,
+  });
 }
 
-/** Accounts: user name, name, role, active, Slack linked. Never the password hash. */
-export async function getAdminAccounts() {
-  const data = await adminRequest('/api/admin/accounts');
-  return Array.isArray(data?.accounts) ? data.accounts : [];
+/** AI call totals and recent call records (GET /api/admin/ai-calls?limit=100, v6 9h). */
+export async function getAdminAiCalls(limit = 100) {
+  const data = await adminRequest(`/api/admin/ai-calls?limit=${encodeURIComponent(limit)}`);
+  const calls = Array.isArray(data?.calls) ? data.calls : [];
+  const totals =
+    data?.totals && typeof data.totals === 'object'
+      ? {
+          calls: Number(data.totals.calls) || 0,
+          tokens: Number(data.totals.tokens) || 0,
+          avg_duration_ms: Number(data.totals.avg_duration_ms) || 0,
+          failed: Number(data.totals.failed) || 0,
+        }
+      : {
+          calls: calls.length,
+          tokens: calls.reduce(
+            (sum, c) => sum + (Number(c?.input_tokens) || 0) + (Number(c?.output_tokens) || 0),
+            0,
+          ),
+          avg_duration_ms: calls.length
+            ? calls.reduce((sum, c) => sum + (Number(c?.duration_ms) || 0), 0) / calls.length
+            : 0,
+          failed: calls.filter((c) => c?.result !== 'ok').length,
+        };
+  return { totals, calls };
 }
 
-/** Open sessions: who, since when, until when. Never the session token. */
-/**
- * Every message the assistant kept away from the AI, always masked (API contract v6, 9h, S5-02):
- * removed by the detector, a secret hidden at sync, a secret typed into a question.
- */
-export async function getAdminFlagged(kind = 'all', limit = 100) {
-  const data = await adminRequest(`/api/admin/flagged?kind=${encodeURIComponent(kind)}&limit=${limit}`);
-  return Array.isArray(data?.items) ? data.items : [];
-}
-
+/** Active sessions: username, name, timestamps (GET /api/admin/sessions, v6 9h). Never session tokens. */
 export async function getAdminSessions() {
   const data = await adminRequest('/api/admin/sessions');
   return Array.isArray(data?.sessions) ? data.sessions : [];
 }
 
-/** The last Slack sync and whether one is running. */
-export async function getAdminSlackSync() {
-  return adminRequest('/api/admin/slack-sync');
+/**
+ * Every message the assistant kept away from the AI, always masked (GET /api/admin/flagged, v6 9h):
+ * removed by the detector, secrets hidden at sync, or secrets typed into a question.
+ */
+export async function getAdminFlagged(kind = 'all', limit = 100) {
+  const data = await adminRequest(
+    `/api/admin/flagged?kind=${encodeURIComponent(kind)}&limit=${encodeURIComponent(limit)}`,
+  );
+  return Array.isArray(data?.items) ? data.items : [];
 }
 
-/** Starts a Slack sync (admin only). */
-export async function startAdminSlackSync() {
-  return adminRequest('/api/admin/slack-sync', { method: 'POST', body: {} });
-}
-
-/** Hidden instruction detector: is it ready, and the last measurement (counts only). */
+/** Hidden instruction detector status, threshold, last measurement and recent scores (GET /api/admin/detector, v6 9h). */
 export async function getAdminDetector() {
   return adminRequest('/api/admin/detector');
 }
 
-/** Detector scores of the messages one request checked: channel, score, verdict. Never text. */
-export async function getAdminDetectorScores(requestId) {
-  const data = await adminRequest(`/api/admin/requests/${encodeURIComponent(requestId)}/detector`);
-  return {
-    available: data?.available !== false,
-    threshold: Number(data?.threshold) || 0.5,
-    checked: Array.isArray(data?.checked) ? data.checked : [],
-  };
+/** Slack channels, Jira projects, blocked counts and last sync runs (GET /api/admin/sources, v6 9k). */
+export async function getAdminSources() {
+  return adminRequest('/api/admin/sources');
+}
+
+/** Starts a background sync for Slack and Jira (POST /api/admin/sync, v6 9k). 202 started; 409 SYNC_RUNNING. */
+export async function triggerAdminSync() {
+  return adminRequest('/api/admin/sync', { method: 'POST', body: {} });
+}
+
+export const startAdminSync = triggerAdminSync;
+
+/** Accounts list: username, name, role, active, linked status, pending invite (GET /api/admin/people, v6 9e). */
+export async function getAdminPeople() {
+  const data = await adminRequest('/api/admin/people');
+  return Array.isArray(data?.people) ? data.people : [];
+}
+
+/** Creates an account invite and returns the one-time invite URL (POST /api/admin/invites, v6 9d). */
+export async function createAdminInvite(username, name) {
+  return adminRequest('/api/admin/invites', {
+    method: 'POST',
+    body: { username, name },
+  });
+}
+
+/** Deactivates a person and ends their active sessions (POST /api/admin/people/{username}/deactivate, v6 9e). */
+export async function deactivateAdminPerson(username) {
+  return adminRequest(`/api/admin/people/${encodeURIComponent(username)}/deactivate`, {
+    method: 'POST',
+    allowNotFound: true,
+  });
+}
+
+/** Reactivates an inactive person (POST /api/admin/people/{username}/activate, v6 9e). */
+export async function activateAdminPerson(username) {
+  return adminRequest(`/api/admin/people/${encodeURIComponent(username)}/activate`, {
+    method: 'POST',
+    allowNotFound: true,
+  });
 }

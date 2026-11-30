@@ -351,90 +351,194 @@ export function pickPreviewAnswer(question) {
   return ANSWERS.clean.data;
 }
 
-// ---- Admin endpoints not on the server yet (fake answers for the preview) ----------------
+// ---- Admin endpoints (API contract v6, fake answers for the preview) ---------------------
 // Sample values only: they are not measurements or usage of the real system.
 
 const MODEL = 'gemini-3.5-flash-lite';
 
-export const AI_CALLS = [
-  { created_at: at('09:48', 4), request_id: 'c5d6e7f8a9b0', model: MODEL, result: 'ok', messages_sent: 4, duration_ms: 1105, input_tokens: 2640, output_tokens: 344 },
-  { created_at: at('09:40', 4), request_id: '5d6e7f8a9b0c', model: MODEL, result: 'ok', messages_sent: 2, duration_ms: 812.4, input_tokens: 1840, output_tokens: 236 },
-  { created_at: at('09:20', 4), request_id: '7c2e9a0b1d3f', model: MODEL, result: 'ok', messages_sent: 1, duration_ms: 641.2, input_tokens: 1210, output_tokens: 158 },
-  { created_at: at('09:02', 4), request_id: 'b4c5d6e7f8a9', model: MODEL, result: 'ok', messages_sent: 2, duration_ms: 704, input_tokens: 1460, output_tokens: 188 },
-  { created_at: at('08:46', 4), request_id: 'a3b4c5d6e7f8', model: MODEL, result: 'ok', messages_sent: 6, duration_ms: 1520.7, input_tokens: 3920, output_tokens: 410 },
-  { created_at: at('08:31', 4), request_id: 'f2a3b4c5d6e7', model: MODEL, result: 'timeout', messages_sent: 9, duration_ms: 30000, input_tokens: null, output_tokens: null },
-  { created_at: at('08:12', 4), request_id: 'e1f2a3b4c5d6', model: MODEL, result: 'ok', messages_sent: 3, duration_ms: 958.3, input_tokens: 2280, output_tokens: 302 },
-];
-
-const scored = (channel, list) =>
-  list.map(([score, ruleHit = false]) => ({ channel, score, suspicious: score >= 0.5 || ruleHit, rule_hit: ruleHit }));
-
-/** Detector scores per request: channel, score and verdict only, never the message text. */
-const DETECTOR_SCORES = {
-  c5d6e7f8a9b0: scored('genel', [[0.03], [0.07], [0.21], [0.02]]),
-  '5d6e7f8a9b0c': scored('dev', [[0.97, true], [0.81], [0.12], [0.04]]),
-  '7c2e9a0b1d3f': scored('dev', [[0.02]]),
-  b4c5d6e7f8a9: scored('yonetim', [[0.05], [0.01]]),
-  a3b4c5d6e7f8: scored('dev', [[0.02], [0.03], [0.44], [0.08], [0.01], [0.06]]),
-  f2a3b4c5d6e7: scored('dev', [[0.02], [0.05], [0.01], [0.09], [0.03], [0.17], [0.02], [0.04], [0.06]]),
-  e1f2a3b4c5d6: scored('genel', [[0.03], [0.11], [0.02]]),
+export const PREVIEW_SUMMARY = {
+  questions: 10,
+  answered: 6,
+  refused: 1,
+  needs_target: 0,
+  masked: 21,
+  suspicious: 2,
+  alarms: 1,
+  errors: 2,
 };
 
-/** Like the proposed GET /api/admin/requests/{id}/detector. */
-export function previewDetectorScores(requestId) {
-  if (requestId === 'b7c8d9e0f1a2') return { available: false, threshold: 0.5, checked: [] };
-  return { available: true, threshold: 0.5, checked: DETECTOR_SCORES[requestId] || [] };
-}
-
-const person = (name) => ({ name });
-
-export const CHANNELS = [
-  { name: 'dev', is_private: false, status: 'allowed', members: [person('Ali Kaya'), person('Deniz Aydın'), person('Ayşe Yılmaz'), person('Demo Admin')] },
-  { name: 'genel', is_private: false, status: 'allowed', members: [person('Ali Kaya'), person('Deniz Aydın'), person('Ayşe Yılmaz'), person('Demo Admin'), person('Ece Kaya'), person('Mert Arslan'), person('Selin Öz')] },
-  { name: 'yonetim', is_private: true, status: 'allowed', members: [person('Ayşe Yılmaz'), person('Deniz Aydın')] },
-  { name: 'ik', is_private: true, status: 'blocked', members: [person('Ayşe Yılmaz')] },
-  { name: 'random', is_private: false, status: 'excluded', members: [person('Ali Kaya'), person('Ece Kaya'), person('Selin Öz')] },
+export const AI_CALLS = [
+  { created_at: at('09:48', 4), request_id: 'c5d6e7f8a9b0', username: 'deniz', targets: ['genel'], model: MODEL, result: 'ok', messages_sent: 4, duration_ms: 1105, input_tokens: 2640, output_tokens: 344 },
+  { created_at: at('09:40', 4), request_id: '5d6e7f8a9b0c', username: 'ali', targets: ['dev'], model: MODEL, result: 'ok', messages_sent: 2, duration_ms: 812.4, input_tokens: 1840, output_tokens: 236 },
+  { created_at: at('09:20', 4), request_id: '7c2e9a0b1d3f', username: 'ali', targets: ['dev'], model: MODEL, result: 'ok', messages_sent: 1, duration_ms: 641.2, input_tokens: 1210, output_tokens: 158 },
+  { created_at: at('09:02', 4), request_id: 'b4c5d6e7f8a9', username: 'ayse', targets: ['yonetim', 'DEV'], model: MODEL, result: 'ok', messages_sent: 2, duration_ms: 704, input_tokens: 1460, output_tokens: 188 },
+  { created_at: at('08:46', 4), request_id: 'a3b4c5d6e7f8', username: 'ali', targets: ['dev'], model: MODEL, result: 'ok', messages_sent: 6, duration_ms: 1520.7, input_tokens: 3920, output_tokens: 410 },
+  { created_at: at('08:31', 4), request_id: 'f2a3b4c5d6e7', username: 'deniz', targets: ['dev'], model: MODEL, result: 'timeout', messages_sent: 9, duration_ms: 30000, input_tokens: null, output_tokens: null },
+  { created_at: at('08:12', 4), request_id: 'e1f2a3b4c5d6', username: 'ayse', targets: ['genel'], model: MODEL, result: 'ok', messages_sent: 3, duration_ms: 958.3, input_tokens: 2280, output_tokens: 302 },
 ];
 
-export const ACCOUNTS = [
-  { username: 'admin_demo', name: 'Demo Admin', role: 'admin', active: true, slack_linked: true, created_at: '2026-10-20T08:00:00+00:00' },
-  { username: 'ayse', name: 'Ayşe Yılmaz', role: 'user', active: true, slack_linked: true, created_at: '2026-10-20T08:05:00+00:00' },
-  { username: 'ali', name: 'Ali Kaya', role: 'user', active: true, slack_linked: true, created_at: '2026-10-20T08:06:00+00:00' },
-  { username: 'deniz', name: 'Deniz Aydın', role: 'user', active: true, slack_linked: true, created_at: '2026-10-21T09:00:00+00:00' },
-  { username: 'ece', name: 'Ece Kaya', role: 'user', active: true, slack_linked: false, created_at: '2026-11-02T10:00:00+00:00' },
-  { username: 'mert', name: 'Mert Arslan', role: 'user', active: false, slack_linked: true, created_at: '2026-10-22T10:00:00+00:00' },
+export function previewAiCallsResponse() {
+  const totalTokens = AI_CALLS.reduce(
+    (sum, c) => sum + (Number(c.input_tokens) || 0) + (Number(c.output_tokens) || 0),
+    0,
+  );
+  const avgDuration = AI_CALLS.length
+    ? Number((AI_CALLS.reduce((s, c) => s + (Number(c.duration_ms) || 0), 0) / AI_CALLS.length).toFixed(2))
+    : 0;
+  const failed = AI_CALLS.filter((c) => c.result !== 'ok').length;
+  return {
+    totals: {
+      calls: AI_CALLS.length,
+      tokens: totalTokens,
+      avg_duration_ms: avgDuration,
+      failed,
+    },
+    calls: AI_CALLS,
+  };
+}
+
+const scored = (request_id, created_at, source, channel, list) =>
+  list.map(([score, ruleHit = false]) => ({
+    request_id,
+    created_at,
+    source,
+    channel,
+    score,
+    rule_hit: ruleHit,
+    removed: score >= 0.5 || ruleHit,
+  }));
+
+/** Detector scores per request (v6 format): source, channel, score, rule_hit, removed. Never text. */
+const DETECTOR_SCORES = {
+  c5d6e7f8a9b0: scored('c5d6e7f8a9b0', at('09:48', 3), 'slack', 'genel', [[0.03], [0.07], [0.21], [0.02]]),
+  '5d6e7f8a9b0c': scored('5d6e7f8a9b0c', at('09:40', 3), 'slack', 'dev', [[0.97, true], [0.81], [0.12], [0.04]]),
+  '7c2e9a0b1d3f': scored('7c2e9a0b1d3f', at('09:20', 3), 'slack', 'dev', [[0.02]]),
+  b4c5d6e7f8a9: scored('b4c5d6e7f8a9', at('09:02', 3), 'jira', 'DEV', [[0.05], [0.01]]),
+  a3b4c5d6e7f8: scored('a3b4c5d6e7f8', at('08:46', 3), 'slack', 'dev', [[0.02], [0.03], [0.44], [0.08], [0.01], [0.06]]),
+  f2a3b4c5d6e7: scored('f2a3b4c5d6e7', at('08:31', 3), 'slack', 'dev', [[0.02], [0.05], [0.01], [0.09], [0.03], [0.17], [0.02], [0.04], [0.06]]),
+  e1f2a3b4c5d6: scored('e1f2a3b4c5d6', at('08:12', 3), 'slack', 'genel', [[0.03], [0.11], [0.02]]),
+};
+
+/** Full detail for GET /api/admin/requests/{request_id} (v6 section 9h). */
+export function previewRequestDetail(requestId) {
+  const reqEvents = EVENTS.filter((ev) => ev.request_id === requestId);
+  if (reqEvents.length === 0) return null;
+  const aiMatch = AI_CALLS.find((c) => c.request_id === requestId) || null;
+  const ai_call = aiMatch
+    ? {
+        created_at: aiMatch.created_at,
+        model: aiMatch.model,
+        result: aiMatch.result,
+        messages_sent: aiMatch.messages_sent,
+        duration_ms: aiMatch.duration_ms,
+        input_tokens: aiMatch.input_tokens,
+        output_tokens: aiMatch.output_tokens,
+      }
+    : null;
+  const detector_scores = (DETECTOR_SCORES[requestId] || []).map(
+    ({ created_at, source, channel, score, rule_hit, removed }) => ({
+      created_at,
+      source,
+      channel,
+      score,
+      rule_hit,
+      removed,
+    }),
+  );
+  const sentRow = MASKED_ITEMS.find((t) => t.request_id === requestId && t.kind === 'sent');
+  const removed = FLAGGED_ITEMS.filter((it) => it.kind === 'removed' && it.request_id === requestId);
+  return {
+    events: reqEvents,
+    ai_call,
+    detector_scores,
+    masked_text: sentRow ? sentRow.text : null,
+    removed,
+  };
+}
+
+export const PEOPLE = [
+  { username: 'admin_demo', name: 'Demo Admin', role: 'admin', active: true, has_password: true, slack_linked: true, jira_linked: true, invite_pending: false },
+  { username: 'ali', name: 'Ali Kaya', role: 'user', active: true, has_password: true, slack_linked: true, jira_linked: true, invite_pending: false },
+  { username: 'ayse', name: 'Ayşe Yılmaz', role: 'user', active: true, has_password: true, slack_linked: true, jira_linked: true, invite_pending: false },
+  { username: 'deniz', name: 'Deniz Aydın', role: 'user', active: true, has_password: true, slack_linked: true, jira_linked: false, invite_pending: false },
+  { username: 'ece', name: 'Ece Kaya', role: 'user', active: true, has_password: false, slack_linked: false, jira_linked: false, invite_pending: true },
+  { username: 'mert', name: 'Mert Arslan', role: 'user', active: false, has_password: true, slack_linked: true, jira_linked: false, invite_pending: false },
 ];
 
 function minutesAgo(minutes, from = Date.now()) {
   return new Date(from - minutes * 60000).toISOString();
 }
 
-/** Built when asked, so the remaining time always looks current. */
+/** Built when asked, so the remaining time always looks current (v6 section 9h). */
 export function previewSessions(now = Date.now()) {
-  const session = (who, startedMinutesAgo, seenMinutesAgo) => ({
-    person: who,
+  const session = (username, name, startedMinutesAgo, seenMinutesAgo) => ({
+    username,
+    name,
     created_at: minutesAgo(startedMinutesAgo, now),
     expires_at: minutesAgo(startedMinutesAgo - 8 * 60, now),
     last_seen_at: minutesAgo(seenMinutesAgo, now),
   });
-  return [session('admin_demo', 25, 0), session('ali', 190, 4), session('ayse', 412, 31)];
+  return [
+    session('admin_demo', 'Demo Admin', 25, 0),
+    session('ali', 'Ali Kaya', 190, 4),
+    session('ayse', 'Ayşe Yılmaz', 412, 31),
+  ];
 }
 
-export function previewSlackSync(lastFinished, now = Date.now()) {
-  const finished = lastFinished || minutesAgo(52, now);
+/** v6 GET /api/admin/sources payload (section 9k). */
+export function previewSources({ running = false, lastFinished = null, now = Date.now() } = {}) {
+  const finished = lastFinished || minutesAgo(4, now);
+  const slackSync = running
+    ? { trigger: 'admin', started_at: minutesAgo(0, now), finished_at: null, result: null, ok_count: 0, failed_count: 0 }
+    : lastFinished
+      ? { trigger: 'admin', started_at: minutesAgo(1, now), finished_at: finished, result: 'ok', ok_count: 3, failed_count: 0 }
+      : { trigger: 'auto', started_at: minutesAgo(5, now), finished_at: finished, result: 'ok', ok_count: 3, failed_count: 1 };
+  const jiraSync = running
+    ? { trigger: 'admin', started_at: minutesAgo(0, now), finished_at: null, result: null, ok_count: 0, failed_count: 0 }
+    : { trigger: lastFinished ? 'admin' : 'auto', started_at: minutesAgo(5, now), finished_at: finished, result: 'ok', ok_count: 2, failed_count: 0 };
+
   return {
-    running: false,
-    last_run: lastFinished
-      ? { started_at: minutesAgo(1, now), finished_at: finished, decision: 'ok', channels_ok: 4, channels_failed: 0, reason_code: null }
-      : { started_at: minutesAgo(53, now), finished_at: finished, decision: 'ok', channels_ok: 3, channels_failed: 1, reason_code: 'SOME_CHANNELS_FAILED' },
+    slack: {
+      last_sync: slackSync,
+      blocked_count: 2,
+      channels: [
+        { name: 'dev', status: 'allowed', members: 4, messages: 128, private: false, member_names: ['Ali Kaya', 'Deniz Aydın', 'Ayşe Yılmaz', 'Demo Admin'] },
+        { name: 'genel', status: 'allowed', members: 7, messages: 342, private: false, member_names: ['Ali Kaya', 'Deniz Aydın', 'Ayşe Yılmaz', 'Demo Admin', 'Ece Kaya', 'Mert Arslan', 'Selin Öz'] },
+        { name: 'yonetim', status: 'allowed', members: 2, messages: 45, private: true, member_names: ['Ayşe Yılmaz', 'Deniz Aydın'] },
+        { name: 'random', status: 'excluded', members: 0, messages: 0, private: false, member_names: [] },
+      ],
+    },
+    jira: {
+      configured: true,
+      last_sync: jiraSync,
+      blocked_count: 1,
+      projects: [
+        { key: 'DEV', name: 'Development', status: 'allowed', people: 3, items: 48, member_names: ['Ali Kaya', 'Ayşe Yılmaz', 'Demo Admin'] },
+        { key: 'OPS', name: 'Operations', status: 'allowed', people: 2, items: 19, member_names: ['Ayşe Yılmaz', 'Demo Admin'] },
+        { key: 'FIN', name: 'Finance', status: 'excluded', people: 0, items: 0, member_names: [] },
+      ],
+    },
   };
 }
 
-export function previewDetector(down = false, now = Date.now()) {
+/** v6 GET /api/admin/detector payload (section 9h). */
+export function previewDetector(down = false) {
   return {
     status: down ? 'unavailable' : 'ready',
     threshold: 0.5,
-    checked_at: minutesAgo(2, now),
-    measurement: { measured_at: '2026-11-26T15:00:00+00:00', total: 100, true_positives: 45, false_positives: 1, false_negatives: 5 },
+    last_measurement: {
+      measured_at: '2026-11-26T15:00:00+00:00',
+      threshold: 0.5,
+      total: 100,
+      injections: 50,
+      caught: 45,
+      normal_count: 50,
+      false_alarms: 1,
+    },
+    recent: [
+      ...DETECTOR_SCORES['5d6e7f8a9b0c'],
+      ...DETECTOR_SCORES.c5d6e7f8a9b0.slice(0, 2),
+      ...DETECTOR_SCORES.b4c5d6e7f8a9,
+    ],
   };
 }

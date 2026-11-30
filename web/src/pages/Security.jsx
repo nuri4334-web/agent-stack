@@ -1,16 +1,19 @@
 import { Fragment, useEffect, useState } from 'react';
 import {
-  getAdminAccounts,
+  activateAdminPerson,
+  createAdminInvite,
+  deactivateAdminPerson,
   getAdminAiCalls,
-  getAdminChannels,
   getAdminDetector,
-  getAdminDetectorScores,
   getAdminEvents,
   getAdminFlagged,
   getAdminMaskedTexts,
+  getAdminPeople,
+  getAdminRequestDetail,
   getAdminSessions,
-  getAdminSlackSync,
-  startAdminSlackSync,
+  getAdminSources,
+  getAdminSummary,
+  triggerAdminSync,
 } from '../api';
 import {
   AiUsageTab,
@@ -49,6 +52,7 @@ import {
   flaggedFromMaskedTexts,
   formatKindCounts,
   normalizeFlagged,
+  sentFromMaskedTexts,
   stepLabel,
 } from '../explain';
 import { useAdminResource } from '../useMotion';
@@ -401,6 +405,7 @@ export function Security({
   const [backSection, setBackSection] = useState('overview');
   const [reloadKey, setReloadKey] = useState(0);
   const [syncBusy, setSyncBusy] = useState(false);
+  const [syncError, setSyncError] = useState(null);
 
   const [eventsState, setEventsState] = useState({
     key: null,
@@ -417,7 +422,6 @@ export function Security({
     error: '',
     errorCode: '',
   });
-  const [expandedMaskedTexts, setExpandedMaskedTexts] = useState({});
 
   const isAdmin = currentUser?.role === 'admin';
   const activeTab = requestId ? 'request' : section || 'overview';
@@ -503,40 +507,32 @@ export function Security({
 
   const maskedTexts = isAdmin ? maskedState.items : [];
   const maskedTextsLoading = isAdmin && maskedState.key !== reloadKey;
-  const maskedTextsError = isAdmin ? maskedState.error : '';
-  const maskedTextsErrorCode = isAdmin ? maskedState.errorCode : '';
 
   const resourceOptions = {
     enabled: isAdmin,
     reloadKey,
     onUnauthorized: onSessionLost,
   };
-  const aiCalls = useAdminResource(() => getAdminAiCalls(50), resourceOptions);
-  const channelsInfo = useAdminResource(getAdminChannels, resourceOptions);
-  const accounts = useAdminResource(getAdminAccounts, resourceOptions);
+  const summary = useAdminResource(() => getAdminSummary(24), resourceOptions);
+  const aiCalls = useAdminResource(() => getAdminAiCalls(100), resourceOptions);
+  const sources = useAdminResource(getAdminSources, resourceOptions);
+  const people = useAdminResource(getAdminPeople, resourceOptions);
   const sessions = useAdminResource(getAdminSessions, resourceOptions);
-  const slackSync = useAdminResource(getAdminSlackSync, resourceOptions);
   const detector = useAdminResource(getAdminDetector, resourceOptions);
   const flagged = useAdminResource(() => getAdminFlagged('all', 100), resourceOptions);
 
-  const flaggedFallback = flagged.status === 'unavailable';
-  const flaggedItems =
-    flagged.status === 'ok'
-      ? normalizeFlagged(flagged.data)
-      : flaggedFallback
-        ? flaggedFromMaskedTexts(maskedTexts)
-        : [];
-
-  const detectorScores = useAdminResource(() => getAdminDetectorScores(requestId), {
+  const requestDetail = useAdminResource(() => getAdminRequestDetail(requestId), {
     enabled: isAdmin && activeTab === 'request' && Boolean(requestId),
-    reloadKey: `${reloadKey}:${requestId}`,
+    reloadKey: `${reloadKey}:${requestId || ''}`,
     onUnauthorized: onSessionLost,
+    resetOnKeyChange: true,
   });
 
-  if (currentUser && !isAdmin) {
+  // Security (K9): non-admins see "Admins only." and zero sidebar/admin content.
+  if (!isAdmin) {
     return (
       <div className="admin-layout">
-        <ErrorBox code="FORBIDDEN" message="You don't have permission for this page.">
+        <ErrorBox code="FORBIDDEN" title="Admins only." message="Admins only.">
           {onBackToChat && (
             <div className="error-box-actions">
               <Button variant="secondary" size="sm" onClick={onBackToChat}>
@@ -549,7 +545,19 @@ export function Security({
     );
   }
 
-  const refreshAll = () => setReloadKey((n) => n + 1);
+  const flaggedFallback = flagged.status === 'unavailable';
+  const flaggedItems =
+    flagged.status === 'ok'
+      ? normalizeFlagged(flagged.data)
+      : flaggedFallback
+        ? flaggedFromMaskedTexts(maskedTexts)
+        : [];
+  const sentItems = sentFromMaskedTexts(maskedTexts);
+
+  const refreshAll = () => {
+    setSyncError(null);
+    setReloadKey((n) => n + 1);
+  };
 
   const handleSelectTab = (tab) => {
     setBackSection(tab);
@@ -564,39 +572,54 @@ export function Security({
     if (typeof window !== 'undefined') window.scrollTo(0, 0);
   };
 
-  const handleSlackSync = async () => {
+  const handleSync = async () => {
     if (syncBusy) return;
     setSyncBusy(true);
+    setSyncError(null);
     try {
-      await startAdminSlackSync();
-      await new Promise((resolve) => setTimeout(resolve, 2600));
+      await triggerAdminSync();
+      await new Promise((resolve) => setTimeout(resolve, 1500));
+      setReloadKey((n) => n + 1);
     } catch (err) {
       if (err?.status === 401) {
         onSessionLost?.();
         return;
       }
+      setSyncError({
+        code: err?.code || 'SERVER_ERROR',
+        message: err?.message || 'Could not start sync.',
+      });
     } finally {
       setSyncBusy(false);
-      setReloadKey((n) => n + 1);
     }
   };
 
   const stoppedCount = extractStoppedRequests(events, maskedTexts).length;
 
+  const visibleSourcesCount =
+    sources.status === 'ok'
+      ? (sources.data?.slack?.channels || []).filter((c) => c?.status !== 'blocked').length +
+        (sources.data?.jira?.configured !== false
+          ? (sources.data?.jira?.projects || []).filter((p) => p?.status !== 'blocked').length
+          : 0)
+      : undefined;
+
   const adminCounts = {
     stopped: stoppedCount || undefined,
     activity: events.length ? groupEventsByRequestId(events).length : undefined,
-    ai: aiCalls.status === 'ok' ? aiCalls.data.length : undefined,
-    flagged: flaggedItems.length || undefined,
-    masked: maskedTexts.length || undefined,
+    ai:
+      aiCalls.status === 'ok'
+        ? (aiCalls.data?.totals?.calls ?? aiCalls.data?.calls?.length ?? undefined)
+        : undefined,
+    flagged: flaggedItems.length + sentItems.length || undefined,
     detector:
       detector.status === 'ok'
         ? detector.data?.status === 'ready'
           ? 'Ready'
           : 'Down'
         : undefined,
-    channels: channelsInfo.status === 'ok' ? channelsInfo.data.length : undefined,
-    people: accounts.status === 'ok' ? accounts.data.length : undefined,
+    channels: visibleSourcesCount || undefined,
+    people: people.status === 'ok' ? people.data.length : undefined,
   };
 
   return (
@@ -616,45 +639,47 @@ export function Security({
           onChange={handleSelectTab}
           counts={adminCounts}
           onRefresh={refreshAll}
-          refreshing={eventsLoading || maskedTextsLoading}
+          refreshing={eventsLoading || maskedTextsLoading || summary.status === 'refreshing'}
         />
 
         <div className="admin-main">
-          {eventsError && <ErrorBox code={eventsErrorCode} message={eventsError} />}
-
-          {!eventsError && activeTab === 'overview' && (
+          {activeTab === 'overview' && (
             <OverviewTab
+              summary={summary}
               events={events}
               eventsLoading={eventsLoading}
+              eventsError={eventsError}
+              eventsErrorCode={eventsErrorCode}
               aiCalls={aiCalls}
               detector={detector}
-              sync={slackSync}
+              sources={sources}
               onOpen={handleSelectTab}
               onOpenRequest={handleOpenRequest}
             />
           )}
 
-          {!eventsError && activeTab === 'stopped' && (
-            <StoppedRequestsTab
-              events={events}
-              maskedTexts={maskedTexts}
-              loading={eventsLoading}
-              onOpenRequest={handleOpenRequest}
-            />
-          )}
+          {activeTab === 'stopped' &&
+            (eventsError ? (
+              <ErrorBox code={eventsErrorCode} message={eventsError} />
+            ) : (
+              <StoppedRequestsTab
+                events={events}
+                maskedTexts={maskedTexts}
+                loading={eventsLoading}
+                onOpenRequest={handleOpenRequest}
+              />
+            ))}
 
-          {!eventsError && activeTab === 'request' && (
+          {activeTab === 'request' && (
             <RequestDetail
               requestId={requestId}
-              events={events}
+              requestResource={requestDetail}
               aiCalls={aiCalls}
-              maskedTexts={maskedTexts}
-              scores={detectorScores}
               onBack={() => handleSelectTab(backSection || 'activity')}
             />
           )}
 
-          {!eventsError && activeTab === 'activity' && (
+          {activeTab === 'activity' && (
             <div className="tab-panel">
               <header className="page-head">
                 <div>
@@ -674,15 +699,16 @@ export function Security({
                 </Button>
               </header>
 
-              {eventsLoading && events.length === 0 && (
+              {eventsError && <ErrorBox code={eventsErrorCode} message={eventsError} />}
+              {!eventsError && eventsLoading && events.length === 0 && (
                 <div className="meta-box empty-state">
                   <Spinner label="Loading security events…" />
                 </div>
               )}
-              {!eventsLoading && events.length === 0 && (
+              {!eventsError && !eventsLoading && events.length === 0 && (
                 <EmptyState icon="clock" text="No security events recorded yet." />
               )}
-              {events.length > 0 && (
+              {!eventsError && events.length > 0 && (
                 <SecurityEventsTable
                   events={events}
                   groupByRequest={groupByRequest}
@@ -696,73 +722,58 @@ export function Security({
             </div>
           )}
 
-          {!eventsError && activeTab === 'masked' && (
-            <div className="tab-panel">
-              <header className="page-head">
-                <div>
-                  <h2>Masked texts</h2>
-                  <p className="page-lead">
-                    Sanitized prompts sent to AI and messages removed as suspicious (newest first)
-                  </p>
-                </div>
-              </header>
-              <p className="section-note">
-                <strong>Sent to AI</strong>: the masked text the AI received, exactly as it saw it.{' '}
-                <strong>Removed as suspicious</strong>: a message removed because it contained
-                hidden instructions; it was never sent to the AI. These texts hold no real key or
-                personal data and are deleted after 7 days.
-              </p>
-              {maskedTextsError && (
-                <ErrorBox code={maskedTextsErrorCode} message={maskedTextsError} />
-              )}
-              {!maskedTextsError && maskedTextsLoading && maskedTexts.length === 0 && (
-                <div className="meta-box empty-state">
-                  <Spinner label="Loading masked texts…" />
-                </div>
-              )}
-              {!maskedTextsError && (!maskedTextsLoading || maskedTexts.length > 0) && (
-                <MaskedTextsTable
-                  items={maskedTexts}
-                  expandedItems={expandedMaskedTexts}
-                  onToggleExpand={(key) =>
-                    setExpandedMaskedTexts((prev) => ({ ...prev, [key]: !prev[key] }))
-                  }
-                />
-              )}
-            </div>
-          )}
-
-          {!eventsError &&
-            activeTab === 'flagged' &&
+          {(activeTab === 'flagged' || activeTab === 'masked') &&
             (flagged.status === 'error' ? (
               <div className="tab-panel">
-                <ResourceState resource={flagged} what="blocked messages" />
+                <ResourceState resource={flagged} what="flagged messages" />
               </div>
             ) : (
               <FlaggedTab
+                key={activeTab}
                 items={flaggedItems}
+                sentItems={sentItems}
                 fallback={flaggedFallback}
                 loading={flagged.status === 'loading' || flagged.status === 'idle'}
                 onOpenRequest={handleOpenRequest}
+                initialFilter={activeTab === 'masked' ? 'sent' : 'all'}
               />
             ))}
 
-          {!eventsError && activeTab === 'ai' && (
+          {activeTab === 'ai' && (
             <AiUsageTab resource={aiCalls} events={events} onOpenRequest={handleOpenRequest} />
           )}
-          {!eventsError && activeTab === 'detector' && (
+
+          {activeTab === 'detector' && (
             <DetectorTab
               detector={detector}
               maskedTexts={maskedTexts}
               onOpenRequest={handleOpenRequest}
             />
           )}
-          {!eventsError && activeTab === 'channels' && <ChannelsTab resource={channelsInfo} />}
-          {!eventsError && activeTab === 'people' && (
-            <PeopleTab accounts={accounts} sessions={sessions} />
+
+          {activeTab === 'channels' && <ChannelsTab sources={sources} />}
+
+          {activeTab === 'people' && (
+            <PeopleTab
+              people={people}
+              sessions={sessions}
+              currentUser={currentUser}
+              reloadKey={reloadKey}
+              onCreateInvite={createAdminInvite}
+              onDeactivate={deactivateAdminPerson}
+              onActivate={activateAdminPerson}
+              onRefresh={refreshAll}
+              onSessionLost={onSessionLost}
+            />
           )}
-          {!eventsError && activeTab === 'sync' && (
-            <SyncTab sync={slackSync} onSync={handleSlackSync} syncBusy={syncBusy} />
+
+          {activeTab === 'sync' && (
+            <SyncTab
+              sources={sources}
+              onSync={handleSync}
+              syncBusy={syncBusy}
+              syncError={syncError}
+            />
           )}
         </div>
       </div>

@@ -1,7 +1,10 @@
 // Explanations for every security state the screen shows: what happened and why.
 // The texts name only kinds and counts, never a masked value (API contract v5).
 
+import { formatRelativeTime } from './format.js';
 import { groupEventsByRequestId } from './security.js';
+
+export { formatRelativeTime };
 
 export const NO_MESSAGES_ANSWER = 'No messages were found for this question.';
 
@@ -197,6 +200,19 @@ const UNEXPECTED_STOP = {
     'The step stopped without a code, which means an unexpected error. The user saw a 500 error. Details are only in the server log, with the request id and the error type.',
 };
 
+export const UNKNOWN_REASON_SENTENCE = 'stopped (unknown reason)';
+
+export function isUnknownReasonCode(code) {
+  return Boolean(code) && !Object.prototype.hasOwnProperty.call(REASONS, code);
+}
+
+function reasonSummaryText(code, decision) {
+  if (isUnknownReasonCode(code)) {
+    return UNKNOWN_REASON_SENTENCE;
+  }
+  return explainReason(code, decision)?.short || '';
+}
+
 /**
  * Explains an audit reason code. Returns `null` when there is nothing to explain
  * (a passed step without a code).
@@ -356,18 +372,69 @@ export const FLAGGED_KINDS = {
 export function normalizeFlagged(items) {
   return (Array.isArray(items) ? items : [])
     .filter((it) => it && FLAGGED_KINDS[it.kind])
+    .map((it, idx) => {
+      const source =
+        it.source === 'jira'
+          ? 'jira'
+          : it.source === 'slack'
+            ? 'slack'
+            : it.source === null && it.kind === 'question_secret'
+              ? null
+              : 'slack';
+      const maskedText =
+        typeof it.masked_text === 'string'
+          ? it.masked_text
+          : typeof it.maskedText === 'string'
+            ? it.maskedText
+            : null;
+      const ruleHit = it.rule_hit === true || it.ruleHit === true;
+      const requestId =
+        typeof it.request_id === 'string'
+          ? it.request_id
+          : typeof it.requestId === 'string'
+            ? it.requestId
+            : null;
+      return {
+        key: `${it.kind}:${requestId || ''}:${it.time || ''}:${idx}`,
+        kind: it.kind,
+        source,
+        channel: typeof it.channel === 'string' ? it.channel : null,
+        author: typeof it.author === 'string' && it.author ? it.author : null,
+        time: typeof it.time === 'string' ? it.time : null,
+        maskedText,
+        kinds: it.kinds && typeof it.kinds === 'object' ? it.kinds : {},
+        score: typeof it.score === 'number' ? it.score : null,
+        ruleHit,
+        requestId,
+      };
+    });
+}
+
+/**
+ * Extracts "Sent to the AI" items from /api/admin/masked-texts for the Flagged messages view.
+ */
+export function sentFromMaskedTexts(maskedTexts) {
+  return (Array.isArray(maskedTexts) ? maskedTexts : [])
+    .filter((it) => it && it.kind === 'sent')
     .map((it, idx) => ({
-      key: `${it.kind}:${it.request_id || ''}:${it.time || ''}:${idx}`,
-      kind: it.kind,
-      source: it.source === 'jira' ? 'jira' : 'slack',
+      key: `sent:${it.request_id || ''}:${it.created_at || ''}:${idx}`,
+      kind: 'sent',
+      source: null,
       channel: typeof it.channel === 'string' ? it.channel : null,
       author: typeof it.author === 'string' && it.author ? it.author : null,
-      time: typeof it.time === 'string' ? it.time : null,
-      maskedText: typeof it.masked_text === 'string' ? it.masked_text : null,
-      kinds: it.kinds && typeof it.kinds === 'object' ? it.kinds : {},
-      score: typeof it.score === 'number' ? it.score : null,
-      ruleHit: it.rule_hit === true,
-      requestId: typeof it.request_id === 'string' ? it.request_id : null,
+      time: typeof it.created_at === 'string' ? it.created_at : typeof it.time === 'string' ? it.time : null,
+      maskedText:
+        typeof it.text === 'string'
+          ? it.text
+          : typeof it.masked_text === 'string'
+            ? it.masked_text
+            : typeof it.maskedText === 'string'
+              ? it.maskedText
+              : null,
+      kinds: {},
+      score: null,
+      ruleHit: false,
+      requestId: typeof it.request_id === 'string' ? it.request_id : typeof it.requestId === 'string' ? it.requestId : null,
     }));
 }
 
@@ -643,6 +710,26 @@ const ERRORS = {
     title: 'Connecting is not set up yet',
     detail: 'Connecting is not set up yet. Tell your admin.',
   },
+  USERNAME_TAKEN: {
+    title: 'Username is already taken',
+    detail: 'An active account with this username already has a password.',
+  },
+  PERSON_INACTIVE: {
+    title: 'Person is inactive',
+    detail: 'This person is inactive. Activate their account first before creating an invite.',
+  },
+  SELF_DEACTIVATE: {
+    title: 'You cannot deactivate yourself',
+    detail: 'Another admin must deactivate this account so you are not locked out.',
+  },
+  SYNC_RUNNING: {
+    title: 'A sync is already running',
+    detail: 'Wait for the current sync to finish, then try again.',
+  },
+  NOT_FOUND: {
+    title: 'Not found',
+    detail: 'The requested item does not exist or is no longer available.',
+  },
 };
 
 /** Explains an error code from the server (contract v5, section 10). */
@@ -696,9 +783,10 @@ export function explainRequest(group) {
 
   if (!isGatewayStep(first.step)) {
     const reason = explainReason(first.reason_code, first.decision);
+    const shortText = reasonSummaryText(first.reason_code, first.decision);
     if (first.step === 'login') {
       return isStoppedDecision(first.decision)
-        ? [`Login attempt stopped: ${reason.short}.`, reason.detail]
+        ? [`Login attempt stopped: ${shortText}.`, reason.detail]
         : [`${who} signed in; a new session was created on the server.`];
     }
     if (first.step === 'logout') {
@@ -707,10 +795,10 @@ export function explainRequest(group) {
     if (first.step === 'slack_sync') {
       const where = first.channel ? ` (#${first.channel})` : '';
       if (isStoppedDecision(first.decision)) {
-        return [`Slack sync error${where}: ${reason.short}.`, reason.detail];
+        return [`Slack sync error${where}: ${shortText}.`, reason.detail];
       }
       return reason
-        ? [`Slack sync finished${where}: ${reason.short}.`, reason.detail]
+        ? [`Slack sync finished${where}: ${shortText}.`, reason.detail]
         : [`Slack sync finished without problems${where}.`];
     }
   }
@@ -724,7 +812,8 @@ export function explainRequest(group) {
 
   if (stoppedEv) {
     const reason = explainReason(stoppedEv.reason_code, stoppedEv.decision);
-    sentences.push(`It stopped at the "${stepFriendly(stoppedEv.step)}" check: ${reason.short}.`);
+    const shortText = reasonSummaryText(stoppedEv.reason_code, stoppedEv.decision);
+    sentences.push(`It stopped at the "${stepFriendly(stoppedEv.step)}" check: ${shortText}.`);
     sentences.push(reason.detail);
   } else {
     const gatewayCount = steps.filter((ev) => isGatewayStep(ev.step)).length;
@@ -977,12 +1066,12 @@ export function requestHeadline(group) {
   const steps = Array.isArray(group.steps) ? group.steps : [];
   const first = steps[0] || group;
   const who = group.person || 'Someone';
-  const reason = explainReason(group.reason_code, group.decision);
+  const reasonText = reasonSummaryText(group.reason_code, group.decision);
   const stopped = isStoppedDecision(group.decision);
 
   if (first.step === 'login') {
     return stopped
-      ? { title: `${who} tried to sign in`, chip: 'Stopped', tone: 'stop', reason: reason?.short || '' }
+      ? { title: `${who} tried to sign in`, chip: 'Stopped', tone: 'stop', reason: reasonText }
       : { title: `${who} signed in`, chip: 'Signed in', tone: 'ok', reason: 'A new session was created' };
   }
   if (first.step === 'logout') {
@@ -991,8 +1080,8 @@ export function requestHeadline(group) {
   if (first.step === 'slack_sync') {
     const where = first.channel ? ` · #${first.channel}` : '';
     return stopped
-      ? { title: `Slack sync${where}`, chip: 'Error', tone: 'stop', reason: reason?.short || '' }
-      : { title: `Slack sync${where}`, chip: 'Done', tone: 'ok', reason: reason?.short || 'Finished without problems' };
+      ? { title: `Slack sync${where}`, chip: 'Error', tone: 'stop', reason: reasonText }
+      : { title: `Slack sync${where}`, chip: 'Done', tone: 'ok', reason: reasonText || 'Finished without problems' };
   }
 
   const title = !group.person
@@ -1001,7 +1090,7 @@ export function requestHeadline(group) {
       ? `${who} asked about #${group.channel}`
       : `${who} asked a question`;
   if (stopped) {
-    return { title, chip: 'Stopped', tone: 'stop', reason: reason?.short || '' };
+    return { title, chip: 'Stopped', tone: 'stop', reason: reasonText };
   }
   if (group.alarm === true) {
     return { title, chip: 'Alarm', tone: 'stop', reason: 'A secret in the question was hidden' };
@@ -1021,6 +1110,19 @@ export function requestHeadline(group) {
     tone: 'ok',
     reason: kinds ? `Hidden: ${kinds}` : 'Nothing had to be hidden',
   };
+}
+
+/**
+ * Turns a single audit event (or grouped request) into a plain-English sentence.
+ * Unknown reason codes always fall back to "stopped (unknown reason)" (K3).
+ */
+export function explainEventSentence(ev) {
+  if (!ev || typeof ev !== 'object') return '';
+  const group = Array.isArray(ev.steps) ? ev : { ...ev, steps: [ev] };
+  const headline = requestHeadline(group);
+  if (!headline) return '';
+  if (!headline.reason) return headline.title;
+  return `${headline.title} — ${headline.reason}`;
 }
 
 // ---- Admin: AI usage, channels, people, system ---------------------------------------------
@@ -1081,17 +1183,25 @@ export function sessionTimeLeft(expiresAt, now = Date.now()) {
 /** Detector status and measurement in plain numbers (counts only, never test items). */
 export function detectorSummary(detector) {
   const ready = detector?.status === 'ready';
-  const m = detector?.measurement;
+  const threshold = typeof detector?.threshold === 'number' ? detector.threshold : 0.5;
+  const m = detector?.last_measurement || detector?.measurement;
   let measurement = null;
   if (m && Number(m.total) > 0) {
-    const caught = toCount(m.true_positives);
-    const missed = toCount(m.false_negatives);
-    const falseAlarms = toCount(m.false_positives);
-    const injections = caught + missed;
-    const normal = Math.max(0, toCount(m.total) - injections);
+    const total = toCount(m.total);
+    const hasV6 =
+      m.injections !== undefined ||
+      m.caught !== undefined ||
+      m.normal_count !== undefined ||
+      m.false_alarms !== undefined;
+    const caught = hasV6 ? toCount(m.caught) : toCount(m.true_positives);
+    const injections = hasV6 ? toCount(m.injections) : caught + toCount(m.false_negatives);
+    const missed = Math.max(0, injections - caught);
+    const normal = hasV6 ? toCount(m.normal_count) : Math.max(0, total - injections);
+    const falseAlarms = hasV6 ? toCount(m.false_alarms) : toCount(m.false_positives);
     measurement = {
       measuredAt: m.measured_at,
-      total: toCount(m.total),
+      threshold: typeof m.threshold === 'number' ? m.threshold : threshold,
+      total,
       injections,
       caught,
       missed,
@@ -1103,10 +1213,69 @@ export function detectorSummary(detector) {
   }
   return {
     ready,
+    threshold,
     label: ready ? 'Ready and checking messages' : 'Not working: no message is sent to the AI',
     tone: ready ? 'ok' : 'stop',
     measurement,
   };
+}
+
+/** True when a target string looks like an uppercase Jira project key (e.g. DEV, OPS2). */
+export function isJiraTargetKey(target) {
+  return typeof target === 'string' && /^[A-Z][A-Z0-9]{1,9}$/.test(target);
+}
+
+/** Formats a Slack channel (#name) or Jira project key (KEY) for display. */
+export function formatTargetLabel(target, source = null) {
+  if (!target || typeof target !== 'string') return '';
+  if (source === 'jira' || (!source && isJiraTargetKey(target))) return target;
+  return target.startsWith('#') ? target : `#${target}`;
+}
+
+/** Normalizes GET /api/admin/ai-calls responses (v6 `{ totals, calls }` or legacy array). */
+export function normalizeAiCallsData(raw) {
+  if (Array.isArray(raw)) {
+    return { calls: raw, totals: null };
+  }
+  const calls = Array.isArray(raw?.calls) ? raw.calls : [];
+  const totals = raw?.totals && typeof raw.totals === 'object' ? raw.totals : null;
+  return { calls, totals };
+}
+
+/**
+ * Security (K7): returns member names ONLY for channels/projects with `status === 'allowed'`.
+ * Excluded and blocked items always return `[]`, even if member names were present in the payload.
+ */
+export function safeAllowedMemberNames(entry) {
+  if (!entry || entry.status !== 'allowed') return [];
+  if (Array.isArray(entry.member_names)) {
+    return entry.member_names.filter((n) => typeof n === 'string' && n.trim().length > 0);
+  }
+  if (Array.isArray(entry.members)) {
+    return entry.members
+      .map((m) => (typeof m === 'string' ? m : m?.name))
+      .filter((n) => typeof n === 'string' && n.trim().length > 0);
+  }
+  return [];
+}
+
+/** True when a v6 sync run row indicates a sync is still in progress. */
+export function isSyncRunActive(run) {
+  return Boolean(run && (run.finished_at === null || run.result === null));
+}
+
+/** Plain summary sentence for one Slack or Jira sync run (e.g. "3 channels synced, 1 failed"). */
+export function formatSyncRunSummary(run, unitSingular, unitPlural) {
+  if (!run) return 'No sync has run yet.';
+  if (isSyncRunActive(run)) return 'Syncing…';
+  if (run.result === 'skipped') return 'Sync skipped.';
+  const ok = toCount(run.ok_count);
+  const failed = toCount(run.failed_count);
+  if (run.result === 'error' && ok === 0 && failed === 0) {
+    return 'Sync failed.';
+  }
+  const base = `${ok} ${ok === 1 ? unitSingular : unitPlural} synced`;
+  return failed > 0 ? `${base}, ${failed} failed` : base;
 }
 
 /** Icon name (src/Icon.jsx) for each gateway step. */
@@ -1138,7 +1307,7 @@ export function findRequestGroup(events, requestId) {
   return groupEventsByRequestId(events).find((g) => g.request_id === requestId) || null;
 }
 
-/** AI calls with who asked, which channel, and each call's share of all tokens. */
+/** AI calls with who asked, which channel/project targets, and each call's share of all tokens. */
 export function aiCallsWithContext(calls, events) {
   const list = Array.isArray(calls) ? calls : [];
   const groups = new Map(
@@ -1150,10 +1319,17 @@ export function aiCallsWithContext(calls, events) {
   return list.map((call) => {
     const group = groups.get(call.request_id);
     const tokens = toCount(call.input_tokens) + toCount(call.output_tokens);
+    const targets =
+      Array.isArray(call.targets) && call.targets.length > 0
+        ? call.targets.filter((t) => typeof t === 'string' && t.trim().length > 0)
+        : group?.channel
+          ? [group.channel]
+          : [];
     return {
       ...call,
-      person: group?.person ?? null,
-      channel: group?.channel ?? null,
+      person: call.username ?? group?.person ?? null,
+      targets,
+      channel: group?.channel ?? targets[0] ?? null,
       tokens,
       share: total ? tokens / total : 0,
       hasRequest: Boolean(group),
@@ -1175,7 +1351,7 @@ export function stoppedByStep(events) {
 
 /** Plain verdict for one message the detector checked (score only, never its text). */
 export function detectorVerdict(item) {
-  if (item?.suspicious) {
+  if (item?.removed || item?.suspicious) {
     return item.rule_hit
       ? { label: 'Removed · matched a rule', tone: 'stop' }
       : { label: 'Removed', tone: 'stop' };
@@ -1263,8 +1439,8 @@ export function describeMiniStepsStatus(groupOrSteps) {
             ? 'Did not run'
             : 'No record';
     if (item.state === 'stopped' && ev) {
-      const r = explainReason(ev.reason_code, ev.decision);
-      detail = r ? `Stopped: ${r.short}` : 'Stopped';
+      const shortText = reasonSummaryText(ev.reason_code, ev.decision);
+      detail = shortText ? `Stopped: ${shortText}` : 'Stopped';
     } else if (item.state === 'passed' && ev) {
       if (item.step === 'sanitization') {
         if (ev.alarm === true) {
@@ -1296,7 +1472,7 @@ export function describeMiniStepsStatus(groupOrSteps) {
   if (stoppedItem) {
     const ev = stoppedItem.event || {};
     const code = ev.reason_code || group?.reason_code || null;
-    const reason = explainReason(code, ev.decision || group?.decision || 'stopped');
+    const reasonText = reasonSummaryText(code, ev.decision || group?.decision || 'stopped');
     const stepName = stepFriendly(stoppedItem.step);
     let summary;
     if (code === 'NOT_CHANNEL_MEMBER') {
@@ -1308,13 +1484,13 @@ export function describeMiniStepsStatus(groupOrSteps) {
         ? `Stopped: ${whereText} is not open to the assistant. The AI was not called.`
         : 'Stopped: Requested channel is not open to the assistant. The AI was not called.';
     } else if (code === 'NO_SLACK_ACCOUNT' || code === 'NO_JIRA_ACCOUNT') {
-      summary = `Stopped: ${reason?.short || 'No linked account'}. The AI was not called.`;
+      summary = `Stopped: ${reasonText || 'No linked account'}. The AI was not called.`;
     } else if (code === 'UNAUTHENTICATED') {
       summary = 'Stopped: Request had no active session. The AI was not called.';
     } else if (code === 'SECURITY_CHECK_UNAVAILABLE') {
       summary = 'Stopped: Hidden instruction detector was unavailable (fail-closed). The AI was not called.';
     } else {
-      summary = `Stopped at "${stepName}": ${reason?.short || 'Blocked by safety check'}. The AI was not called.`;
+      summary = `Stopped at "${stepName}": ${reasonText || 'Blocked by safety check'}. The AI was not called.`;
     }
     return {
       tone: 'stop',
@@ -1451,6 +1627,7 @@ export function extractStoppedRequests(events, maskedTexts = []) {
     const isGateway = steps.some((ev) => isGatewayStep(ev?.step));
     const reasonCode = group.reason_code || stoppedEv.reason_code || null;
     const reason = explainReason(reasonCode, group.decision);
+    const reasonShortText = reasonSummaryText(reasonCode, group.decision);
     const category = classifyStoppedCategory(stepKey, reasonCode);
     const who = group.person || 'Anonymous';
     const target = group.channel ? `#${group.channel}` : null;
@@ -1484,7 +1661,7 @@ export function extractStoppedRequests(events, maskedTexts = []) {
       step: stepKey,
       stepLabel: stepFriendly(stepKey),
       reasonCode,
-      reasonShort: reason?.short || 'Blocked by a safety check',
+      reasonShort: reasonShortText || 'Blocked by a safety check',
       reasonDetail: reason?.detail || '',
       attemptedAction,
       aiCalled: steps.some((ev) => ev?.step === 'ask_ai' && ev?.decision === 'passed'),
