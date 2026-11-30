@@ -2351,8 +2351,9 @@ a {
 .person-row,
 .session-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px 12px;
   padding: 12px 16px;
   border-radius: var(--radius-card);
   background-color: var(--paper);
@@ -2368,13 +2369,14 @@ a {
 .person-main {
   display: flex;
   flex-direction: column;
-  min-width: 0;
-  flex: 1;
+  min-width: 130px;
+  flex: 1 1 150px;
 }
 
 .person-name {
   font-weight: 700;
   color: var(--ink);
+  overflow-wrap: anywhere;
 }
 
 .person-user {
@@ -2385,7 +2387,7 @@ a {
 .person-chips {
   display: flex;
   flex-wrap: wrap;
-  justify-content: flex-end;
+  justify-content: flex-start;
   gap: 6px;
 }
 
@@ -4670,5 +4672,166 @@ button.tile-interactive.tile-warn.tile-selected {
 
   .target-picker-item {
     border-radius: var(--radius-lg);
+  }
+}
+
+/* ---- S5-07 Security screens: modals, invite link, blocked summary, sources, recent scores -- */
+
+.source-section {
+  display: grid;
+  gap: 16px;
+}
+
+.blocked-summary-card {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 18px;
+  border-radius: var(--radius-card);
+  background-color: var(--stop-soft);
+  color: var(--stop-text);
+}
+
+.blocked-summary-icon {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  background-color: var(--paper);
+  color: var(--stop-text);
+  box-shadow: var(--ring);
+}
+
+.blocked-summary-body {
+  display: grid;
+  gap: 2px;
+  font-size: 14px;
+  line-height: 1.45;
+}
+
+.blocked-summary-body strong {
+  font-size: 15px;
+  color: var(--stop-text);
+}
+
+.person-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.person-self-tag {
+  padding: 4px 10px;
+  border-radius: var(--radius-full);
+  background-color: var(--fog);
+  color: var(--muted);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.session-handle {
+  font-weight: 500;
+  color: var(--muted);
+  font-size: 13px;
+}
+
+.score-row-recent {
+  grid-template-columns: minmax(140px, auto) 190px minmax(140px, 1fr) auto;
+}
+
+.score-target {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.score-bar-cell {
+  min-width: 0;
+}
+
+.score-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 12px;
+  justify-self: end;
+}
+
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  display: grid;
+  place-items: center;
+  padding: 20px;
+  background-color: var(--backdrop);
+}
+
+.modal-dialog {
+  width: 100%;
+  max-width: 500px;
+  border-radius: var(--radius-panel);
+  background-color: var(--paper);
+  box-shadow: var(--ring), var(--shadow-xl);
+  padding: 26px;
+  display: grid;
+  gap: 16px;
+  animation: fade-up 0.2s var(--ease) both;
+}
+
+.modal-head h3 {
+  font-size: 22px;
+}
+
+.modal-body {
+  display: grid;
+  gap: 14px;
+}
+
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin-top: 6px;
+}
+
+.invite-link-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.invite-link-box .text-input {
+  min-width: 0;
+  font-size: 13px;
+}
+
+.invite-copied-note {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ok-text);
+}
+
+@media (max-width: 720px) {
+  .score-row-recent {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .score-bar-cell {
+    grid-column: 1 / -1;
+  }
+
+  .invite-link-box {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .person-actions {
+    margin-left: 0;
   }
 }

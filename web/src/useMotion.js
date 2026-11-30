@@ -37,7 +37,10 @@ export function useCountUp(target, duration = 900) {
  * Loads one admin resource. `key` changes (refresh, page opened) start a new load.
  * status: 'idle' | 'loading' | 'refreshing' | 'ok' | 'unavailable' (endpoint not in the server yet) | 'error'
  */
-export function useAdminResource(loader, { enabled, reloadKey, onUnauthorized }) {
+export function useAdminResource(
+  loader,
+  { enabled, reloadKey, onUnauthorized, resetOnKeyChange = false },
+) {
   const loaderRef = useRef(loader);
   const unauthorizedRef = useRef(onUnauthorized);
   useEffect(() => {
@@ -76,7 +79,10 @@ export function useAdminResource(loader, { enabled, reloadKey, onUnauthorized })
 
   if (key === null) return { status: 'idle', data: null, error: null };
   if (result.key !== key) {
-    return { status: result.data ? 'refreshing' : 'loading', data: result.data, error: null };
+    if (resetOnKeyChange || !result.data) {
+      return { status: 'loading', data: null, error: null };
+    }
+    return { status: 'refreshing', data: result.data, error: null };
   }
   return result;
 }

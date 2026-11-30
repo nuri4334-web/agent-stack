@@ -7,19 +7,18 @@ const DEFAULT_SECTIONS = [
     items: [
       { id: 'overview', label: 'Overview', icon: 'shield' },
       { id: 'stopped', label: 'Stopped requests', icon: 'x' },
-      { id: 'flagged', label: 'Blocked messages', icon: 'alert' },
       { id: 'activity', label: 'Activity log', icon: 'clock' },
       { id: 'ai', label: 'AI calls & tokens', icon: 'sparkle' },
-      { id: 'masked', label: 'Masked texts', icon: 'eyeOff' },
+      { id: 'flagged', label: 'Flagged messages', icon: 'alert' },
       { id: 'detector', label: 'Detector', icon: 'radar' },
     ],
   },
   {
     title: 'Access',
     items: [
-      { id: 'channels', label: 'Channels & members', icon: 'hash' },
+      { id: 'channels', label: 'Channels & projects', icon: 'hash' },
       { id: 'people', label: 'People & sessions', icon: 'users' },
-      { id: 'sync', label: 'Slack sync', icon: 'slack' },
+      { id: 'sync', label: 'Sync', icon: 'refresh' },
     ],
   },
 ];
@@ -50,7 +49,10 @@ export function SideNav({
           {section.title && <span className="sidebar-title">{section.title}</span>}
           <ul>
             {(section.items || []).map((item) => {
-              const isActive = active === item.id || (active === 'request' && item.id === 'activity');
+              const isActive =
+                active === item.id ||
+                (active === 'request' && item.id === 'activity') ||
+                (active === 'masked' && item.id === 'flagged');
               const count = counts[item.id] ?? item.count;
               return (
                 <li key={item.id}>
