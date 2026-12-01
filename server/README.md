@@ -436,6 +436,45 @@ so it can later be proven what the AI saw. The real values (the Vault mapping) a
 nothing goes to the AI (no access, no messages). If the row cannot be written, the question stops with 500
 `SERVER_ERROR` and the AI is not called, like the audit events. Details: `docs/data-model.md` (section 10).
 
+## Demo 3 setup (Sprint 5: Slack + Jira, invites, connect)
+
+For the Demo 3 rehearsal (S5-12) on a single computer. Run the commands inside `server/`, in a **new** terminal
+(a variable set in an old terminal wins over `.env`).
+
+1. **Code and libraries.** `git pull` on `main`, then `.venv\Scripts\python -m pip install -r requirements.txt` and,
+   inside `web/`, `npm ci`.
+2. **Detector.** `.venv\Scripts\python -m app.filters.detector_check` must print `detector ready`. Without it every
+   question that reads messages stops with `503 SECURITY_CHECK_UNAVAILABLE` (fail-closed, on purpose). Setup:
+   "Injection detector (optional)" above.
+3. **`.env` (repo root).** Everything of "Demo 1 setup" step 1, plus (values never written here or shown):
+
+   | Setting | What it must be |
+   |---|---|
+   | `PUBLIC_BASE_URL` | `http://localhost:5173` |
+   | `SLACK_CLIENT_ID`, `SLACK_CLIENT_SECRET`, `SLACK_TEAM_ID` | From the Slack app ("Connect Slack" above). Empty: the button answers `CONNECT_NOT_CONFIGURED`. |
+   | `SLACK_BOT_TOKEN` | Needed for the real sync and for automatic sync. |
+   | `JIRA_BASE_URL`, `JIRA_EMAIL`, `JIRA_API_TOKEN` | The Jira site and its read account. Empty: Jira sync is skipped and the admin page says Jira is not connected. |
+   | `ALLOWED_JIRA_PROJECTS` | The **real** ids of the demo projects (not `10001`, which is only the seed's id). |
+   | `ATLASSIAN_CLIENT_ID`, `ATLASSIAN_CLIENT_SECRET` | From the Atlassian app ("Connect Jira" above). |
+   | `SYNC_INTERVAL_MINUTES` | `5` (step 7 of the rehearsal waits for it; "Sync now" is faster). |
+
+4. **Database (schema 9).** An older database does not start. Stop the server first, then:
+
+   ```powershell
+   if (Test-Path .\agentstack.db) { Remove-Item .\agentstack.db }
+   .venv\Scripts\python -m app.slack_connector.sync          # or: .venv\Scripts\python -m app.slack_connector.seed load
+   .venv\Scripts\python -m app.jira_connector.sync           # or: .venv\Scripts\python -m app.jira_connector.seed load
+   .venv\Scripts\python -m app.accounts create --username admin --name "Admin" --role admin
+   .venv\Scripts\python -m app.database.check_db
+   ```
+
+   Only the admin is created by command; the other people come with an invite link (People & sessions → Invite person).
+   `check_db` must end with `0 raw secrets.`; it checks Slack messages and Jira items.
+   If "Connect Slack" or "Connect Jira" cannot be used on the day, link by command instead ("Accounts", `link-slack`,
+   `link-jira`).
+5. **Server and screen.** One server process (`.venv\Scripts\python -m uvicorn app.main:app`, no `--reload`, no
+   `--workers`) and `npm run dev` inside `web/`. Open `http://localhost:5173`, not `127.0.0.1`.
+
 ## Demo 1 setup
 
 For a demo on a single computer, in this order. Run the commands inside `server/`.
