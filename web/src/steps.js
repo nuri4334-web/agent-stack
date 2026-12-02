@@ -3,6 +3,65 @@
 
 import { GATEWAY_STEPS, NO_MESSAGES_ANSWER, stepFriendly } from './explain.js';
 
+/** Highest step index reached while waiting for `/api/ask` (`ask_ai`). */
+export const MAX_WAITING_STEP_INDEX = 4;
+
+/**
+ * Sequential waiting stages shown while `/api/ask` is in flight.
+ * Stops at `ask_ai` (index 4); `response_check` (5) and `presentation` (6) only run after the AI answers.
+ */
+export const WAITING_STEP_STAGES = [
+  {
+    step: 'identity',
+    delayMs: 0,
+    message: 'Verifying your identity…',
+  },
+  {
+    step: 'authorization',
+    delayMs: 180,
+    message: 'Checking channel and project access…',
+  },
+  {
+    step: 'data_selection',
+    delayMs: 360,
+    message: 'Finding matching messages…',
+  },
+  {
+    step: 'sanitization',
+    delayMs: 560,
+    message: 'Hiding secrets and checking for hidden instructions…',
+  },
+  {
+    step: 'ask_ai',
+    delayMs: 820,
+    message: 'Asking the AI with sanitized text…',
+  },
+];
+
+/** Clamps a waiting step index into `[0, MAX_WAITING_STEP_INDEX]` as an integer. */
+export function clampWaitingStepIndex(index) {
+  if (typeof index !== 'number' || !Number.isFinite(index)) {
+    return 0;
+  }
+  const floored = Math.floor(index);
+  if (floored <= 0) return 0;
+  if (floored >= MAX_WAITING_STEP_INDEX) return MAX_WAITING_STEP_INDEX;
+  return floored;
+}
+
+/** Returns `'done' | 'active' | 'pending'` for a gateway step index while waiting. */
+export function getWaitingStepState(stepIndex, activeIndex) {
+  const clamped = clampWaitingStepIndex(activeIndex);
+  if (stepIndex < clamped) return 'done';
+  if (stepIndex === clamped) return 'active';
+  return 'pending';
+}
+
+/** Returns the plain-English waiting status message for the given step index. */
+export function getWaitingStepMessage(activeIndex) {
+  return WAITING_STEP_STAGES[clampWaitingStepIndex(activeIndex)].message;
+}
+
 function didCallAi(res, sources) {
   if (!res || res.status !== 'ok') return false;
   if (sources.length > 0) return true;

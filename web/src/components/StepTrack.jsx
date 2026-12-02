@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import Icon from '../Icon';
 import {
   GATEWAY_STEPS,
@@ -6,7 +7,13 @@ import {
   stepFriendly,
   stepPlain,
 } from '../explain';
-import { stepsFromResponse } from '../steps';
+import {
+  WAITING_STEP_STAGES,
+  clampWaitingStepIndex,
+  getWaitingStepMessage,
+  getWaitingStepState,
+  stepsFromResponse,
+} from '../steps';
 
 const STATE_LABELS = {
   passed: 'passed',
@@ -71,34 +78,75 @@ function resolveItems({ steps, answerData, error }) {
   }));
 }
 
+function WaitingTrack({ activeStepIndex, className = '' }) {
+  const [autoIndex, setAutoIndex] = useState(0);
+  const isControlled = activeStepIndex !== undefined;
+
+  useEffect(() => {
+    if (isControlled) return undefined;
+    const timers = [];
+    WAITING_STEP_STAGES.forEach((stage, idx) => {
+      if (stage.delayMs > 0) {
+        timers.push(
+          setTimeout(() => {
+            setAutoIndex(idx);
+          }, stage.delayMs),
+        );
+      }
+    });
+    return () => {
+      timers.forEach((id) => clearTimeout(id));
+    };
+  }, [isControlled]);
+
+  const clampedActive = clampWaitingStepIndex(isControlled ? activeStepIndex : autoIndex);
+
+  return (
+    <div className={['journey-waiting', className].filter(Boolean).join(' ')} role="status">
+      <ol
+        className="journey journey-running"
+        style={{ '--progress': clampedActive / 6 }}
+        aria-hidden="true"
+      >
+        {GATEWAY_STEPS.map((step, idx) => {
+          const state = getWaitingStepState(idx, clampedActive);
+          return (
+            <li
+              key={step}
+              className={`journey-step journey-waiting-${state}`}
+              data-state={state}
+              aria-current={state === 'active' ? 'step' : undefined}
+              style={{ '--i': idx }}
+            >
+              <span className="journey-icon">
+                <Icon name={STEP_ICONS[step]} size={18} />
+              </span>
+              <span className="journey-label">{stepFriendly(step)}</span>
+            </li>
+          );
+        })}
+      </ol>
+      <p className="waiting-text">
+        Step {clampedActive + 1} of {GATEWAY_STEPS.length} · {stepFriendly(GATEWAY_STEPS[clampedActive])}{' '}
+        <span>{getWaitingStepMessage(clampedActive)}</span>
+      </p>
+    </div>
+  );
+}
+
 /** Seven-step gateway track: passed, stopped, warning, or did not run (plus waiting state). */
 export function StepTrack({
   steps,
   answerData,
   error = null,
   waiting = false,
+  activeStepIndex,
   variant = 'journey',
   ariaLabel,
   className = '',
 }) {
   if (waiting) {
-    return (
-      <div className={['journey-waiting', className].filter(Boolean).join(' ')} role="status">
-        <ol className="journey journey-running" aria-hidden="true">
-          {GATEWAY_STEPS.map((step, idx) => (
-            <li key={step} className="journey-step" style={{ '--i': idx }}>
-              <span className="journey-icon">
-                <Icon name={STEP_ICONS[step]} size={18} />
-              </span>
-              <span className="journey-label">{stepFriendly(step)}</span>
-            </li>
-          ))}
-        </ol>
-        <p className="waiting-text">
-          Typing… <span>your question is going through 7 safety checks first.</span>
-        </p>
-      </div>
-    );
+    return <WaitingTrack activeStepIndex={activeStepIndex} className={className} />;
   }
 
   const items = resolveItems({ steps, answerData, error });

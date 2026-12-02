@@ -88,9 +88,9 @@ export function SafetyJourney({ answerData }) {
   return <StepTrack answerData={answerData} variant="journey" />;
 }
 
-/** Waiting state: the same seven steps with a moving highlight. */
-export function SafetyJourneyWaiting() {
-  return <StepTrack waiting />;
+/** Waiting state: the seven steps advancing sequentially up to Asking the AI. */
+export function SafetyJourneyWaiting(props) {
+  return <StepTrack waiting {...props} />;
 }
 
 /** What each check did, in plain words. */

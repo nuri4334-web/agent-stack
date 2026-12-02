@@ -228,19 +228,6 @@ a {
   }
 }
 
-@keyframes scan {
-  0%,
-  18%,
-  100% {
-    background-color: var(--fog);
-    color: var(--muted);
-  }
-  6% {
-    background-color: var(--lime);
-    color: var(--on-lime);
-  }
-}
-
 @keyframes slide {
   from {
     transform: translateX(-100%);
@@ -1328,7 +1315,7 @@ a {
   font-weight: 500;
 }
 
-/* Waiting: a highlight walks along the steps */
+/* Waiting: sequential step progress up to Asking the AI */
 .journey-waiting {
   margin-top: 18px;
   padding: 18px 16px;
@@ -1338,7 +1325,8 @@ a {
 }
 
 .journey-running::after {
-  display: none;
+  animation: none;
+  transition: width 0.28s var(--ease);
 }
 
 .journey-running .journey-step {
@@ -1348,8 +1336,41 @@ a {
 .journey-running .journey-icon {
   background-color: var(--fog);
   color: var(--muted);
-  animation: scan 2.1s linear infinite;
-  animation-delay: calc(var(--i) * 0.3s);
+  box-shadow: 0 0 0 4px var(--canvas);
+  animation: none;
+  transition: background-color 0.24s var(--ease), color 0.24s var(--ease);
+}
+
+.journey-waiting-done .journey-icon {
+  background-color: var(--lime);
+  color: var(--on-lime);
+  animation: none;
+}
+
+.journey-waiting-done .journey-label {
+  color: var(--ink);
+}
+
+.journey-waiting-active .journey-icon {
+  background-color: var(--lime);
+  color: var(--on-lime);
+  animation: pulse-ok 1.4s ease-out infinite;
+}
+
+.journey-waiting-active .journey-label {
+  color: var(--forest);
+  font-weight: 700;
+}
+
+.journey-waiting-pending .journey-icon {
+  background-color: var(--fog);
+  color: var(--muted);
+  animation: none;
+}
+
+.journey-waiting-pending .journey-label {
+  color: var(--muted);
+  font-weight: 500;
 }
 
 .waiting-text {
@@ -1360,6 +1381,8 @@ a {
 }
 
 .waiting-text span {
+  display: block;
+  margin-top: 2px;
   font-weight: 400;
   color: var(--muted);
 }
