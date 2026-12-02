@@ -379,7 +379,7 @@ def ask_ai(c: RequestContext) -> None:
     ]
     data_block = "\n".join(message_lines) if message_lines else "(No messages)"
     data_text = f"User question: {c.question_for_ai}\n\nRelevant messages:\n{data_block}"
-    _write_masked_text(c, data_text)
+    _write_masked_text(c, _stored_text(c, data_text, data_block))
 
     start = time.perf_counter()
     try:
@@ -406,6 +406,23 @@ def ask_ai(c: RequestContext) -> None:
     c.model_used = response.model
     c.input_tokens = response.input_tokens
     c.output_tokens = response.output_tokens
+
+
+# S5-14 (decision S5-K19): the question of a normal request is not stored; only a risky request keeps it.
+NOT_STORED_MARK = "[NOT STORED]"
+
+
+def _is_risky(c: RequestContext) -> bool:
+    """Risky = the detector removed a message or a secret was found in the question. The question text is not read."""
+    return c.security.suspicious > 0 or bool(c.security.alarm)
+
+
+def _stored_text(c: RequestContext, data_text: str, data_block: str) -> str:
+    """The text written to masked_texts: the AI's data text for a risky request, else the same text with the question
+    replaced by the mark (the message block stays the same, as proof of what the AI saw)."""
+    if _is_risky(c):
+        return data_text
+    return f"User question: {NOT_STORED_MARK}\n\nRelevant messages:\n{data_block}"
 
 
 def _write_masked_text(c: RequestContext, masked_text: str) -> None:
