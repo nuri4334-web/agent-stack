@@ -14,7 +14,7 @@ from app.filters.normalize import normalize
 
 class FakeClassifier:
     def predict(self, text):
-        return [0.9 if text.startswith("flag") else 0.1]
+        return [0.9995 if text.startswith("flag") else 0.1]
 
 
 @pytest.fixture(autouse=True)
@@ -138,7 +138,7 @@ def test_s4_06_k1_k4_counts_ids_and_never_text(monkeypatch, capsys, tmp_path):
     }
     assert err == ""
     assert all(row["text"] not in out + err for row in rows)
-    assert injection.THRESHOLD == 0.5
+    assert injection.THRESHOLD == 0.99909
 
 
 def test_s4_06_k2_unavailable_has_no_counts(monkeypatch, capsys, tmp_path):
