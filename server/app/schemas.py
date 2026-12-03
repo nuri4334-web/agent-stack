@@ -53,14 +53,17 @@ class SourceMessage(BaseModel):
 class RemovedMessage(BaseModel):
     """A selected message removed before the AI as a hidden instruction (S4-02), told to the asking person.
 
-    Only where and from whom: never the text, never the message id. The person passed the channel/project check, so
-    they can read the message in Slack/Jira themselves.
+    Where, from whom and its text (S5-17), never the message id. The person passed the channel/project check, so they
+    may read the message; showing the text means an innocent message the detector got wrong is not missed. The text
+    is the stored text with secrets masked once more (mask_secrets), names real, at most 1000 characters + "…". It is
+    never sent to the AI and never written to the audit log.
     """
 
     source: Literal["slack", "jira"] = "slack"
     channel: str  # the Slack channel name or the Jira project key
     author: str  # the real display name, like the author of a source
     time: str  # ISO 8601 in UTC
+    text: str  # the stored text, secrets masked, at most 1000 characters + "…" (S5-17)
 
 
 class SecuritySummary(BaseModel):

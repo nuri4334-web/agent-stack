@@ -270,6 +270,8 @@ def _select_jira(c: RequestContext, slack_messages: list[SourceMessage]) -> None
 # message is checked as stored in the database, and a suspicious one is removed: it is not sent, not in sources, and its
 # counts do not count. The question itself is never checked. The removed messages are written to suspicious_messages
 # (masked), and the one counter `removed` gives the screen, the event and the table the same number.
+# The asking person gets each removed message's where, from whom and text (S5-17: secrets masked, names real, at most
+# 1000 characters + "…") in removed_messages; that text never goes to the AI or the audit log.
 # Runs only after authorization and data selection passed, so an unauthorized request masks and checks nothing.
 # Everything is computed first and written to the context at the end: an error leaves no half result.
 def sanitization(c: RequestContext) -> None:
@@ -283,6 +285,7 @@ def sanitization(c: RequestContext) -> None:
 
     kept: list[tuple[SourceMessage, dict[str, int]]] = []
     removed: list[tuple[SourceMessage, str]] = []  # (masked message, the real author name: admin only, S5-01)
+    removed_texts: list[str] = []  # the asking person's view of each removed message: secrets masked, names real (S5-17)
     scores: list[ScoreRow] = []  # one per checked message, numbers only (S5-13)
     for message in c.selected_messages:
         text_secrets = mask_secrets(message.text)
@@ -305,6 +308,7 @@ def sanitization(c: RequestContext) -> None:
         ))
         if suspicious:
             removed.append((masked_message, message.author))
+            removed_texts.append(_held_back_text(text_secrets.text))
         else:
             kept.append((masked_message, counts))
 
@@ -319,13 +323,27 @@ def sanitization(c: RequestContext) -> None:
     c.security.alarm = question_secrets.alarm  # only a secret in the question itself gives an alarm
     c.security.suspicious = len(removed)
     c.removed_messages = [
-        RemovedMessage(source=message.source, channel=message.channel, author=author, time=message.time)
-        for message, author in removed
+        RemovedMessage(source=message.source, channel=message.channel, author=author, time=message.time, text=text)
+        for (message, author), text in zip(removed, removed_texts, strict=True)
     ]
     if not c.selected_messages:
         # Every selected message was removed: nothing is left for the AI (API contract 8: "No messages were found").
         c.reason_code = "NO_MESSAGES"
         c.stopped = True
+
+
+HELD_BACK_TEXT_LIMIT = 1000  # characters of a removed message's text shown to the asking person (S5-17)
+
+
+def _held_back_text(text: str) -> str:
+    """The text of a removed message as the asking person sees it: at most 1000 characters, then "…" (S5-17).
+
+    The caller has already masked secrets (mask_secrets) on the stored text. Only the response carries it: never the
+    AI, the audit log or a log line.
+    """
+    if len(text) > HELD_BACK_TEXT_LIMIT:
+        return text[:HELD_BACK_TEXT_LIMIT] + "…"
+    return text
 
 
 def _write_suspicious_messages(c: RequestContext, removed: list[tuple[SourceMessage, str]]) -> None:
