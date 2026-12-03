@@ -327,8 +327,10 @@ export function suspiciousExplanation(allRemoved = false) {
 }
 
 /**
- * The removed (suspicious) messages of an answer, for the person who asked: only where and from whom.
- * Reads only source, channel, author and time; anything else (a text, an id) is dropped even if a server sent it.
+ * The removed (suspicious) messages of an answer, for the person who asked: where, from whom and (S5-17) the text,
+ * so an innocent message the detector got wrong is not missed. Reads only source, channel, author, time and text
+ * (not a string → ''); anything else (an id, an unknown field) is dropped even if a server sent it.
+ * The screen shows the text as plain text only: never as a link or HTML.
  */
 export function removedMessagesOf(answerData) {
   const list = Array.isArray(answerData?.removed_messages) ? answerData.removed_messages : [];
@@ -340,7 +342,20 @@ export function removedMessagesOf(answerData) {
       channel: m.channel,
       author: m.author,
       time: typeof m.time === 'string' ? m.time : null,
+      text: typeof m.text === 'string' ? m.text : '',
     }));
+}
+
+/**
+ * The screen's own note under the answer when messages were held back (S5-17); '' when none.
+ * Written by the screen, never by the AI: a tricked AI cannot remove it.
+ */
+export function heldBackNote(count) {
+  const n = Math.floor(Number(count));
+  if (!Number.isFinite(n) || n <= 0) return '';
+  return n === 1
+    ? '1 message was held back by the security check and is not in this answer. Please review it below.'
+    : `${n} messages were held back by the security check and are not in this answer. Please review them below.`;
 }
 
 /** The three kinds of blocked messages an admin sees (API contract v6, GET /api/admin/flagged). */
@@ -466,8 +481,7 @@ export function countFlagged(items) {
   return counts;
 }
 
-export const REMOVED_LIST_NOTE =
-  'Who wrote them and when. Their text is not shown here on purpose; you can read them in Slack or Jira.';
+export const REMOVED_LIST_NOTE = 'Do not open links in these messages.';
 
 function toCount(value) {
   const num = Math.floor(Number(value));

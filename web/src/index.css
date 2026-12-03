@@ -712,7 +712,7 @@ a {
   color: var(--warn-text);
 }
 
-/* Removed messages told to the asking person: who and when, never the text */
+/* Removed messages told to the asking person: who, where, when and (S5-17) the text as plain text */
 .removed-list {
   list-style: none;
   display: grid;
@@ -761,6 +761,19 @@ a {
   color: var(--warn-text);
   font-size: 12px;
   font-weight: 700;
+}
+
+.removed-text {
+  flex-basis: 100%;
+  margin-top: 4px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background-color: var(--canvas);
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .removed-note {
@@ -1059,6 +1072,23 @@ a {
   border-radius: 50%;
   background-color: var(--lime);
   color: var(--on-lime);
+}
+
+.answer-body {
+  flex: 1;
+  min-width: 0;
+}
+
+/* S5-17: the screen's own note under the answer when messages were held back (never written by the AI) */
+.held-back-note {
+  margin-top: 12px;
+  padding: 8px 12px;
+  border-radius: 12px;
+  background-color: var(--warn-soft);
+  color: var(--warn-text);
+  font-size: 14px;
+  font-weight: 600;
+  line-height: 1.5;
 }
 
 .answer-text {

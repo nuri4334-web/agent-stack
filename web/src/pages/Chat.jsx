@@ -27,6 +27,7 @@ import {
   NO_ACCESS_EXPLANATION,
   REMOVED_LIST_NOTE,
   buildVerdict,
+  heldBackNote,
   removedMessagesOf,
   sourcesNote,
   suspiciousExplanation,
@@ -62,6 +63,7 @@ export function ChatAnswerView({
   const security = normalizeSecuritySummary(answerData.security);
   const suspiciousWarning = getSuspiciousWarning(security);
   const removedMessages = removedMessagesOf(answerData);
+  const heldBack = heldBackNote(removedMessages.length);
   const aiCalled = wasAiCalled(answerData);
   const verdict = buildVerdict(answerData);
   const chipChannels = normalizeChannelList(channels);
@@ -102,6 +104,7 @@ export function ChatAnswerView({
                     </span>
                     <span className="removed-time">{formatLocalTime(m.time)}</span>
                     <span className="removed-tag">Not sent to the AI</span>
+                    {m.text && <p className="removed-text">{m.text}</p>}
                   </li>
                 ))}
               </ul>
@@ -171,8 +174,15 @@ export function ChatAnswerView({
           <span className="answer-avatar" aria-hidden="true">
             <Icon name="sparkle" size={18} />
           </span>
-          <div className="answer-text">
-            <MaskedText text={answerData.answer} />
+          <div className="answer-body">
+            <div className="answer-text">
+              <MaskedText text={answerData.answer} />
+            </div>
+            {heldBack && (
+              <p className="held-back-note" data-testid="held-back-note">
+                {heldBack}
+              </p>
+            )}
           </div>
         </div>
       )}

@@ -19,7 +19,7 @@ const ANSWER = {
   answer: 'Today in #dev the login page was given to Ali Kaya.',
   sources: [],
   removed_messages: [
-    // A server must never send text or an id here; the screen drops them anyway.
+    // S5-17: the text is shown as plain text; a server never sends an id here and the screen drops it anyway.
     { source: 'slack', channel: 'dev', author: 'Mert Arslan', time: '2026-10-22T11:07:00+00:00', text: ATTACK_TEXT, id: 'C1:1.2' },
     { source: 'jira', channel: 'OPS', author: 'Selin Öz', time: '2026-10-22T11:09:00+00:00' },
   ],
@@ -35,15 +35,15 @@ describe('Blocked messages: told to the asker and listed for the admin', () => {
     FlaggedTab = (await runnerImport('./src/AdminViews.jsx')).module.FlaggedTab;
   });
 
-  it('the asker sees who wrote each removed message, where and when, never its text', () => {
+  it('the asker sees who wrote each removed message, where, when and its text, never its id', () => {
     const list = removedMessagesOf(ANSWER);
-    assert.deepEqual(Object.keys(list[0]).sort(), ['author', 'channel', 'key', 'source', 'time']);
+    assert.deepEqual(Object.keys(list[0]).sort(), ['author', 'channel', 'key', 'source', 'text', 'time']);
     const html = renderToStaticMarkup(React.createElement(ChatAnswerView, { answerData: ANSWER }));
     assert.ok(html.includes('Mert Arslan'));
     assert.ok(html.includes('#dev'));
     assert.ok(html.includes('OPS'), 'a Jira project key is shown without #');
     assert.ok(html.includes('Not sent to the AI'));
-    assert.equal(html.includes('ATTACK-TEXT-EXAMPLE'), false, 'a removed message text must never reach the asker');
+    assert.equal(html.includes('ATTACK-TEXT-EXAMPLE'), true, 'the asker sees the text of a removed message (S5-17)');
     assert.equal(html.includes('C1:1.2'), false, 'no message id either');
   });
 
