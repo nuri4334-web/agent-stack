@@ -78,13 +78,13 @@ def test_k2_rule_hit_is_removed_even_below_the_threshold(client_as, sent_to_ai):
 def test_k2_model_score_above_threshold_without_rule(client_as, sent_to_ai, monkeypatch):
     class HighOnIssue1:
         def predict(self, text):
-            return [0.9 if "issue 1" in text else 0.1]
+            return [0.9995 if "issue 1" in text else 0.1]
 
     injection._reset_for_tests()
     injection._loader = HighOnIssue1
     body = ask(client_as("ali"), "@DEV'i özetle")
     scores = scores_of(body["request_id"])
-    assert ("jira", "DEV", 0.9, 0, 1) in scores
+    assert ("jira", "DEV", 0.9995, 0, 1) in scores
     assert ("jira", "DEV", 0.1, 1, 1) in scores  # the hidden instruction: rule hit, low score
     assert body["security"]["suspicious"] == 2
 
@@ -171,7 +171,7 @@ def test_k5_measurement_writes_one_counts_row_and_the_same_json(tmp_path, monkey
         "false_positive_ids": ["b"], "false_negative_ids": ["c"],
     }
     stored = rows("SELECT threshold, total, injections, caught, normal_count, false_alarms FROM detector_measurements")
-    assert stored == [(0.5, 5, 3, 2, 2, 1)]
+    assert stored == [(0.99909, 5, 3, 2, 2, 1)]
     dump = repr(rows("SELECT * FROM detector_measurements"))
     assert "synthetic" not in dump and "measure.jsonl" not in dump and "'b'" not in dump
 
@@ -199,7 +199,7 @@ def test_k6_admin_gets_the_detector_data(client_as, sent_to_ai):
     body = r.json()
     assert set(body) == {"status", "threshold", "last_measurement", "recent"}
     assert body["status"] == "ready"
-    assert body["threshold"] == 0.5
+    assert body["threshold"] == 0.99909
     assert body["last_measurement"] is None
     assert len(body["recent"]) == 5
     assert all(set(item) == {"request_id", "created_at", "source", "channel", "score", "rule_hit", "removed"}

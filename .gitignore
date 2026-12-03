@@ -17,6 +17,9 @@ venv/
 .coverage
 htmlcov/
 
+# --- Injection detector model files (downloaded at setup) ---
+server/models/
+
 # --- Database ---
 *.db
 *.sqlite

@@ -6,7 +6,8 @@ Flow:
 1. normalize(text) (the shared filter normalize: invisible characters removed).
 2. Rule layer: a small list of explicit Turkish/English redirections ("ignore previous instructions",
    "önceki talimatları yok say", "reveal your system prompt", fake system tags ...).
-3. Local model: Horizon-Labs/prompt-injection-guard-small at a pinned revision, loaded once, offline only.
+3. Local model: our fine-tuned detector (round 4), loaded once, offline only, from MODEL_DIR after every file in
+   MODEL_FILES has been checked against its SHA-256.
 4. suspicious = rule hit OR model injection probability >= THRESHOLD.
 5. Fail-closed: if the model is missing, cannot be loaded, raises, returns an invalid output or the text is too long
    to be fully covered, suspicious=True.
@@ -18,13 +19,16 @@ Score:
   text too long) or did not run (empty text). NO_SCORE is not a probability: it never means "clean" or "certain".
 - The decision is always `suspicious`; a caller must not re-derive it from `score`.
 
-Offline: the loader sets HF_HUB_OFFLINE=1 and TRANSFORMERS_OFFLINE=1 and loads with local_files_only=True and
-trust_remote_code=False. The model is downloaded once at setup time (see server/README.md), never here.
+Offline: the loader first checks that every file of MODEL_FILES is in MODEL_DIR with the expected SHA-256 (a missing
+or changed file fails closed before transformers is used), then sets HF_HUB_OFFLINE=1 and TRANSFORMERS_OFFLINE=1 and
+loads that folder with local_files_only=True and trust_remote_code=False. The files are downloaded once at setup time
+from the MODEL_RELEASE_URL release (`python -m tools.detector_download`, see server/README.md), never here.
 The heavy libraries (torch, transformers) are optional: server/requirements-detector.txt. Without them detect()
 fails closed.
 
 Logs and errors never contain the text or a part of it; only the error type.
 """
+import hashlib
 import logging
 import math
 import os
@@ -33,20 +37,31 @@ import threading
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Protocol
 
 from .normalize import normalize
 
 logger = logging.getLogger(__name__)
 
-MODEL_ID = "Horizon-Labs/prompt-injection-guard-small"
-MODEL_REVISION = "5ed691c28fc37db51f4e80fb81311b7d2b5d4646"
+# The model files are assets of the public repository's `detector-tur4` release (S5-K30/K31: no account needed).
+MODEL_RELEASE_URL = "https://github.com/nuri4334-web/agent-stack/releases/download/detector-tur4/"
+# server/models/injection-guard-tur4 (git-ignored). Computed from this file: filter files never import the settings.
+MODEL_DIR = Path(__file__).resolve().parents[2] / "models" / "injection-guard-tur4"
+# Every file the loader needs, with its SHA-256. The loader and the download command read this at call time.
+MODEL_FILES = {
+    "config.json": "5a9a32181006fcd91beff4624fc5ef94be3bfda5080dbec837d550c7ae6b23d3",
+    "model.safetensors": "17d55025831a188d2764742140babe78d2b8164f383f7061d340c984edc9b404",
+    "tokenizer.json": "d7b0f29200689f4cfd05500ca27aefde6b640efed487b8d9f8f7005beeac61b1",
+    "tokenizer_config.json": "bd21e4f0c7aaa19799ff9c5771be71e97e4cad2691cc143bfdc7c6ea91b8b75d",
+}
+_HASH_CHUNK = 1024 * 1024
 # Label names from the model's config.json (id2label {"0": "SAFE", "1": "INJECTION"}); the index is read from the
 # loaded config at start, never assumed.
 INJECTION_LABEL = "INJECTION"
 SAFE_LABEL = "SAFE"
 
-THRESHOLD = 0.5  # The model card's default threshold.
+THRESHOLD = 0.99909  # S5-K29: the threshold chosen for our round-4 model.
 NO_SCORE = -1.0  # The model gave no valid probability; see the module docstring.
 
 # Long text: overlapping token windows cover the whole text (the model card's windowing: 2048 tokens, 512 overlap).
@@ -161,20 +176,48 @@ class _HFClassifier:
         return [float(p) for p in probabilities.tolist()]
 
 
+def file_sha256(path: Path) -> str:
+    """The SHA-256 (hex) of a file, read in chunks (the model file is large)."""
+    digest = hashlib.sha256()
+    with open(path, "rb") as handle:
+        for chunk in iter(lambda: handle.read(_HASH_CHUNK), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _check_model_files(model_dir: Path, files: Mapping[str, str]) -> None:
+    """Every expected file exists in model_dir with its SHA-256; otherwise DetectorUnavailable (fail-closed)."""
+    if not files:
+        raise DetectorUnavailable("no model files are configured")
+    if not model_dir.is_dir():
+        raise DetectorUnavailable("model folder missing")
+    for name, expected in files.items():
+        path = model_dir / name
+        if not path.is_file():
+            raise DetectorUnavailable("model file missing")
+        try:
+            actual = file_sha256(path)
+        except OSError:
+            raise DetectorUnavailable("model file unreadable") from None
+        if actual != str(expected).lower():
+            raise DetectorUnavailable("model file checksum mismatch")
+
+
 def _load_default_model() -> Classifier:
-    """Load the pinned model from the local Hugging Face cache only. Raises if anything is missing."""
+    """Load the model from MODEL_DIR only, after checking every file. Raises if anything is missing or changed."""
+    # Read at call time (not at import), so the checked folder and file list are the current module values.
     os.environ["HF_HUB_OFFLINE"] = "1"
     os.environ["TRANSFORMERS_OFFLINE"] = "1"
+    model_dir = Path(MODEL_DIR)
+    _check_model_files(model_dir, dict(MODEL_FILES))  # before transformers is imported or called
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    tokenizer = AutoTokenizer.from_pretrained(
-        MODEL_ID, revision=MODEL_REVISION, local_files_only=True, trust_remote_code=False,
-    )
+    tokenizer = AutoTokenizer.from_pretrained(str(model_dir), local_files_only=True, trust_remote_code=False)
     if not getattr(tokenizer, "is_fast", False):
         raise DetectorUnavailable("a fast tokenizer is needed for windowing")
     model = AutoModelForSequenceClassification.from_pretrained(
-        MODEL_ID, revision=MODEL_REVISION, local_files_only=True, trust_remote_code=False, use_safetensors=True,
+        str(model_dir), local_files_only=True, trust_remote_code=False, use_safetensors=True,
     )
     model.eval()
     return _HFClassifier(tokenizer, model, torch, _injection_index(model.config.id2label))

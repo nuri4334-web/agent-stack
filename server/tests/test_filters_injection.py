@@ -107,8 +107,8 @@ def test_clean_text_with_a_low_model_score_is_not_suspicious():
 
 
 def test_high_model_score_is_suspicious():
-    use_model(FakeClassifier([0.91]))
-    assert detect("a subtle text that only the model catches") == InjectionResult(True, 0.91)
+    use_model(FakeClassifier([0.9995]))
+    assert detect("a subtle text that only the model catches") == InjectionResult(True, 0.9995)
 
 
 def test_threshold_is_inclusive():
@@ -288,8 +288,8 @@ def test_warm_up_loads_the_model():
 
 def test_score_is_the_maximum_over_all_windows():
     # An injection only in the last window must not be hidden by clean windows before it.
-    use_model(FakeClassifier([0.01, 0.02, 0.97]))
-    assert detect("long text") == InjectionResult(True, 0.97)
+    use_model(FakeClassifier([0.01, 0.02, 0.9995]))
+    assert detect("long text") == InjectionResult(True, 0.9995)
 
 
 def test_text_over_the_character_limit_fails_closed_without_the_model():
@@ -350,7 +350,14 @@ def test_unexpected_labels_are_rejected(id2label):
         injection._injection_index(id2label)
 
 
-def test_real_loader_is_offline_pinned_and_without_remote_code(monkeypatch):
+def test_real_loader_is_offline_pinned_and_without_remote_code(monkeypatch, tmp_path):
+    # S5-16: the loader reads only a checked local folder; fake files, with MODEL_FILES set to their digests.
+    files = {}
+    for name in ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"):
+        (tmp_path / name).write_bytes(f"synthetic {name}".encode())
+        files[name] = injection.file_sha256(tmp_path / name)
+    monkeypatch.setattr(injection, "MODEL_DIR", tmp_path)
+    monkeypatch.setattr(injection, "MODEL_FILES", files)
     calls = []
 
     class FakeAuto:
@@ -378,8 +385,8 @@ def test_real_loader_is_offline_pinned_and_without_remote_code(monkeypatch):
     assert os.environ["HF_HUB_OFFLINE"] == "1" and os.environ["TRANSFORMERS_OFFLINE"] == "1"
     assert [kind for kind, _, _ in calls] == ["tokenizer", "model"]
     for _, model_id, kwargs in calls:
-        assert model_id == "Horizon-Labs/prompt-injection-guard-small"
-        assert kwargs["revision"] == "5ed691c28fc37db51f4e80fb81311b7d2b5d4646"
+        assert model_id == str(tmp_path)
+        assert "revision" not in kwargs
         assert kwargs["local_files_only"] is True
         assert kwargs["trust_remote_code"] is False
     assert classifier._index == 1
