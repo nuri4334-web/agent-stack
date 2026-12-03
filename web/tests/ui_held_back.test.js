@@ -98,3 +98,56 @@ describe('S5-17: held back messages are shown with their text, and the screen wr
     assert.ok(html.includes(ONE));
   });
 });
+
+describe('S5-17 part 2: the list moves into a closed box under the note', () => {
+  let ChatAnswerView;
+
+  before(async () => {
+    ChatAnswerView = (await runnerImport('./src/App.jsx')).module.ChatAnswerView;
+  });
+
+  const render = (data) => renderToStaticMarkup(React.createElement(ChatAnswerView, { answerData: data }));
+  const count = (html, part) => html.split(part).length - 1;
+
+  it('order is answer text, note, box; the box is closed and its summary counts the messages', () => {
+    const html = render(answer([MERT, SELIN]));
+    const text = html.indexOf('Summary of #dev for the week.');
+    const note = html.indexOf('data-testid="held-back-note"');
+    const box = html.indexOf('data-testid="held-back-box"');
+    const firstItem = html.indexOf('Mert Arslan');
+    assert.ok(text < note && note < box && box < firstItem);
+    const boxTag = html.slice(html.lastIndexOf('<details', box), html.indexOf('>', box) + 1);
+    assert.ok(boxTag.includes('class="held-back-box"'));
+    assert.equal(/\sopen[\s=>]/.test(boxTag), false, 'the box starts closed');
+    assert.ok(html.includes('<summary class="held-back-summary">Held-back messages (2)</summary>'));
+    assert.ok(render(answer([MERT])).includes('Held-back messages (1)'));
+  });
+
+  it('the warning banner keeps only its title and explanation; each text appears once, inside the box', () => {
+    const html = render(answer([MERT, SELIN]));
+    const banner = html.slice(html.indexOf('suspicious-warning-box'), html.indexOf('class="answer-bubble"'));
+    assert.ok(banner.includes('removed for security reasons'));
+    assert.equal(banner.includes('Mert Arslan') || banner.includes('removed-list'), false);
+    assert.equal(count(html, 'Line one\nLine two'), 1);
+    assert.equal(count(html, 'evil.example/y'), 1);
+    assert.equal(count(html, REMOVED_LIST_NOTE), 1);
+    const box = html.slice(html.indexOf('data-testid="held-back-box"'), html.indexOf('</details>'));
+    assert.ok(box.includes('evil.example/y') && box.includes(REMOVED_LIST_NOTE) && box.includes('Not sent to the AI'));
+    assert.equal(/<a[\s>]/.test(html), false);
+  });
+
+  it('every message held back (AI not called): the box is still under the answer', () => {
+    const data = { ...answer([MERT, SELIN]), answer: 'No messages were found for this question.' };
+    const html = render(data);
+    const text = html.indexOf('No messages were found for this question.');
+    const box = html.indexOf('data-testid="held-back-box"');
+    assert.ok(text >= 0 && box > text);
+    assert.ok(html.includes('the AI was not called at all'));
+  });
+
+  it('nothing held back or no_access: no box', () => {
+    assert.equal(render(answer([])).includes('held-back-box'), false);
+    const noAccess = render({ ...answer([MERT]), status: 'no_access', answer: 'x' });
+    assert.equal(noAccess.includes('held-back-box'), false);
+  });
+});

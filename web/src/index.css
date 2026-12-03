@@ -712,7 +712,8 @@ a {
   color: var(--warn-text);
 }
 
-/* Removed messages told to the asking person: who, where, when and (S5-17) the text as plain text */
+/* Removed messages told to the asking person: who, where, when and (S5-17) the text as plain text,
+   inside the closed held-back box under the answer (S5-17 part 2) */
 .removed-list {
   list-style: none;
   display: grid;
@@ -1089,6 +1090,32 @@ a {
   font-size: 14px;
   font-weight: 600;
   line-height: 1.5;
+}
+
+/* S5-17 part 2: the held-back messages, closed by default, right under the note */
+.held-back-box {
+  margin-top: 10px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background-color: var(--canvas);
+  box-shadow: var(--ring);
+}
+
+.held-back-summary {
+  cursor: pointer;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 700;
+  color: var(--warn-text);
+}
+
+.held-back-summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.held-back-box[open] .held-back-summary {
+  margin-bottom: 4px;
 }
 
 .answer-text {

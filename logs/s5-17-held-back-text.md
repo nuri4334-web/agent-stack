@@ -148,3 +148,94 @@ Ortam: bulut, Linux, Python 3.13.18 (proje hedefi 3.12), Node 22.23.5. Başlang�
   açıkça "plan onayı beklemeden uygula" ve "yalnızca bu dala commit + push" dediği için ona uydum. `main`'e
   dokunulmadı, PR açılmadı. `app/schemas.py`, `app/gateway.py`, `docs/api-contract.md` ve `web/` "dokunma"
   listesinde; değişiklikler kartın "Ne yapılacak" maddeleriyle sınırlı.
+
+## Bölüm 2
+
+Karar: S5-K35 (Nuri, 3 Aralık). Aynı dal, A'nın kabul testleri commit'inin (`a9475f1`) üzerine. Yalnızca ekran
+(`web/`); sunucu koduna dokunulmadı. Plan onayı beklenmedi (görev metni öyle dedi).
+
+### Ne yapıldı
+
+- Takılan mesajların listesi üstteki sarı uyarı bölümünden çıktı. Uyarı bölümünde artık yalnızca başlık cümlesi
+  ("2 messages were removed for security reasons.") ve açıklaması var.
+- Liste cevap kutusunun içine, sabit notun hemen altına, **kapalı** bir açılır kutuya taşındı. Kutunun başlığı:
+  "Held-back messages (2)" (sayı = takılan mesaj sayısı).
+- Kutunun içi bugünkü liste: yazar, `#kanal` ya da Jira anahtarı, saat, "Not sent to the AI", mesajın düz metni,
+  en altta "Do not open links in these messages.".
+- Sıra: cevap metni → not → kutu. Takılan yoksa ya da `no_access` ise kutu yok. Bütün mesajlar takıldıysa (yapay
+  zekâ çağrılmadı) kutu yine cevabın ("No messages were found for this question.") altında.
+- Her metin ekranda yalnızca bir kez (kutunun içinde) görünüyor; link tıklanamıyor.
+- Bölüm 1'deki 1. soru ("not 'below' diyor ama liste üstte") bu kararla çözüldü.
+
+### Neden
+
+S5-K35: not "aşağıya bakın" dediği için liste cevabın altında olmalı; kapalı kutu cevabı kalabalıklaştırmıyor,
+isteyen açıp metinleri okuyor.
+
+### Nerede
+
+- `web/src/pages/Chat.jsx` (liste Banner'dan çıktı, `answer-body` içinde nottan sonra `<details>`)
+- `web/src/index.css` (`.held-back-box`, `.held-back-summary`; liste yorumu)
+- `web/tests/ui_held_back.test.js` (benim dosyam; yalnızca yeni bir `describe` bloğu eklendi, 4 test)
+- Bu log
+
+### Nasıl
+
+- `Chat.jsx`: suspicious `Banner` artık çocuk içermiyor (yalnızca `title` ve `text`). Cevap kutusunda:
+  `<details className="held-back-box" data-testid="held-back-box">` (`open` yok) →
+  `<summary className="held-back-summary">Held-back messages (N)</summary>` → aynı `<ul className="removed-list">`
+  ve `<p className="removed-note">`. Summary metni tek parça yazılıyor (araya simge ya da ayrı sayı düğümü girmiyor),
+  böylece ekranda ve HTML'de "Held-back messages (2)" olduğu gibi görünüyor.
+- Kutu yalnızca normal cevap dalında (cevap kutusu çizildiğinde) ve `removedMessagesOf(...)` boş değilse çiziliyor;
+  `no_access` / `needs_target` dallarında cevap kutusu olmadığı için kutu da yok.
+- `index.css`: kutu `--canvas` zemin, `--ring` çerçeve; summary `cursor: pointer`, `--warn-text` rengi, üzerine
+  gelince altı çizili; tarayıcının kendi aç/kapa oku duruyor. Klavye odağı uygulamanın genel `:focus-visible`
+  çerçevesiyle görünüyor. Yeni renk yok.
+
+### Davranış farkı
+
+- Önce (bölüm 1): liste ve metinler üstteki uyarı bölümünde, açık; not cevabın altında.
+- Şimdi: uyarı bölümü yalnızca cümle + açıklama; liste cevabın altında, kapalı kutuda; kişi "Held-back messages (N)"
+  satırına tıklayınca (ya da Tab ile gelip Enter/Space'e basınca) açılıyor.
+- Sunucu, API ve yapay zekâya giden veri değişmedi.
+
+### Testler
+
+Başlangıç: `a9475f1` (dalın son hali, A'nın kabul testleriyle) temiz kopyasında ölçüldü.
+
+| Ölçüm | Başlangıç (`a9475f1`) | Sonra |
+|---|---|---|
+| `npm ci` | temiz | temiz |
+| `npm test` | 178 pass, 0 fail | 182 pass, 0 fail (+4 benim) |
+| `npm run lint` | 0 hata, 0 uyarı | 0 hata, 0 uyarı |
+| `npm run build` | başarılı, uyarı yok | başarılı, uyarı yok |
+
+- `tests/s5_17.test.js` (A) 5/5 geçiyor; dosyaya dokunulmadı.
+- **`tests/s5_17b.test.js` dalda yok** (`a9475f1`'de ve GitHub'daki dalda yalnızca `s5_17.test.js` var). Bu yüzden
+  çalıştıramadım; A dala ekleyince çalıştırılmalı. Görev metnindeki maddelere göre yazdım: `data-testid="held-back-box"`,
+  `className="held-back-box"`, `open` yok, summary metni "Held-back messages (N)", sıra cevap → not → kutu.
+- Eski testlerin hiçbiri değişmedi (`ui_blocked.test.js` dahil hepsi aynı haliyle geçiyor).
+- Kendi yeni testlerim: sıra (cevap → not → kutu → ilk öğe), kutunun kapalı başlaması, summary metni (1 ve 2),
+  uyarı bölümünde liste olmaması, her metnin ve liste notunun bir kez görünmesi, link olmaması, hepsi takıldığında
+  kutunun cevabın altında olması, takılan yoksa / `no_access`'te kutu olmaması.
+- Bulutta tarayıcı denemesi (Playwright, derlenmiş stille geçici bir sayfa; dosya commit'e girmedi): kutu kapalı
+  başlıyor, summary'nin imleci el işareti, Tab ile summary'ye gelip Enter'a basınca açılıyor. Geniş (820 px) ve dar
+  (380 px) ekranda uzun metin satır kırıyor, taşma yok.
+- Sunucu koduna dokunulmadığı için sunucu testleri yeniden çalıştırılmadı (bölüm 1 sonuçları geçerli).
+
+### Nuri'ye sorulacaklar
+
+1. (Bölüm 1'den devam) **Tasarım önizleme sayfasının örnek verileri** hâlâ metinsiz; önizlemede kutu açılınca metin
+   kutuları görünmez.
+   - (Önerilen) Sonraki ekran görevinde örnek verilere sahte metin eklensin. → Önizleme gerçek ekranı gösterir; küçük
+     iş, önizlemeyi kullanan eski testler gözden geçirilmeli.
+   - Olduğu gibi kalsın. → Bedeli yok; önizlemeye bakan kişi metinleri görmez.
+
+Bu bölümde yeni ürün sorusu çıkmadı.
+
+### Açık kalanlar
+
+- `s5_17b.test.js` henüz dalda değil; geldiğinde kırılırsa beklenen ayrıntı (ör. summary'nin tam HTML'i) bu logdaki
+  "Nasıl" bölümüyle karşılaştırılmalı.
+- Bulutta geçici ekran görüntüsü klasörü (`/home/claude/shot`, repo dışı) güvenlik kontrolü yüzünden silinemedi;
+  zararsız, oturum kapanınca gider.
