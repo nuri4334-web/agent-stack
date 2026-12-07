@@ -21,6 +21,7 @@ from pathlib import Path
 
 from .. import settings
 from ..database.rules import ALLOWED, BLOCKED, blocked_list_error, channel_list_warnings, channel_status
+from ..database.detector_scan import scan_pending
 from ..database.schema import connect, create_tables
 from . import sanitize
 from .transform import is_valid_ts
@@ -308,8 +309,10 @@ def run_command(
         try:
             create_tables(connection)
             counts = load_seed(connection, data, allowed_channels, now, blocked_channels=blocked_channels)
+            scan = scan_pending(connection, "messages")  # S6-11: the same check as sync
         finally:
             connection.close()
+        write(f"Detector: {scan.scanned} messages checked, {scan.unscanned} not checked (checked at question time).")
         write(f"Loaded: {counts['channels']} channels (allowed {counts['allowed_channels']}, "
               f"blocked {counts['blocked_channels']}), "
               f"{counts['users']} users, {counts['memberships']} memberships, {counts['messages']} messages.")

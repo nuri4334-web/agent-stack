@@ -27,6 +27,7 @@ from .database.masked_texts import MaskedTextWriteError, write_masked_text
 from .database.schema import connect, create_tables
 from .database.suspicious_messages import SuspiciousMessageWriteError, write_suspicious_messages
 from .database.detector_records import ScoreRow, write_detector_scores
+from .database.detector_scan import StoredVerdict
 from .filters import injection
 from .filters.api import Vault, mask_secrets
 from .filters.normalize import normalize
@@ -120,6 +121,8 @@ class RequestContext:
     # One per request, in memory only, never logged or written. The lambda reads the module name at call time.
     vault: Vault = field(default_factory=lambda: Vault(), repr=False)
     sync_secret_counts: dict[str, dict[str, int]] = field(default_factory=dict, repr=False)  # source id -> kind -> count
+    # S6-11: source id -> the detector verdict of sync time (only current-version verdicts; numbers, no text).
+    stored_verdicts: dict[str, StoredVerdict] = field(default_factory=dict, repr=False)
     masked_kinds: dict[str, int] = field(default_factory=dict)  # sanitization: question + messages sent, names included
     model_answer: str = field(default="", repr=False)
     model_used: str = ""
@@ -234,6 +237,7 @@ def data_selection(c: RequestContext) -> None:
         c.stopped = True
     else:
         c.sync_secret_counts = selection.secret_counts
+        c.stored_verdicts = selection.stored_verdicts
         _select_jira(c, selection.messages)
 
 
@@ -257,6 +261,9 @@ def _select_jira(c: RequestContext, slack_messages: list[SourceMessage]) -> None
         c.sync_secret_counts = c.sync_secret_counts | {
             item_id: counts for item_id, counts in jira.secret_counts.items() if item_id in kept_ids
         }
+        c.stored_verdicts = c.stored_verdicts | {
+            item_id: verdict for item_id, verdict in jira.stored_verdicts.items() if item_id in kept_ids
+        }
     if not messages:
         c.reason_code = "NO_MESSAGES"
         c.stopped = True
@@ -266,16 +273,18 @@ def _select_jira(c: RequestContext, slack_messages: list[SourceMessage]) -> None
 
 # --- 4. Sanitization (S3-08, S4-02): the question and the selected messages are masked before the AI.
 # Secrets -> [REDACTED] (mask_secrets); personal data and names -> placeholders (Vault, S3-12).
-# Hidden instructions (S4-02): the detector must be ready (warm_up) or the question stops with 503; every selected
-# message is checked as stored in the database, and a suspicious one is removed: it is not sent, not in sources, and its
-# counts do not count. The question itself is never checked. The removed messages are written to suspicious_messages
+# Hidden instructions (S4-02): every selected message is checked as stored in the database, and a suspicious one is
+# removed: it is not sent, not in sources, and its counts do not count. S6-11: a message whose verdict was stored at
+# sync with the current detector version uses that verdict (the detector is not called); any other message is checked
+# now, and then the detector must be ready (warm_up) or the question stops with 503 (fail-closed, as before). The question itself is never checked. The removed messages are written to suspicious_messages
 # (masked), and the one counter `removed` gives the screen, the event and the table the same number.
 # The asking person gets each removed message's where, from whom and text (S5-17: secrets masked, names real, at most
 # 1000 characters + "…") in removed_messages; that text never goes to the AI or the audit log.
 # Runs only after authorization and data selection passed, so an unauthorized request masks and checks nothing.
 # Everything is computed first and written to the context at the end: an error leaves no half result.
 def sanitization(c: RequestContext) -> None:
-    if not injection.warm_up():
+    must_check_now = any(message.id not in c.stored_verdicts for message in c.selected_messages)
+    if must_check_now and not injection.warm_up():
         c.reason_code = "SECURITY_CHECK_UNAVAILABLE"
         raise SecurityCheckUnavailable()
 
@@ -295,12 +304,16 @@ def sanitization(c: RequestContext) -> None:
             c.sync_secret_counts.get(message.id, {}), text_secrets.counts, text_vault.counts, author_vault.counts,
         )
         masked_message = message.model_copy(update={"text": text_vault.text, "author": author_vault.text})
-        try:
-            verdict = _verdict(SUSPICIOUS_CHECK(message.text))
-        except Exception as error:
-            # A detector that fails is never "not suspicious": nothing can be checked, so nothing is sent.
-            c.reason_code = "SECURITY_CHECK_UNAVAILABLE"
-            raise SecurityCheckUnavailable() from error
+        stored = c.stored_verdicts.get(message.id)
+        if stored is not None:  # S6-11: checked once at sync with the current detector
+            verdict = DetectorVerdict(suspicious=stored.suspicious, score=stored.score, rule_hit=stored.rule_hit)
+        else:
+            try:
+                verdict = _verdict(SUSPICIOUS_CHECK(message.text))
+            except Exception as error:
+                # A detector that fails is never "not suspicious": nothing can be checked, so nothing is sent.
+                c.reason_code = "SECURITY_CHECK_UNAVAILABLE"
+                raise SecurityCheckUnavailable() from error
         suspicious = verdict.suspicious
         scores.append(ScoreRow(
             source=message.source, channel_name=message.channel, score=verdict.score, rule_hit=verdict.rule_hit,

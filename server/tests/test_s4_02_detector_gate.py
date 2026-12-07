@@ -329,7 +329,7 @@ def test_k4_table_has_the_contract_columns():
 def test_k4_data_model_documents_the_table():
     text = (settings.ROOT / "docs" / "data-model.md").read_text(encoding="utf-8")
     assert "suspicious_messages" in text
-    assert "**9**" in text  # "the current version is **9**" (S5-01; it was **8**)
+    assert f"**{schema.SCHEMA_VERSION}**" in text  # "the current version is **N**" (S6-15: any version; was **9**, **8**)
 
 
 # --- K5: the detector does not work --------------------------------------------------------------------------------
@@ -446,10 +446,10 @@ def test_k7_all_suspicious_rows_and_events(client_as, sent_to_ai):
 # --- K8: schema 8 and check_db -------------------------------------------------------------------------------------
 
 def test_k8_schema_version_8():
-    assert schema.SCHEMA_VERSION == 9
+    assert schema.SCHEMA_VERSION >= 9  # Sprint 6 cards add to it (01-ORTAK-KURALLAR §3)
     connection = connect(settings.DATABASE_PATH)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == schema.SCHEMA_VERSION
     finally:
         connection.close()
 

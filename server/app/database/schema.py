@@ -8,6 +8,8 @@ The masked text sent to the AI is kept only in masked_texts (S3-14); never a Vau
 Schema 9 (S5-01) adds invitations, oauth_states and the Jira tables (jira_items has no raw text column either),
 sync_runs, detector_scores and detector_measurements (numbers only), and the source and author_name columns of
 suspicious_messages. Invite and OAuth tokens are kept only as a SHA-256 hash.
+S6-11 (schema 10): messages and jira_items keep the detector's verdict of sync time (is_suspicious, detector_score,
+detector_rule_hit, detector_version); numbers only, never a text.
 Details: docs/data-model.md
 """
 import sqlite3
@@ -16,7 +18,7 @@ from pathlib import Path
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -102,6 +104,9 @@ CREATE TABLE IF NOT EXISTS messages (
     secret_counts  TEXT NOT NULL DEFAULT '{}' CHECK (
                        json_valid(secret_counts) AND json_type(secret_counts) = 'object'
                    ),
+    detector_score    REAL CHECK (detector_score IS NULL OR (detector_score >= 0 AND detector_score <= 1)),
+    detector_rule_hit INTEGER CHECK (detector_rule_hit IS NULL OR detector_rule_hit IN (0, 1)),
+    detector_version  TEXT CHECK (detector_version IS NULL OR length(detector_version) BETWEEN 1 AND 100),
     UNIQUE (channel_id, ts)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS messages_channel_sent_at ON messages (channel_id, sent_at);
@@ -242,6 +247,9 @@ CREATE TABLE IF NOT EXISTS jira_items (
     secret_counts  TEXT NOT NULL DEFAULT '{}' CHECK (
                        json_valid(secret_counts) AND json_type(secret_counts) = 'object'
                    ),
+    detector_score    REAL CHECK (detector_score IS NULL OR (detector_score >= 0 AND detector_score <= 1)),
+    detector_rule_hit INTEGER CHECK (detector_rule_hit IS NULL OR detector_rule_hit IN (0, 1)),
+    detector_version  TEXT CHECK (detector_version IS NULL OR length(detector_version) BETWEEN 1 AND 100),
     UNIQUE (project_id, item_key)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS jira_items_project_sent_at ON jira_items (project_id, sent_at);

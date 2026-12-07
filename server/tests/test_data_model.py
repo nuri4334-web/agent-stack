@@ -94,7 +94,8 @@ def test_tables_created_when_empty(db):
     assert names == TABLES
     for table in TABLES:
         assert db.execute(f"SELECT count(*) FROM {table}").fetchone()[0] == 0
-    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 9
+    # Sprint 6: every merged card adds one to the version (01-ORTAK-KURALLAR §3), so only "at least 9" is fixed here.
+    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION >= 9
 
 
 def test_creating_twice_causes_no_problem(db):
@@ -107,7 +108,7 @@ def test_creating_twice_causes_no_problem(db):
 
 def test_newer_version_database_is_rejected():
     connection = connect(":memory:")
-    connection.execute("PRAGMA user_version = 10")
+    connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION + 1}")
     with pytest.raises(RuntimeError):
         create_tables(connection)
     connection.close()
@@ -137,6 +138,7 @@ def test_messages_have_no_raw_text_column(db):
     columns = _columns(db, "messages")
     assert columns == {
         "id", "channel_id", "ts", "author_id", "sent_at", "clean_text", "is_suspicious", "secret_counts",
+        "detector_score", "detector_rule_hit", "detector_version",  # S6-11: the verdict of sync time, no text
     }
     assert not any("ham" in s or "raw" in s for s in columns)
 

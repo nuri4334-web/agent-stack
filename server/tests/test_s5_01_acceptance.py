@@ -68,7 +68,7 @@ NEW_TABLES = {
     "jira_users": {"account_id", "display_name", "is_active"},
     "jira_project_access": {"project_id", "account_id", "updated_at"},
     "jira_items": {"id", "project_id", "item_key", "kind", "author_id", "sent_at", "clean_text", "is_suspicious",
-                   "secret_counts"},
+                   "secret_counts", "detector_score", "detector_rule_hit", "detector_version"},  # S6-11
     "sync_runs": {"id", "source", "trigger", "started_at", "finished_at", "result", "error_kind", "ok_count",
                   "failed_count"},
     "detector_scores": {"id", "request_id", "created_at", "source", "channel_name", "score", "rule_hit", "removed"},
@@ -78,10 +78,10 @@ NEW_TABLES = {
 
 
 def test_k1_schema_version_is_9(_temporary_database):
-    assert SCHEMA_VERSION == 9
+    assert SCHEMA_VERSION >= 9  # Sprint 6 cards add to it (01-ORTAK-KURALLAR §3)
     connection = connect(_temporary_database)
     try:
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 9
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     finally:
         connection.close()
 

@@ -131,6 +131,15 @@ How the result is decided (`InjectionResult(suspicious, score)`):
 Long text is checked in overlapping windows (2048 tokens, 512 overlap) and the highest window counts; it is never cut
 silently. Use `suspicious` for the decision, never `score`. Logs contain only the error type, never the text.
 
+**At sync time (S6-11).** Slack sync, Jira sync and both `seed load` commands now also run the detector, once for
+every message / item that has no verdict of the current detector yet, and keep the verdict next to it
+(`is_suspicious`, `detector_score`, `detector_rule_hit`, `detector_version`). A question then uses the stored verdict
+and does not run the detector again, so answers come faster. **The first sync after installing (or changing) the model
+can take long**, because every stored text is checked once. The sync summary has a line
+`Detector: N messages checked, M not checked (checked at question time).` Without the model nothing is stored, the sync
+does not fail, and those texts are checked at question time as before (no model → `503`). `injection.DETECTOR_VERSION`
+changes when a model file, the threshold or a rule changes; every older verdict is then checked again.
+
 To measure a labeled UTF-8 JSONL file locally, run `python -m app.filters.detector_measure file.jsonl`.
 Each line must contain `id`, `text` (a string), and `label` (`injection` or `safe`). IDs must be nonnegative
 integers or ASCII identifiers of 1–128 characters: start with a letter or digit, then use letters, digits,

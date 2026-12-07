@@ -9,6 +9,7 @@ from .. import settings
 from ..audit.rules import kind_counts
 from ..filters.types import SECRET_KINDS
 from ..schemas import SourceMessage
+from ..database.detector_scan import StoredVerdict, stored_verdict
 from ..database.rules import ALLOWED, channel_list_warnings, channel_status
 from .rules import (
     MESSAGE_LIMIT, TargetResult, author_name, find_target_channels, listable_channel_names, resolve_slack_mentions,
@@ -27,6 +28,8 @@ class Selection:
     messages: list[SourceMessage] = field(default_factory=list)  # oldest to newest
     # Secrets masked at sync, per message: source id -> kind -> count (only messages with a count). Never in a response.
     secret_counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    # S6-11: the detector verdict of sync time, per message, only when it is of the current detector version.
+    stored_verdicts: dict[str, StoredVerdict] = field(default_factory=dict)
 
 
 def reset_reported_warnings() -> None:
@@ -116,8 +119,8 @@ def select_messages(
     targets = [t for t in targets if t in readable_channel_ids and channel_status(t, allowed, blocked) == ALLOWED]
     if result != "ok":
         return Selection(result)
-    messages, secret_counts = _messages(connection, targets, channels, limit)
-    return Selection(result, messages, secret_counts)
+    messages, secret_counts, verdicts = _messages(connection, targets, channels, limit)
+    return Selection(result, messages, secret_counts, verdicts)
 
 
 def people_names(connection: sqlite3.Connection) -> tuple[str, ...]:
@@ -142,14 +145,14 @@ def _sync_counts(raw: str) -> dict[str, int]:
 
 def _messages(
     connection, targets: list[str], channels, limit: int,
-) -> tuple[list[SourceMessage], dict[str, dict[str, int]]]:
+) -> tuple[list[SourceMessage], dict[str, dict[str, int]], dict[str, StoredVerdict]]:
     if not targets:
-        return [], {}
+        return [], {}, {}
     placeholders = ", ".join("?" * len(targets))
     # The status condition is applied independently of the target list too: an excluded channel is never read.
     rows = connection.execute(
         "SELECT m.channel_id, m.ts, m.sent_at, m.clean_text, c.name, u.slack_id, u.real_name, u.display_name, "
-        "m.secret_counts "
+        "m.secret_counts, m.is_suspicious, m.detector_score, m.detector_rule_hit, m.detector_version "
         "FROM messages m "
         "JOIN channels c ON c.slack_id = m.channel_id "
         "JOIN slack_users u ON u.slack_id = m.author_id "
@@ -167,9 +170,11 @@ def _messages(
     channel_names = {slack_id: name for slack_id, name, _ in channels}
     messages: list[SourceMessage] = []
     secret_counts: dict[str, dict[str, int]] = {}
-    for channel_id, ts, sent_at, clean_text, channel_name, author_id, real_name, display_name, raw_counts in reversed(
-        rows
-    ):
+    verdicts: dict[str, StoredVerdict] = {}
+    for (
+        channel_id, ts, sent_at, clean_text, channel_name, author_id, real_name, display_name, raw_counts,
+        is_suspicious, score, rule_hit, version,
+    ) in reversed(rows):
         message_id = source_id(channel_id, ts)
         messages.append(SourceMessage(
             id=message_id,
@@ -181,4 +186,7 @@ def _messages(
         counts = _sync_counts(raw_counts)
         if counts:
             secret_counts[message_id] = counts
-    return messages, secret_counts
+        verdict = stored_verdict(is_suspicious, score, rule_hit, version)
+        if verdict is not None:
+            verdicts[message_id] = verdict
+    return messages, secret_counts, verdicts

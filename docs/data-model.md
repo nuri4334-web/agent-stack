@@ -4,7 +4,7 @@ The server's SQLite tables. Sprint 1 · S1-03; accounts and sessions: Sprint 2 �
 
 - The database is opened with Python's own `sqlite3` module; there is no extra package, ORM or migration tool.
 - The file location is the `DATABASE_PATH` setting in `.env` (a relative path is resolved from the repo root). Tests use an in-memory (`:memory:`) database or a seeded database in a temporary folder; they never touch the real file.
-- The schema version is kept in `PRAGMA user_version`; the current version is **9** (S5-01: the Sprint 5 tables `invitations`, `oauth_states`, `jira_projects`, `jira_users`, `jira_project_access`, `jira_items`, `sync_runs`, `detector_scores`, `detector_measurements`, and the columns `source` and `author_name` of `suspicious_messages`; version 8, S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
+- The schema version is kept in `PRAGMA user_version`; the current version is **10** (S6-11: the detector verdict columns of `messages` and `jira_items`; version 9, S5-01: the Sprint 5 tables `invitations`, `oauth_states`, `jira_projects`, `jira_users`, `jira_project_access`, `jira_items`, `sync_runs`, `detector_scores`, `detector_measurements`, and the columns `source` and `author_name` of `suspicious_messages`; version 8, S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
 - All tables are `STRICT` (a value of the wrong type is rejected; at least SQLite 3.38.0 is needed: 3.37 for `STRICT`, 3.38 for the built-in JSON functions of the `secret_counts` check).
 - Time fields are ISO 8601 text (e.g. `2026-10-22T14:05:00+03:00`). The database does not fill in the time itself; the writing code always gives the time.
 - There is no cascading delete (`ON DELETE CASCADE`).
@@ -106,7 +106,12 @@ Messages in channels; only sanitized text is kept, there is no raw text field.
 | `author_id` | The Slack user or bot who wrote the message (`slack_users.slack_id`). |
 | `sent_at` | When the message was written. |
 | `clean_text` | Sanitized message text; the only field where message text is kept. |
-| `is_suspicious` | 1 if the message was found suspicious, 0 if not; empty (NULL) if not checked yet. |
+| `is_suspicious` | 1 if the message was found suspicious, 0 if not; empty (NULL) if not checked yet. From S6-11 written at sync (and by `seed load`) by the hidden instruction detector. |
+| `detector_score` | (S6-11) The model's injection probability (0–1) at sync; NULL when the model gave no score (empty text) or the text was not checked. |
+| `detector_rule_hit` | (S6-11) 1 if an explicit rule matched, 0 if not; NULL if not checked. |
+| `detector_version` | (S6-11) `injection.DETECTOR_VERSION` of the check (from the model files' SHA-256, the threshold and the rules); NULL if not checked. At question time the stored verdict is used only when this is the current version; otherwise the message is checked again then. |
+
+**Detector verdict at sync (S6-11).** Slack sync, Jira sync and both `seed load` commands check every row without a current verdict once and write the four fields above (numbers and the version only, never a text). If the detector is not ready or cannot decide on a text (model error, text too long), the fields stay NULL, the sync does not fail and the count is in its summary; such a row is checked at question time as before (fail-closed: no detector → `503`). When the text of a row changes (an edited Slack message, an updated Jira item) the four fields go back to NULL and the row is checked again at the next sync. The question-time `detector_scores` and `suspicious_messages` rows are written exactly as before, from the stored verdict.
 | `secret_counts` | How many secrets of each kind were masked (`[REDACTED]`) in this message before it was written (S3-05): a JSON object, kind → count, e.g. `{"env_secret":1,"slack_token":2}`; `{}` if none (also the default). Only the 10 secret kinds and counts of at least 1; never a value. Read by the gateway's sanitization step for `security.masked` and `masked_kinds` (S3-08). |
 
 The same `ts` cannot be written twice in the same channel.
@@ -319,6 +324,7 @@ Issues and comments, like `messages`: **no raw text column**, secrets are alread
 | `sent_at` | Created time of the issue or comment (ISO 8601 UTC). |
 | `clean_text` | Issue: `<summary>` + a line break + `<description>`; comment: its text. Secrets masked. `check_db` scans this column with the same rules as `messages.clean_text`. |
 | `is_suspicious` | NULL, 0 or 1 (as in `messages`). |
+| `detector_score`, `detector_rule_hit`, `detector_version` | (S6-11) The detector verdict of sync time, as in `messages`. |
 | `secret_counts` | JSON object kind → count of the secrets masked before writing; never a value. |
 
 The id of an item in the answer is `jira:<project_id>:<item_key>`.

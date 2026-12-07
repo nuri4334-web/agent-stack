@@ -14,6 +14,7 @@ from dataclasses import dataclass, field
 
 from .. import settings
 from ..audit.rules import kind_counts
+from ..database.detector_scan import StoredVerdict, stored_verdict
 from ..filters.types import SECRET_KINDS
 from ..jira_connector.rules import ALLOWED, BLOCKED, blocked_list_error, project_status
 from ..schemas import SourceMessage
@@ -40,6 +41,8 @@ class JiraSelection:
     items: list[SourceMessage] = field(default_factory=list)
     secret_counts: dict[str, dict[str, int]] = field(default_factory=dict)
     no_jira_data: bool = False
+    # S6-11: the detector verdict of sync time, per item, only when it is of the current detector version.
+    stored_verdicts: dict[str, StoredVerdict] = field(default_factory=dict)
 
 
 def jira_targets_in_question(question: str) -> list[str]:
@@ -175,7 +178,8 @@ def select_jira_items(
         return JiraSelection()
     placeholders = ", ".join("?" * len(targets))
     rows = connection.execute(
-        "SELECT i.project_id, i.item_key, i.sent_at, i.clean_text, i.secret_counts, p.project_key, u.display_name "
+        "SELECT i.project_id, i.item_key, i.sent_at, i.clean_text, i.secret_counts, p.project_key, u.display_name, "
+        "i.is_suspicious, i.detector_score, i.detector_rule_hit, i.detector_version "
         "FROM jira_items i "
         "JOIN jira_projects p ON p.jira_id = i.project_id "
         "JOIN jira_users u ON u.account_id = i.author_id "
@@ -186,7 +190,11 @@ def select_jira_items(
     ).fetchall()
     items: list[SourceMessage] = []
     secret_counts: dict[str, dict[str, int]] = {}
-    for project_id, item_key, sent_at, clean_text, raw_counts, project_key, display_name in reversed(rows):
+    verdicts: dict[str, StoredVerdict] = {}
+    for (
+        project_id, item_key, sent_at, clean_text, raw_counts, project_key, display_name,
+        is_suspicious, score, rule_hit, version,
+    ) in reversed(rows):
         item_id = item_source_id(project_id, item_key)
         items.append(SourceMessage(
             id=item_id,
@@ -199,7 +207,10 @@ def select_jira_items(
         counts = _item_counts(raw_counts)
         if counts:
             secret_counts[item_id] = counts
-    return JiraSelection(items=items, secret_counts=secret_counts)
+        verdict = stored_verdict(is_suspicious, score, rule_hit, version)
+        if verdict is not None:
+            verdicts[item_id] = verdict
+    return JiraSelection(items=items, secret_counts=secret_counts, stored_verdicts=verdicts)
 
 
 def listable_jira_projects(connection: sqlite3.Connection, jira_account_id: str | None) -> list[tuple[str, str]]:
