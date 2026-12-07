@@ -1,6 +1,6 @@
-# API contract — v6
+# API contract — v7
 
-What the frontend (web) sends to the server and what it gets back. v1: Sprint 1 · S1-02; v3: Sprint 2 · S2-01; v4: Sprint 3 · S3-02; v5: Sprint 4 · S4-01; v6: Sprint 5 · S5-01.
+What the frontend (web) sends to the server and what it gets back. v1: Sprint 1 · S1-02; v3: Sprint 2 · S2-01; v4: Sprint 3 · S3-02; v5: Sprint 4 · S4-01; v6: Sprint 5 · S5-01; v7: Sprint 6.
 If a change is needed, first a PR that updates this document is opened; the frontend and the server follow it.
 
 Server address (development): `http://localhost:8000`. The frontend reads this address from a setting (`VITE_API_URL`).
@@ -34,6 +34,9 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Admin sources and sync: `GET /api/admin/sources`, `POST /api/admin/sync` (9k) | **S5-11** |
 | `GET /api/admin/detector` (9h) | **S5-13** |
 | `removed_messages[].text` in `/api/ask`: the text of each removed message as stored, secrets masked once more, at most 1000 characters + `…`; never the message id, never sent to the AI, never in the audit log | **S5-17** |
+| Actions (9l): `GET /api/people/handles`, `+username`, `jira_task` / `slack_dm` commands and `status: "action_proposed"` with `action`, `GET /api/actions`, `POST /api/actions/{id}/approve`, `/cancel`, `GET /api/admin/actions`; schema 10 (`actions`, audit step `action`); approving gives `ACTION_STALE` / `NO_EXECUTOR` until an executor is merged | **S6-15** |
+| `jira_task` executor: the approved task is created in Jira (`ISSUE_TYPE_MISSING`); Jira sync keeps `jira_items.assignee_id` (9l) | **S6-16** |
+| `slack_dm` executor (direct message) and the `slack_post` command and executor (post to a channel; `CHANNEL_NOT_ALLOWED`, `NOT_CHANNEL_MEMBER` at approval) (9l) | **S6-17** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
 
@@ -203,7 +206,7 @@ A question that itself contained secrets (from S3-08; names and personal data fr
 | Field | Description |
 |---|---|
 | `request_id` | The request id. To match it with the audit log in the panel. |
-| `status` | `"ok"`, `"no_access"` or (v6) `"needs_target"`. `needs_target`: the question names no channel or project; the answer is `Which channel or project? Pick one with # or @.`, no sources, the AI is not called, the audit reason is `NO_TARGET`. Produced from S5-04, in the `data_selection` step. |
+| `status` | `"ok"`, `"no_access"`, (v6) `"needs_target"` or (v7, S6-15) `"action_proposed"` (an action command; the answer then has the `action` field, section 9l). `needs_target`: the question names no channel or project; the answer is `Which channel or project? Pick one with # or @.`, no sources, the AI is not called, the audit reason is `NO_TARGET`. Produced from S5-04, in the `data_selection` step. |
 | `answer` | Plain text. **The frontend shows it as plain text**; links and images inside are not made active (against EchoLeak-type leaks). From S3-03 every external link or image is removed by the response check and replaced by the text `link removed`. From S3-12 the placeholders (`PERSON_1`, `EMAIL_1` …) are restored to the real names and personal data for the asking person, in the presentation step (after the response check); only placeholders created for this request are restored, so text that already looked like a placeholder stays as it was; `[REDACTED]` is never restored. |
 | `sources` | The messages really sent to the AI, in the same order (oldest to newest), at most 50. Empty in a `no_access` answer and in the "No messages were found for this question." answer. Error answers have no `sources` field. From S4-02 messages removed as suspicious are not sent to the AI, so they are not in `sources`. |
 | `sources[].source` | (v6, S5-01) `"slack"` or `"jira"`; `"slack"` if missing. Jira items (from S5-09): `id` = `jira:<project_id>:<item_key>`, `channel` = the project key, `author` = the display name, `time` = `sent_at`. They go through the same sanitization, hidden instruction check and response check as Slack messages (names include `jira_users.display_name`). At most 50 items per question in total (Slack and Jira together, the newest). |
@@ -512,6 +515,137 @@ All errors keep the v5 format `{"error": {"code", "message"}}`. Admin endpoints:
 - `GET /api/admin/sources` → `200 {"slack": {"last_sync": <run|null>, "blocked_count": n, "channels": [{"name","status","members","messages","private","member_names"}]}, "jira": {"configured": bool, "last_sync": <run|null>, "blocked_count": n, "projects": [{"key","name","status","people","items","member_names"}]}}`; `run` = `{"trigger","started_at","finished_at","result","ok_count","failed_count"}`. Ids and settings values are never returned. `member_names` (display names) only for **allowed** channels and projects (excluded and blocked ones have no stored memberships: `[]`). Blocked channels and projects that were never synced are not listed by name; `blocked_count` is the number of ids in `BLOCKED_CHANNELS` / `BLOCKED_JIRA_PROJECTS`.
 - `POST /api/admin/sync` → `202 {"started": true}`; already running → `409 SYNC_RUNNING`.
 
+## 9l. Actions (v7, S6-15; executors S6-16, S6-17)
+
+**In effect from:** S6-15 (people handles, commands, the action card, list / approve / cancel, admin list), S6-16
+(`jira_task` runs), S6-17 (`slack_dm` and `slack_post` run). Before an executor is merged its card can be shown, but
+approving it gives `409 ACTION_STALE` with reason `NO_EXECUTOR` (S6-15 safe default; nothing is sent anywhere).
+
+An action happens **only** after the person approves the card, and only through server code. Text inside Slack or Jira
+data never starts an action. Everything is checked again at approval (blocked lists always win).
+
+### People handles — `GET /api/people/handles` (S6-15)
+Session required (else `401`). → `200 {"people": [{"username": "ali"}, {"username": "ayse"}]}`, sorted by username:
+every **active** person, the asker included. Only the username: never a name, e-mail, role, account id or link state.
+
+### `+username` in a question (S6-15)
+- A handle is `+` followed directly by a username (`USERNAME_PATTERN`), not right after a letter, digit or `+`; trailing
+  `.`, `-`, `_` are not part of it (`+ali.` = `ali`); a Turkish suffix after an apostrophe is not part of it
+  (`+ali'ye` = `ali`). `+` followed by a space or anything that is not a username start is plain text (`2 + 2`).
+- `app/actions/commands.py::handles_in_question(text)` decides it. Outside an action command a handle changes nothing:
+  the question runs exactly as in v6.
+
+### Action commands in `POST /api/ask` (S6-15 parser; S6-17 adds `slack_post`)
+`app/actions/commands.py::parse_command(question)` (no AI call). Case-insensitive, English and Turkish. The title / text
+is everything after the first `:` (trimmed; 1–200 characters for a title, 1–1000 for a message); only if the question
+has no `:` at all, the first double-quoted part. The handle, `@KEY` and `#channel` are read only from the part before
+the text.
+- `jira_task`: exactly one handle, exactly one `@KEY`, and one of `add a task`, `create a task`, `new task`,
+  `görev ekle`, `görev aç`, `görevi ekle`, `görev oluştur`. Example: `add a task for +ali in @DEV: Fix refund limit check`.
+- `slack_dm`: exactly one handle, the word `slack`, and one of `tell`, `message`, `send`, `write`, `yaz`, `mesaj at`,
+  `mesaj gönder`, `ilet`. Example: `tell +ali on Slack: the refund fix is deployed`.
+- `slack_post` (S6-17): **no** handle, exactly one `#channel`, one of `post`, `write`, `send`, `yaz`, `paylaş`, `gönder`,
+  and a target form naming that channel: `to #name`, `in #name`, `#name kanalına`, `#name'e` (also `'a`, `'ye`, `'ya`).
+  Example: `post to #dev: the refund fix is deployed`. A `#channel` question without such a verb and `:` is a normal
+  question.
+- Anything else → the normal question flow (v6).
+
+Flow (gate steps, no AI): identity → authorization (checks below) → sanitization (secret scan of the title / text) →
+presentation. Audit rows use these steps plus step `action`; never any text.
+
+**Checks when the command is parsed (and again at approval):**
+- `jira_task`: the asker has a linked Jira account and may ask about the project (the same function as `@KEY`
+  questions); otherwise the v6 `no_access` body (the project's existence never leaks). The handle must be an active
+  person with a linked Jira account who may browse the project; otherwise the card has `can_approve: false` and the
+  warning `UNKNOWN_PERSON`, `ASSIGNEE_NOT_LINKED` or `ASSIGNEE_NO_ACCESS`.
+- `slack_dm`: the asker has a linked Slack account (else the v6 `no_access` body); the handle is an active person with
+  a linked Slack account, otherwise `can_approve: false` and `UNKNOWN_PERSON` / `RECIPIENT_NOT_LINKED`. A message to
+  oneself is allowed.
+- `slack_post`: the asker has a linked Slack account and may ask about the channel (the **same** function as `#channel`
+  questions: allowed by id, not blocked, member); otherwise the v6 `no_access` body (the channel's existence never leaks).
+- A secret in the title / text → `can_approve: false`, warning `SECRET_IN_ACTION`, `security.alarm: true`,
+  `security.masked` counts it; the secret is never stored (the card shows the masked text).
+- No title / text (or too long) → `can_approve: false`, warning `NO_TITLE`.
+
+**Response `200`, new status `action_proposed`** (the `action` field is present only with this status):
+```json
+{
+  "request_id": "4b1c…",
+  "status": "action_proposed",
+  "answer": "Please check the action below. Nothing happens until you approve it.",
+  "action": {
+    "id": "9f2c…(32 hex)",
+    "kind": "jira_task",
+    "origin": "command",
+    "status": "pending",
+    "created_at": "2026-12-08T10:00:00+00:00",
+    "expires_at": "2026-12-08T10:30:00+00:00",
+    "title": "Add this task to Jira?",
+    "fields": [
+      {"label": "Project", "value": "DEV"},
+      {"label": "Assignee", "value": "ali"},
+      {"label": "Title", "value": "Fix refund limit check"}
+    ],
+    "diff": null,
+    "warnings": [],
+    "can_approve": true
+  },
+  "sources": [],
+  "removed_messages": [],
+  "security": {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": false}
+}
+```
+- `title`: `Add this task to Jira?` (jira_task), `Send this Slack message?` (slack_dm), `Post this to Slack?`
+  (slack_post), `Open this pull request?` (github_pr).
+- `fields` labels: jira_task `Project`, `Assignee`, `Title`, `Description` (only if given); slack_dm `To`, `Message`;
+  slack_post `Channel` (`#dev`), `Message`. Values are plain text; the screen never makes them links.
+- The `Message` value is the exact text that will be sent: `Message from <asker username> via Agent Stack: <text>`.
+- `diff`: `null`, or (github_pr only) `{"path", "old", "new"}`.
+- A row is written to `actions` only when `can_approve` is true; otherwise `action.id` is `null` and nothing is stored.
+- `expires_at` = `created_at` + `ACTION_TTL_MINUTES` (default 30).
+
+### `GET /api/actions` (S6-15)
+Session required. `?status=pending` (default) or `?status=all` (anything else → `422`). → `200 {"actions": [...]}`:
+the action objects above, only rows whose approver is the asker, newest first, at most 50. `all` also lists finished
+rows (their `fields` are `[]` because the payload was cleared) with `result: {"ref", "url"} | null` and `error_code`.
+Rows past `expires_at` are marked `expired` before listing.
+
+### `POST /api/actions/{id}/approve` (S6-15; executors S6-16, S6-17)
+Session required. Empty body: any byte, even `{}`, → `422`.
+1. Unknown id **or** an action of another person → `404 NOT_FOUND` (the same body).
+2. Not `pending` / `snoozed` → `409 ACTION_NOT_PENDING`. Past `expires_at` → status `expired`, `410 ACTION_EXPIRED`.
+3. One `UPDATE … WHERE status IN ('pending','snoozed')` sets `running`: two parallel approvals run the executor once
+   (the second gets `409 ACTION_NOT_PENDING` or the same `410`).
+4. Every check above runs again from the database and the settings. A failed check → status `failed`, `error_code` =
+   the reason, `409 {"error": {"code": "ACTION_STALE", "message": "…", "reason": "<CODE>"}}`. Nothing is sent.
+5. Success → `200 {"action": {…, "status": "done", "result": {"ref": "DEV-15", "url": "https://…"}}}`.
+   A Slack / Jira error → status `failed`, `error_code` `TARGET_ERROR` (or `ISSUE_TYPE_MISSING`), `502 TARGET_ERROR`.
+   Never `200`. The payload is cleared (`{}`) in every final status.
+6. Every outcome writes one audit row, step `action` (decision `ok` / `stopped` / `error`, the reason code, no text).
+
+Executors (`app/actions/registry.py`: `recheck(conn, action, approver) -> reason | None`, `execute(conn, action) ->
+ActionResult(ref, url)`, raises `TargetError`):
+- `jira_task` (S6-16): finds the issue type named `JIRA_TASK_ISSUE_TYPE` (default `Task`) in the project (missing →
+  `failed`, `ISSUE_TYPE_MISSING`), then **one** `POST /rest/api/3/issue` with the project **id**, the title as
+  `summary`, the assignee's account id and a description whose last paragraph is `Created by <username> via Agent Stack`.
+  `result` = `{"ref": "DEV-15", "url": "<JIRA_BASE_URL>/browse/DEV-15"}`. `create_issue` is the only write to Jira.
+- `slack_dm` (S6-17): `conversations.open` with the recipient's Slack id; the channel it gives back must start with
+  `D` (a direct message), otherwise nothing is sent and `502`. Then one `chat.postMessage` to that channel with the exact
+  card text, link previews off. `result` = `{"ref": "<ts>", "url": null}`.
+- `slack_post` (S6-17): one `chat.postMessage` to the channel **id** of the card (`C…`/`G…` only), the exact card text,
+  link previews off. Slack `not_in_channel` (the bot was not invited) → `502`. `result` = `{"ref": "<ts>", "url": null}`.
+  A channel renamed after the card, or another channel with the same name, changes nothing: the id decides.
+
+### `POST /api/actions/{id}/cancel` (S6-15)
+Session required. Body `{"reason": "cancel" | "not_now" | "dismiss"}` (anything else → `422`). The same `404` rule.
+`cancel` → `cancelled`, `dismiss` → `dismissed`, `not_now` → `snoozed` (only for assistant actions; for a command it is
+`cancelled`). → `204`. Not pending / snoozed → `409 ACTION_NOT_PENDING`; expired → `410 ACTION_EXPIRED`.
+
+### `GET /api/admin/actions?limit=100` (S6-15)
+Admin only. → `200 {"actions": [{"id","created_at","kind","origin","requested_by","approver","status","decided_at",
+"result_ref","error_code"}]}` (`requested_by` / `approver` = usernames or `null`), newest first, `limit` 1–500. Never
+payload, title, text or diff.
+
 ## 10. Errors — every error has the same format
 
 ```json
@@ -533,6 +667,9 @@ All errors keep the v5 format `{"error": {"code", "message"}}`. Admin endpoints:
 | 500 | `SERVER_ERROR` | Unexpected error. | |
 
 Errors added in v6 are listed with their endpoints in sections 9d–9k: `404 INVITE_INVALID`, `409 USERNAME_TAKEN`, `422 WEAK_PASSWORD`, `429 TOO_MANY_REQUESTS`, `404 NOT_FOUND`, `409 SELF_DEACTIVATE`, `409 PERSON_INACTIVE`, `503 CONNECT_NOT_CONFIGURED`, `409 SYNC_RUNNING`.
+
+Errors added in v7 (section 9l, S6-15): `404 NOT_FOUND` (an unknown action or another person's), `409 ACTION_NOT_PENDING`,
+`410 ACTION_EXPIRED`, `409 ACTION_STALE` (with `reason`), `502 TARGET_ERROR` (Slack or Jira failed; the action is `failed`).
 
 401 means "sign in"; 403 means "you are signed in, but you may not do this". "No access to a channel" is not an error: it is `200` with `status: "no_access"`.
 
@@ -560,6 +697,17 @@ The frontend may show the `error.message` text to the user; messages never conta
 | `NOT_PROJECT_MEMBER` | authorization | (v6, S5-09) The person's Jira account may not browse the project. |
 | `NO_JIRA_DATA` | data_selection | (v6, S5-09) The database has no Jira data. |
 
+**Action codes (v7, section 9l).** They are card `warnings`, the `error_code` of an action and the `reason_code` of
+`action` audit rows; the gateway steps above never give them:
+- `UNKNOWN_PERSON`, `ASSIGNEE_NOT_LINKED`, `ASSIGNEE_NO_ACCESS`, `RECIPIENT_NOT_LINKED`, `SECRET_IN_ACTION`, `NO_TITLE`
+  (S6-15): why a card cannot be approved, or why the recheck at approval failed. At approval `NO_JIRA_ACCOUNT`,
+  `PROJECT_NOT_ALLOWED`, `NOT_PROJECT_MEMBER`, `NO_SLACK_ACCOUNT` and (S6-17) `CHANNEL_NOT_ALLOWED`, `NOT_CHANNEL_MEMBER`
+  are used with the same meaning as above.
+- `NO_EXECUTOR` (S6-15): no executor for this kind is merged yet; nothing was sent.
+- `TARGET_ERROR` (S6-15): Slack or Jira returned an error or did not answer. `ISSUE_TYPE_MISSING` (S6-16): the project
+  has no issue type named `JIRA_TASK_ISSUE_TYPE`.
+- `NOT_FOUND`, `ACTION_NOT_PENDING`, `ACTION_EXPIRED` (S6-15): an approve / cancel that did nothing.
+
 The reason codes of Slack sync are in `docs/data-model.md`. From schema version 4 (S2-02) the step column also accepts login and logout; the login endpoint writes these events from S2-03, the gateway writes its step events from S2-04. `CHANNEL_NOT_ALLOWED` normally comes from `authorization`; `data_selection` checks the channel again as a second layer (e.g. a setting changed between the two steps). If a question names several channels, the first refused name gives the code; for each name the channel rule comes before membership, and `NO_SLACK_ACCOUNT` comes before both. An unexpected error has no code: the step is `stopped` with `reason_code` `null`. A secret in the question does not stop the request, so it has no reason code: it is shown by `alarm` (section 9, from S3-08).
 
 ## Version notes
@@ -570,3 +718,9 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
 - **v5 (S4-01):** Sprint 4 contract and test helpers. Added: the new `no_access` answer text, "There is no channel you can ask about with this name." (it was "You don't have access to this information."), the same for a channel that does not exist, is not allowed, or the person is not a member of; panel reason codes unchanged (S4-01). `security.suspicious` is filled and the removed messages are not in `sources`; if all selected messages are suspicious the AI is not called (200, "No messages were found for this question."); `503 SECURITY_CHECK_UNAVAILABLE` with the `sanitization` / `stopped` event and the reason code `SECURITY_CHECK_UNAVAILABLE`; the table `suspicious_messages` (schema 8) (S4-02). `GET /api/channels` (S4-03). `GET /api/admin/masked-texts` (S4-10). Test helpers `fake_detector` and `detector_unavailable` (S4-01). This version only writes the table into the contract; the behaviour of S4-02, S4-03 and S4-10 comes with their own tasks.
 - **v6 (S5-01):** Sprint 5 contract, schema 9 and settings. Added (the behaviour of each endpoint comes with its own task, section 0): invites (9d), people (9e), Connect Slack / Connect Jira (9f), summary (9g), security screen data (9h), targets in a question and `needs_target` (9i), Jira projects (9j), admin sources and sync (9k); `status: "needs_target"`; `sources[].source` and Jira source ids; `jira_linked` in login and `me`; `source` and `author` in masked-texts items; five reason codes (`NO_TARGET`, `NO_JIRA_ACCOUNT`, `PROJECT_NOT_ALLOWED`, `NOT_PROJECT_MEMBER`, `NO_JIRA_DATA`). In S5-01 itself only these change: the `source` field, `jira_linked`, the masked-texts fields, the schema, and the refusal of every upper case `@KEY` question; the no_access sentence stays as in v5.
 - **v6 update (S5-17):** `removed_messages[].text` in `POST /api/ask` (section 8): the stored text of each removed message, secrets masked once more, at most 1000 characters + `…`. It replaces the earlier "never the text" rule on purpose, so an innocent message the detector got wrong is not missed. Still never the message id; never sent to the AI; never in the audit log. The screen shows the text as plain text with the note "Do not open links in these messages." and writes its own note under the answer. No other field, request, error or reason code changes.
+- **v7 (Sprint 6):** Approved actions (9l). S6-15: people handles, `+username`, the action commands, `status:
+  "action_proposed"` with the `action` object (absent in every other answer, so v6 answers are unchanged), list /
+  approve / cancel, the admin list, schema 10 (`actions`, audit step `action`), errors `ACTION_NOT_PENDING`,
+  `ACTION_EXPIRED`, `ACTION_STALE`, `TARGET_ERROR` and the reason codes of section 11. S6-16: the `jira_task` executor,
+  `ISSUE_TYPE_MISSING`, `jira_items.assignee_id`. S6-17: the `slack_dm` executor, the `slack_post` command and
+  executor, `CHANNEL_NOT_ALLOWED` / `NOT_CHANNEL_MEMBER` as action reasons.
