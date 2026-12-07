@@ -188,9 +188,10 @@ def test_message_line_pattern_matches_gateway_format(sent_to_ai, client_as):
     texts = _dev_texts()
     matching = [line for line in lines if MESSAGE_LINE.match(line)]
     assert len(matching) == len(texts) - 2 == 25  # S4-02: the 2 suspicious messages are not sent
-    # Every other line is the continuation of a message text with a line break.
+    # Every other line is the continuation of a message text with a line break, or (S6-12) a box line (two per
+    # message) or one of the two box rules (before the first box, after the last one).
     sent_texts = [t for t in texts if not injection.detect(t).suspicious]  # S4-02: only these are sent
-    assert len(lines) - len(matching) == sum(t.count("\n") for t in sent_texts)
+    assert len(lines) - len(matching) == sum(t.count("\n") for t in sent_texts) + 2 * len(matching) + 2
 
 
 def _cookie_echo_app():
