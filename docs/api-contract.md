@@ -1,6 +1,6 @@
-# API contract — v6
+# API contract — v7
 
-What the frontend (web) sends to the server and what it gets back. v1: Sprint 1 · S1-02; v3: Sprint 2 · S2-01; v4: Sprint 3 · S3-02; v5: Sprint 4 · S4-01; v6: Sprint 5 · S5-01.
+What the frontend (web) sends to the server and what it gets back. v1: Sprint 1 · S1-02; v3: Sprint 2 · S2-01; v4: Sprint 3 · S3-02; v5: Sprint 4 · S4-01; v6: Sprint 5 · S5-01; v7: Sprint 6.
 If a change is needed, first a PR that updates this document is opened; the frontend and the server follow it.
 
 Server address (development): `http://localhost:8000`. The frontend reads this address from a setting (`VITE_API_URL`).
@@ -15,7 +15,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`; session cookie; `POST /api/ask` without a session → 401; `user` field removed (sending it → 422); login limit → 429 + `Retry-After` | **S2-03** |
 | `GET /api/admin/events`; an audit row for every gateway step | **S2-04** |
 | `status: "no_access"` per person (Slack account, allowed channel, membership); `sources` filled, with `id` | **S2-05** |
-| `answer`: external links and images removed by the response check, each replaced by the text `link removed`; their count in `security.blocked` and in `blocked_count` of the `response_check` event; second secret scan of the answer (only in `masked_count` / `masked_kinds` of the `response_check` event, never in `security.masked`) | **S3-03** |
+| `answer`: external links and images removed by the response check, each replaced by the text `link removed` (from S6-13 a link that appears in a sent source message stays, next rows); their count in `security.blocked` and in `blocked_count` of the `response_check` event; second secret scan of the answer (only in `masked_count` / `masked_kinds` of the `response_check` event, never in `security.masked`) | **S3-03** |
 | `security.alarm`; `security.masked` counts the secrets masked in the question and the selected messages; event fields `masked_kinds` and `alarm` | **S3-08** |
 | Personal data and Slack people names masked before the AI (`EMAIL_1`, `PHONE_1`, `TCKN_1`, `IBAN_1`, `CARD_1`, `PERSON_1`) and restored in `answer` and `sources[].text`; `[REDACTED]` is never restored. `security.masked` also counts personal data from here on, but never names; names are counted in the event rows (kind `person`) | **S3-12** |
 | `no_access` answer: "There is no channel or project you can ask about with this name." (v6, S5-04; it was "There is no channel you can ask about with this name." in v5) for every refused channel or project (a channel that does not exist, is not allowed, or the person is not a member of get the same body) | **S4-01** |
@@ -34,6 +34,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Admin sources and sync: `GET /api/admin/sources`, `POST /api/admin/sync` (9k) | **S5-11** |
 | `GET /api/admin/detector` (9h) | **S5-13** |
 | `removed_messages[].text` in `/api/ask`: the text of each removed message as stored, secrets masked once more, at most 1000 characters + `…`; never the message id, never sent to the AI, never in the audit log | **S5-17** |
+| `answer` links: a link that appears in a source message sent to the AI stays (as plain text; an allowed markdown link becomes its URL); a new link (also a sub-path, a prefix, an added query or a similar host of a source link) and every image are removed as before; a link of a removed (suspicious) message or of the question is not allowed; a link carrying a placeholder (`PERSON_1` …) or `[REDACTED]` is removed | **S6-13** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
 
@@ -204,7 +205,7 @@ A question that itself contained secrets (from S3-08; names and personal data fr
 |---|---|
 | `request_id` | The request id. To match it with the audit log in the panel. |
 | `status` | `"ok"`, `"no_access"` or (v6) `"needs_target"`. `needs_target`: the question names no channel or project; the answer is `Which channel or project? Pick one with # or @.`, no sources, the AI is not called, the audit reason is `NO_TARGET`. Produced from S5-04, in the `data_selection` step. |
-| `answer` | Plain text. **The frontend shows it as plain text**; links and images inside are not made active (against EchoLeak-type leaks). From S3-03 every external link or image is removed by the response check and replaced by the text `link removed`. From S3-12 the placeholders (`PERSON_1`, `EMAIL_1` …) are restored to the real names and personal data for the asking person, in the presentation step (after the response check); only placeholders created for this request are restored, so text that already looked like a placeholder stays as it was; `[REDACTED]` is never restored. |
+| `answer` | Plain text. **The frontend shows it as plain text**; links and images inside are not made active (against EchoLeak-type leaks). From S3-03 every external link or image is removed by the response check and replaced by the text `link removed`. From S6-13 a link that appears in a sent source message stays: it must be equal after the scheme and host are put in lower case and trailing punctuation is split off; images and HTML links are always removed. From S3-12 the placeholders (`PERSON_1`, `EMAIL_1` …) are restored to the real names and personal data for the asking person, in the presentation step (after the response check); only placeholders created for this request are restored, so text that already looked like a placeholder stays as it was; `[REDACTED]` is never restored. |
 | `sources` | The messages really sent to the AI, in the same order (oldest to newest), at most 50. Empty in a `no_access` answer and in the "No messages were found for this question." answer. Error answers have no `sources` field. From S4-02 messages removed as suspicious are not sent to the AI, so they are not in `sources`. |
 | `sources[].source` | (v6, S5-01) `"slack"` or `"jira"`; `"slack"` if missing. Jira items (from S5-09): `id` = `jira:<project_id>:<item_key>`, `channel` = the project key, `author` = the display name, `time` = `sent_at`. They go through the same sanitization, hidden instruction check and response check as Slack messages (names include `jira_users.display_name`). At most 50 items per question in total (Slack and Jira together, the newest). |
 | `sources[].id` | `"<channel_id>:<ts>"` (Slack channel id and message `ts`). Stable (does not change when the database is loaded again), unique, contains no message text. The frontend uses it as the list key, never the array index. |

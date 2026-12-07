@@ -30,7 +30,7 @@ from .database.detector_records import ScoreRow, write_detector_scores
 from .filters import injection
 from .filters.api import Vault, mask_secrets
 from .filters.normalize import normalize
-from .filters.output import clean_answer
+from .filters.output import allowed_urls_from, clean_answer
 from .schemas import AskResponse, RemovedMessage, SecuritySummary, SourceMessage
 
 log = logging.getLogger("agentstack")
@@ -499,7 +499,7 @@ def _write_call_record(
 
 # --- 6. Response check (Stage 3-4): removing external links/images, second secret scan.
 def response_check(c: RequestContext) -> None:
-    cleaned = clean_answer(c.model_answer)
+    cleaned = clean_answer(c.model_answer, allowed_urls_from(m.text for m in c.sources))  # S6-13
     c.model_answer = cleaned.text
     c.security.blocked += cleaned.links_removed + cleaned.images_removed
     c.answer_masked_kinds = dict(cleaned.secrets)
