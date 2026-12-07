@@ -250,6 +250,13 @@ Settings (`.env`):
   project loses access at the next sync. Someone no longer in the site's user list keeps their items as author but
   browses nothing.
 - Secrets are masked before writing (`[REDACTED]`, the same filter as Slack); `check_db` scans Jira items too.
+- **Restricted items are never stored (S6-14):** an issue with a security level (and its comments) and a comment
+  visible only to a role or group. The summary line counts them (`N skipped (M restricted)`).
+- **What is gone from Jira is removed (S6-14):** an issue Jira still returns but that is not stored now (it became
+  restricted, moved, emptied), and an issue created in the sync window (`--days`, default 30) that Jira no longer
+  returns (deleted or moved), are deleted with their comments; the comments of every synced issue are made equal to
+  Jira's list. The summary line ends with `· N removed`. **Known limit:** an issue created before the window that was
+  deleted or moved in Jira stays until a `--from-scratch` sync.
 - A 429 answer is retried after `Retry-After` (at most 3 attempts); a project that still fails writes nothing and the
   run ends with `error` (exit 1). Every run is a row in `sync_runs` (`trigger='command'`).
 - Exit codes of the sync: 0 ok (or not configured), 1 at least one project failed, 2 could not start / invalid settings.

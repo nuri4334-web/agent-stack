@@ -8,6 +8,11 @@ Run (inside server/): .venv/Scripts/python -m app.jira_connector.sync [--days 30
   project in its own transaction. A project that fails (429 after 3 attempts, a filter error) writes nothing.
 - Secrets are masked before writing ([REDACTED], the same filter as the Slack sync); there is no raw text column.
 - Running it again does not duplicate items (UNIQUE project_id + item_key); a changed text is updated.
+- S6-14: an issue with a security level and a comment with a visibility rule are never stored (skip reasons
+  restricted_issue / restricted_comment). What Jira no longer gives is removed: an issue of the project that Jira
+  returned but that is not stored now (restricted, moved, emptied) and an issue created in the sync window that Jira
+  did not return (deleted, moved) are deleted with their comments; the comments of every synced issue are made equal
+  to Jira's list. Known limit: a deleted or moved issue created before the window stays until --from-scratch.
 - Every run is one sync_runs row. The e-mail, the token and the body of an error answer never reach the output.
 """
 import argparse
@@ -17,7 +22,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .. import settings
@@ -46,6 +51,7 @@ class ProjectResult:
     skipped: Counter = field(default_factory=Counter)
     people: int = 0
     deleted_items: int = 0
+    removed_items: int = 0  # S6-14: rows deleted because Jira no longer gives them
     error_kind: str | None = None
 
 
@@ -181,11 +187,18 @@ def _write_lists(
 
 # --- one project ----------------------------------------------------------------------------------------------
 
-def _fetch_project(client: JiraClient, jira_id: str, days: int, result: ProjectResult) -> list[dict]:
-    """Issues and their comments as rows (not masked yet). Issues of another project are dropped."""
+def _fetch_project(
+    client: JiraClient, jira_id: str, days: int, result: ProjectResult, returned: set[str] | None = None,
+) -> list[dict]:
+    """Issues and their comments as rows (not masked yet). Issues of another project are dropped.
+
+    returned (S6-14): filled with the key of every issue Jira gave for this project, stored or not.
+    """
     rows: list[dict] = []
     for issue in client.search_issues(jira_id, days):
         result.fetched += 1
+        if returned is not None and isinstance(issue, dict) and isinstance(issue.get("key"), str):
+            returned.add(issue["key"])  # S6-14: Jira gave it here; if it is not stored now, the old row goes
         project = (issue.get("fields") or {}).get("project") if isinstance(issue, dict) else None
         if isinstance(project, dict) and str(project.get("id", jira_id)) != jira_id:
             result.skipped["other_project"] += 1
@@ -205,9 +218,48 @@ def _fetch_project(client: JiraClient, jira_id: str, days: int, result: ProjectR
     return rows
 
 
+def _remove_gone(
+    connection: sqlite3.Connection, jira_id: str, rows: list[dict], returned: set[str], window_start: str,
+) -> int:
+    """S6-14: deletes what Jira no longer gives for this project (in the open transaction); returns the row count.
+
+    - an issue Jira returned but that is not stored now (restricted, emptied, ...), with its comments;
+    - an issue created since window_start that Jira did not return (deleted or moved), with its comments;
+    - a comment of a synced issue that is not in Jira's comment list now (deleted or restricted).
+    """
+    kept_issues = {r["item_key"] for r in rows if r["kind"] == "issue"}
+    kept_comments = {r["item_key"] for r in rows if r["kind"] == "comment"}
+    gone = [
+        key for key, sent_at_in_window in connection.execute(
+            "SELECT item_key, julianday(sent_at) >= julianday(?) FROM jira_items "
+            "WHERE project_id = ? AND kind = 'issue'",
+            (window_start, jira_id),
+        )
+        if key not in kept_issues and (key in returned or sent_at_in_window)
+    ]
+    removed = 0
+    for key in gone:
+        removed += connection.execute(
+            "DELETE FROM jira_items WHERE project_id = ? AND (item_key = ? OR (kind = 'comment' AND "
+            "substr(item_key, 1, length(?) + 2) = ? || '#c'))",
+            (jira_id, key, key, key),
+        ).rowcount
+    for key in sorted(kept_issues):
+        for (comment_key,) in connection.execute(
+            "SELECT item_key FROM jira_items WHERE project_id = ? AND kind = 'comment' "
+            "AND substr(item_key, 1, length(?) + 2) = ? || '#c'",
+            (jira_id, key, key),
+        ).fetchall():
+            if comment_key not in kept_comments:
+                removed += connection.execute(
+                    "DELETE FROM jira_items WHERE project_id = ? AND item_key = ?", (jira_id, comment_key),
+                ).rowcount
+    return removed
+
+
 def _sync_project(
     connection: sqlite3.Connection, client: JiraClient, project: dict, allowed: list[str], blocked: list[str],
-    *, days: int,
+    *, days: int, window_start: str | None = None,
 ) -> ProjectResult:
     jira_id = project["jira_id"]
     result = ProjectResult(key=project["key"], name=project["name"], status="ok")
@@ -221,8 +273,9 @@ def _sync_project(
     if status != ALLOWED:
         result.status = status
         return result
+    returned: set[str] = set()
     try:
-        rows = _fetch_project(client, jira_id, days, result)
+        rows = _fetch_project(client, jira_id, days, result, returned)
     except JiraError as error:
         return failed(error)
     # Secrets are masked before the transaction: if the filter fails nothing of this project is written.
@@ -263,6 +316,8 @@ def _sync_project(
                     result.updated_items += changed
                 else:
                     result.new_items += changed
+            if window_start is not None:
+                result.removed_items = _remove_gone(connection, jira_id, rows, returned, window_start)
     except sqlite3.Error as error:
         return failed(error)
     result.people = connection.execute(
@@ -336,6 +391,7 @@ def run_jira_sync(
             if project_status(project["jira_id"], allowed, blocked) == ALLOWED:
                 results[project["jira_id"]] = _sync_project(
                     connection, client, project, allowed, blocked, days=days,
+                    window_start=(now() - timedelta(days=days)).isoformat(),
                 )
 
         # 4. Summary and the sync_runs row.
@@ -372,8 +428,11 @@ def _project_line(r: ProjectResult, width: int) -> str:
     if r.status == "error":
         return f"{key} ERROR     {r.error_kind} (nothing of this project was written)"
     skipped = sum(r.skipped.values())
+    restricted = r.skipped["restricted_issue"] + r.skipped["restricted_comment"]
+    extra = f" ({restricted} restricted)" if restricted else ""  # S6-14
+    removed = f" · {r.removed_items} removed" if r.removed_items else ""  # S6-14: gone from Jira
     return (f"{key} ok        {r.new_items} new, {r.updated_items} updated / {r.fetched} fetched / "
-            f"{skipped} skipped · {r.people} people")
+            f"{skipped} skipped{extra} · {r.people} people{removed}")
 
 
 def print_summary(result: SyncResult, write: Callable[[str], None]) -> None:

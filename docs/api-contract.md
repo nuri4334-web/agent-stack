@@ -429,7 +429,7 @@ The texts the panel may show for control, newest first: what was sent to the AI 
 | `items[].author` | (v6, S5-01) The **real** display name of the author of a removed message (admin only; the text itself stays masked); `null` for `sent`. |
 | `items[].text` | The masked text, as stored. Secrets and personal data are already masked; the stored text never holds a real secret value. |
 
-Stored data (schema 8, S4-02; schema 9, S5-01 adds `source` and `author_name`): the table `suspicious_messages(id, request_id, created_at, channel_name, masked_text, source, author_name)` holds the removed messages. Like `masked_texts`, its rows are deleted after 7 days. No text is ever written to the event list (section 9).
+Stored data (schema 8, S4-02; schema 9, S5-01 adds `source` and `author_name`): the table `suspicious_messages(id, request_id, created_at, channel_name, masked_text, source, author_name)` holds the removed messages. Like `masked_texts`, its rows are not deleted yet (future work, S5-K40). No text is ever written to the event list (section 9).
 
 ### Errors
 - No session, an expired session or an inactive account → `401 UNAUTHENTICATED`.
