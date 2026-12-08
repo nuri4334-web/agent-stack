@@ -9,10 +9,12 @@ import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from . import ai, settings
 from .accounts.rules import SignedInPerson
+from .actions import checks as action_checks, store as action_store
+from .actions.commands import Command, parse_command
 from .audit.event_limit import UnauthenticatedEventLimiter, unauthenticated_event_limiter
 from .audit.log import AuditWriteError, write_ai_call, write_event
 from .audit.rules import add_counts, gateway_event, screen_masked
@@ -31,7 +33,7 @@ from .filters import injection
 from .filters.api import Vault, mask_secrets
 from .filters.normalize import normalize
 from .filters.output import clean_answer
-from .schemas import AskResponse, RemovedMessage, SecuritySummary, SourceMessage
+from .schemas import ActionField, ActionView, AskResponse, RemovedMessage, SecuritySummary, SourceMessage
 
 log = logging.getLogger("agentstack")
 
@@ -605,6 +607,9 @@ def record_unauthenticated_ask(
 def handle_question(
     question: str, person: SignedInPerson | None, now: Callable[[], datetime] = _utc_now,
 ) -> AskResponse:
+    command = parse_command(question)  # S6-15: the user's own command; anything else runs exactly as in v6
+    if command is not None:
+        return run_action_command(question, person, command, now)
     c = RequestContext(question=question, person=person, now=now)
     # Every request opens its own connection (FastAPI requests run in separate threads).
     c.connection = connect(settings.DATABASE_PATH)
@@ -641,4 +646,88 @@ def handle_question(
         sources=c.sources if c.status == "ok" else [],
         removed_messages=c.removed_messages if c.status == "ok" else [],
         security=c.security,
+    )
+
+
+# --- S6-15: an action command (API contract v7 C3). The AI and the detector are never called; nothing is read from a
+# message. Steps: identity -> authorization (C3a: may the asker do this; who is the other person) -> sanitization (the
+# secret scan of the title / text) -> presentation (the card; the row is stored only if it can be approved).
+ACTION_PROPOSED_ANSWER = "Please check the action below. Nothing happens until you approve it."
+
+
+def run_action_command(
+    question: str, person: SignedInPerson | None, command: Command, now: Callable[[], datetime] = _utc_now,
+) -> AskResponse:
+    c = RequestContext(question=question, person=person, now=now)
+    c.connection = connect(settings.DATABASE_PATH)
+    view: ActionView | None = None
+    try:
+        create_tables(c.connection)
+
+        def step(name: str, run: Callable[[], None]) -> None:
+            start = time.perf_counter()
+            try:
+                run()
+            except Exception:
+                c.stopped = True
+                _write_step_event(c, name, _elapsed_ms(start))
+                raise
+            _write_step_event(c, name, _elapsed_ms(start))
+
+        step("identity", lambda: identity(c))
+        if not c.stopped:
+            proposal = action_checks.Proposal(kind=command.kind)
+
+            def authorize() -> None:
+                nonlocal proposal
+                proposal = action_checks.propose(c.connection, c.person, command)
+                c.channel_id = proposal.channel_id
+                if proposal.no_access:
+                    c.status = "no_access"
+                    c.reason_code = proposal.no_access
+                    c.stopped = True
+
+            def sanitize() -> None:
+                c.masked_kinds = dict(sorted(proposal.secret_counts.items()))
+                c.security.masked = screen_masked(c.masked_kinds)
+                c.security.alarm = bool(proposal.secret_counts)  # C3a: any secret in the title / text
+
+            def present() -> None:
+                nonlocal view
+                view = _action_card(c, command, proposal)
+
+            step("authorization", authorize)
+            if not c.stopped:
+                step("sanitization", sanitize)
+                step("presentation", present)
+    finally:
+        c.connection.close()
+
+    if c.status == "no_access" or view is None:
+        return AskResponse(request_id=c.request_id, status="no_access", answer=NO_ACCESS_ANSWER)
+    return AskResponse(
+        request_id=c.request_id, status="action_proposed", answer=ACTION_PROPOSED_ANSWER, action=view,
+        security=c.security,
+    )
+
+
+def _action_card(c: RequestContext, command: Command, proposal: "action_checks.Proposal") -> ActionView:
+    """The card of C3. A row is written only when the action can be approved; otherwise its id is null."""
+    fields = [ActionField(label=label, value=value) for label, value in proposal.fields]
+    if not proposal.warnings:
+        row = action_store.create_action(
+            c.connection, command.kind, "command", c.person.id, proposal.payload, settings.ACTION_TTL_MINUTES,
+            requested_by=c.person.id, request_id=c.request_id,
+        )
+        return ActionView(
+            id=row.id, kind=row.kind, origin="command", status="pending", created_at=row.created_at,
+            expires_at=row.expires_at, title=action_checks.CARD_TITLES[row.kind], fields=fields, diff=None,
+            warnings=[], can_approve=True,
+        )
+    created = action_store.utc_now()
+    return ActionView(
+        id=None, kind=command.kind, origin="command", status="pending", created_at=created.isoformat(),
+        expires_at=(created + timedelta(minutes=settings.ACTION_TTL_MINUTES)).isoformat(),
+        title=action_checks.CARD_TITLES[command.kind], fields=fields, diff=None, warnings=list(proposal.warnings),
+        can_approve=False,
     )

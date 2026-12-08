@@ -4,7 +4,7 @@ The server's SQLite tables. Sprint 1 · S1-03; accounts and sessions: Sprint 2 �
 
 - The database is opened with Python's own `sqlite3` module; there is no extra package, ORM or migration tool.
 - The file location is the `DATABASE_PATH` setting in `.env` (a relative path is resolved from the repo root). Tests use an in-memory (`:memory:`) database or a seeded database in a temporary folder; they never touch the real file.
-- The schema version is kept in `PRAGMA user_version`; the current version is **9** (S5-01: the Sprint 5 tables `invitations`, `oauth_states`, `jira_projects`, `jira_users`, `jira_project_access`, `jira_items`, `sync_runs`, `detector_scores`, `detector_measurements`, and the columns `source` and `author_name` of `suspicious_messages`; version 8, S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
+- The schema version is kept in `PRAGMA user_version`; the current version is **10** (S6-15: the `actions` table and the audit step `action`; S6-16: `jira_items.assignee_id`; version 9, S5-01: the Sprint 5 tables `invitations`, `oauth_states`, `jira_projects`, `jira_users`, `jira_project_access`, `jira_items`, `sync_runs`, `detector_scores`, `detector_measurements`, and the columns `source` and `author_name` of `suspicious_messages`; version 8, S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
 - All tables are `STRICT` (a value of the wrong type is rejected; at least SQLite 3.38.0 is needed: 3.37 for `STRICT`, 3.38 for the built-in JSON functions of the `secret_counts` check).
 - Time fields are ISO 8601 text (e.g. `2026-10-22T14:05:00+03:00`). The database does not fill in the time itself; the writing code always gives the time.
 - There is no cascading delete (`ON DELETE CASCADE`).
@@ -121,8 +121,8 @@ Decisions of the gateway steps and of Slack sync runs. There is no message text,
 | `created_at` | Time of the event. |
 | `request_id` | The request id (lower case hex characters, at most 64); for Slack sync it is the id of that run. |
 | `person_id` | The person who made the request (`people.id`); empty (NULL) if identity could not be found or for Slack sync. |
-| `step` | One of the 7 gateway steps (`identity` … `presentation`), `slack_sync`, `login` or `logout`. |
-| `decision` | `passed` / `stopped` for a gateway step, `login` and `logout`; `ok` / `error` for Slack sync. |
+| `step` | One of the 7 gateway steps (`identity` … `presentation`), `slack_sync`, `login`, `logout` or (schema 10, S6-15) `action`. |
+| `decision` | `passed` / `stopped` for a gateway step, `login` and `logout`; `ok` / `error` for Slack sync; `ok` / `stopped` / `error` for `action` (S6-15). |
 | `reason_code` | Fixed code of the decision (only upper case letters, digits and `_`, at most 40 characters; e.g. `NOT_CHANNEL_MEMBER`); can be empty. |
 | `channel_id` | The channel the event is about (`channels.slack_id`); e.g. a channel that could not be fetched; can be empty. |
 | `message_count` | Number of messages handled in the step; for Slack sync, the number of new messages. |
@@ -320,6 +320,7 @@ Issues and comments, like `messages`: **no raw text column**, secrets are alread
 | `clean_text` | Issue: `<summary>` + a line break + `<description>`; comment: its text. Secrets masked. `check_db` scans this column with the same rules as `messages.clean_text`. |
 | `is_suspicious` | NULL, 0 or 1 (as in `messages`). |
 | `secret_counts` | JSON object kind → count of the secrets masked before writing; never a value. |
+| `assignee_id` | (schema 10, S6-16) Who the issue is assigned to (`jira_users.account_id`). Only on `kind = 'issue'` (a check refuses it on a comment); NULL when the issue is unassigned or the person is not in `jira_users`. Written by Jira sync and seed load (an optional `assignee_id` on issue rows of the seed file; export writes it only when it is set). |
 
 The id of an item in the answer is `jira:<project_id>:<item_key>`.
 
@@ -334,6 +335,29 @@ Numbers only, never text: `request_id` (same format as `audit_events.request_id`
 ## 20. `detector_measurements` (S5-01; written by the measure command, S5-13)
 
 Counts only: `measured_at`, `threshold`, `total`, `injections`, `caught`, `normal_count`, `false_alarms`.
+
+## 21. `actions` (schema 10, S6-15)
+
+One row per action card that can be approved (API contract 9l). A card with a warning (`can_approve: false`) is never
+stored.
+
+| Field | Description |
+|---|---|
+| `id` | 32 lower case hex characters (random). |
+| `created_at`, `expires_at` | ISO 8601 UTC; `expires_at` = `created_at` + `ACTION_TTL_MINUTES`. |
+| `kind` | `jira_task`, `slack_dm`, `github_pr` or (S6-17) `slack_post`. |
+| `origin` | `command` (a person typed it) or `assistant` (server code proposed it). |
+| `requested_by` | The person who typed the command (`people.id`); NULL for an assistant action. |
+| `approver_id` | The only person who may see, approve or cancel it (`people.id`). |
+| `request_id` | The `/api/ask` request that made it (same value as `audit_events.request_id`), or NULL. |
+| `status` | `pending` → `running` → `done` / `failed`; or `cancelled`, `dismissed`, `snoozed`, `expired`. |
+| `payload` | JSON object: what will be sent (e.g. jira_task `project_id`, `project_key`, `title`, `assignee_id`, `assignee_username`, `assignee_account_id`; slack_dm `recipient_id`, `recipient_username`, `recipient_slack_id`, `text`; slack_post `channel_id`, `channel_name`, `text`). Secrets are already masked. Kept only while the decision is open (`pending`, `snoozed`); `{}` in every other status. |
+| `decided_at` | When it was approved, cancelled or expired. |
+| `result_ref`, `result_url` | After `done`: the Jira key and link, or the Slack message ts (no link). |
+| `error_code` | After `failed`: a reason code (`TARGET_ERROR`, `ISSUE_TYPE_MISSING`, or the recheck reason, e.g. `ASSIGNEE_NO_ACCESS`). |
+
+Index `actions_approver_status` on (`approver_id`, `status`). Every approve / cancel writes one `audit_events` row with
+`step = action`, `request_id` = the action id, a decision and a reason code; never a title, text or payload.
 
 ## Accounts (S2-02)
 

@@ -4,7 +4,7 @@ Detailed description: docs/api-contract.md
 """
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer
 
 
 class AskRequest(BaseModel):
@@ -73,14 +73,107 @@ class SecuritySummary(BaseModel):
     alarm: bool = False  # True only if the question itself had a certain secret and the sanitization step ran (S3-08)
 
 
+# --- S6-15: actions (API contract v7, C3-C7). The card shows exactly what will be done; nothing happens before approval.
+
+ActionKind = Literal["jira_task", "slack_dm", "github_pr", "slack_post"]
+ActionStatus = Literal["pending", "running", "done", "failed", "cancelled", "dismissed", "snoozed", "expired"]
+
+
+class ActionField(BaseModel):
+    label: str  # "Project", "Assignee", "Title", "Description", "To", "Message", "Channel", ...
+    value: str  # plain text; the screen never makes it a link
+
+
+class ActionDiff(BaseModel):  # github_pr only (Nuri's cards)
+    path: str
+    old: str
+    new: str
+
+
+class ActionResultRef(BaseModel):
+    ref: str  # e.g. the Jira key "DEV-15" or the Slack message ts
+    url: str | None
+
+
+class ActionView(BaseModel):
+    """The action object of /api/ask (C3). `id` is null when nothing was stored (can_approve false)."""
+
+    id: str | None
+    kind: ActionKind
+    origin: Literal["command", "assistant"]
+    status: ActionStatus
+    created_at: str  # ISO 8601 in UTC
+    expires_at: str
+    title: str
+    fields: list[ActionField]
+    diff: ActionDiff | None = None
+    warnings: list[str] = []  # reason codes (C9), never a text
+    can_approve: bool
+
+
+class ActionListItem(ActionView):
+    """An action in GET /api/actions and in the approve answer (C4, C5): with its result and error code."""
+
+    result: ActionResultRef | None = None
+    error_code: str | None = None
+
+
+class ActionList(BaseModel):  # GET /api/actions (C4)
+    actions: list[ActionListItem]
+
+
+class ActionApproveResponse(BaseModel):  # POST /api/actions/{id}/approve (C5)
+    action: ActionListItem
+
+
+class ActionCancelRequest(BaseModel):  # POST /api/actions/{id}/cancel (C6)
+    model_config = ConfigDict(extra="forbid")
+
+    reason: Literal["cancel", "not_now", "dismiss"]
+
+
+class AdminActionItem(BaseModel):  # GET /api/admin/actions (C7): never payload, title, text or diff
+    id: str
+    created_at: str
+    kind: ActionKind
+    origin: Literal["command", "assistant"]
+    requested_by: str | None  # user names
+    approver: str | None
+    status: ActionStatus
+    decided_at: str | None
+    result_ref: str | None
+    error_code: str | None
+
+
+class AdminActionList(BaseModel):
+    actions: list[AdminActionItem]
+
+
+class PeopleHandle(BaseModel):
+    username: str
+
+
+class PeopleHandleList(BaseModel):  # GET /api/people/handles (C1): only the user name, never anything else
+    people: list[PeopleHandle]
+
+
 class AskResponse(BaseModel):
     request_id: str
-    status: Literal["ok", "no_access", "needs_target"] = "ok"
+    status: Literal["ok", "no_access", "needs_target", "action_proposed"] = "ok"
     answer: str
     sources: list[SourceMessage] = []
     # Messages removed before the AI (same number as security.suspicious), oldest first; never text or ids.
     removed_messages: list[RemovedMessage] = []
     security: SecuritySummary = SecuritySummary()
+    # S6-15: only in an "action_proposed" answer. Left out of every other answer, so a v6 answer stays exactly the same.
+    action: ActionView | None = None
+
+    @model_serializer(mode="wrap")
+    def _leave_out_missing_action(self, handler):
+        data = handler(self)
+        if self.action is None and isinstance(data, dict):
+            data.pop("action", None)
+        return data
 
 
 class AuditEventItem(BaseModel):
