@@ -251,7 +251,11 @@ def test_sources_are_the_messages_sent_to_the_ai_in_the_same_order(fixture_accou
     answer = _ask("ali", QUESTION_ALI)
     assert len(vaults) == 1
     data = vaults[0].restore(sent_to_ai[0])
-    assert data.endswith("\n".join(_line(s) for s in answer.sources))
+    # S6-12: each message is in its own box and a rule line follows the last box, so the data no longer ends with
+    # the lines; the lines inside the boxes, in order, are the sources.
+    tag = re.search(r"<<<msg-([0-9a-f]{16})>>>", data).group(1)
+    inside = re.findall(rf"<<<msg-{tag}>>>\n(.*?)\n<<</msg-{tag}>>>", data, re.DOTALL)
+    assert inside == [_line(s) for s in answer.sources]
     assert _query("SELECT messages_sent FROM ai_calls") == [(len(answer.sources),)]
 
 
@@ -346,7 +350,8 @@ def test_same_memberships_same_result_for_user_and_admin(fixture_accounts, sent_
     as_admin = gateway.handle_question(question, replace(person, role="admin"))
     as_user = gateway.handle_question(question, replace(person, role="user"))
     assert (as_admin.status, as_admin.answer, as_admin.sources) == (as_user.status, as_user.answer, as_user.sources)
-    assert len(set(sent_to_ai)) <= 1
+    # S6-12: the box code is random per request; apart from it the text sent to the AI is the same.
+    assert len({re.sub(r"[0-9a-f]{16}", "CODE", t) for t in sent_to_ai}) <= 1
 
 
 # --- Defense in depth

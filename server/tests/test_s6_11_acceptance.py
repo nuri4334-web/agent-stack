@@ -4,6 +4,7 @@ The detector is the fake of conftest (rule layer only, model score 0.0) or `dete
 The test database is the conftest seed (its messages have no verdict until a test checks them, like before S6-11).
 """
 import json
+import re
 import sqlite3
 from datetime import datetime, timezone
 
@@ -172,6 +173,10 @@ def test_k1_jira_seed_load_command_checks_too(tmp_path):
     assert lines[-2].startswith("Detector: ") and lines[-1].startswith("Loaded: ")
 
 
+def _same_box(text: str) -> str:
+    return re.sub(r"[0-9a-f]{16}", "CODE", text)
+
+
 # --- K2: a current stored verdict: the detector is not called, the answer is the same --------------------------------
 
 def test_k2_stored_verdicts_skip_the_detector_and_give_the_same_answer(client_as, detect_calls, sent_to_ai):
@@ -186,7 +191,8 @@ def test_k2_stored_verdicts_skip_the_detector_and_give_the_same_answer(client_as
     stored = ask(client)
     assert detect_calls == []
     assert without_id(stored) == without_id(live)
-    assert sent_to_ai == live_sent
+    # S6-12: every request has its own random box code; apart from it the text sent to the AI is the same.
+    assert [_same_box(t) for t in sent_to_ai] == [_same_box(t) for t in live_sent]
     assert TRAP in [m["text"] for m in stored["removed_messages"]]
 
 

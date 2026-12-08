@@ -272,7 +272,35 @@ Settings (`.env`):
 
 It finds DEV and OPS by key and writes only to projects whose real id is on `ALLOWED_JIRA_PROJECTS` (never HR).
 The read account needs "Create issues" and "Add comments" for this one run; Jira writes everything under that account.
-Every issue gets the label `agentstack-demo`; a project that already has one is skipped. The server never writes to Jira.
+Every issue gets the label `agentstack-demo`; a project that already has one is skipped. The server itself writes to
+Jira only when a person approves a task card (S6-16, next section).
+
+## Actions (S6-15, S6-16, S6-17)
+
+A person can ask the server to do something by typing a command in the question box; the answer is a card, and
+**nothing happens until the person approves it** (`POST /api/actions/{id}/approve`). At approval every check runs again
+(blocked lists always win). Text inside Slack or Jira data never starts an action. Details: `docs/api-contract.md` 9l.
+
+```text
+add a task for +ali in @DEV: Fix refund limit check       -> a Jira task in DEV, assigned to ali
+tell +ali on Slack: the refund fix is deployed            -> a Slack direct message to ali
+post to #dev: the refund fix is deployed                  -> a message in #dev (#dev kanalına yaz: ...)
+```
+
+| Setting | Meaning |
+|---|---|
+| `ACTION_TTL_MINUTES` | How long a card can be approved (default 30, 1–1440). After that it is `expired`. |
+| `JIRA_TASK_ISSUE_TYPE` | The Jira issue type of a new task, by name (default `Task`). A project without it: the action fails with `ISSUE_TYPE_MISSING`. |
+
+**Jira permissions (S6-16).** The account of `JIRA_EMAIL` needs, in every allowed project, **Create issues** and
+**Assign issues** (Jira → Project settings → Permissions). No new key. Every task it creates ends with
+"Created by <username> via Agent Stack". `create_issue` is the only write of the Jira client.
+
+**Slack bot scopes (S6-17).** api.slack.com/apps → the app → **OAuth & Permissions → Bot Token Scopes**: add
+`chat:write` and `im:write` (the read scopes stay), then **Reinstall to Workspace**. If Slack gives a new bot
+token, put it only in `.env` (`SLACK_BOT_TOKEN`). To post to a channel the bot must be a member of it
+(`/invite @agentstack-bot`); otherwise the action fails with `TARGET_ERROR`. A direct message goes only to the `D…`
+channel Slack opens for the person; the code has no way to send a direct message to a channel.
 
 ## Accounts
 

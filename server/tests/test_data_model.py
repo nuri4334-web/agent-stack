@@ -12,6 +12,7 @@ TABLES = {
     "channel_memberships", "messages", "audit_events", "ai_calls", "sessions", "masked_texts", "suspicious_messages",
     "invitations", "oauth_states", "jira_projects", "jira_users", "jira_project_access", "jira_items",
     "sync_runs", "detector_scores", "detector_measurements",
+    "actions",  # schema 10 (S6-15)
 }
 TOKEN_HASH = "ab" * 32
 TIME = "2026-10-22T14:05:00+03:00"

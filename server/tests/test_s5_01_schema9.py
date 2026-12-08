@@ -42,6 +42,7 @@ def test_new_tables_have_the_contract_columns(db):
     assert _columns(db, "jira_project_access") == ["project_id", "account_id", "updated_at"]
     assert _columns(db, "jira_items") == [
         "id", "project_id", "item_key", "kind", "author_id", "sent_at", "clean_text", "is_suspicious", "secret_counts",
+        "assignee_id",  # S6-16
         "detector_score", "detector_rule_hit", "detector_version",  # S6-11
     ]
     assert _columns(db, "sync_runs") == [

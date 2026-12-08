@@ -9,6 +9,8 @@ computed again from the project id when loading (rules.project_status, blocked w
 allowed is never loaded. Load masks secrets like sync does ([REDACTED]); export writes only the masked text stored in
 the database. The secret check runs on every file read and written: the token patterns must contain "EXAMPLE", and the
 Jira API token and e-mail of the read account may not appear.
+S6-16: an issue row may have an optional "assignee_id" (who it is assigned to); a comment row may not. A file without it
+loads as before (NULL), and export writes it only for an assigned issue, so an unassigned file stays the same.
 """
 import argparse
 import json
@@ -113,11 +115,18 @@ def export_seed(connection: sqlite3.Connection) -> dict:
     )
     items = _rows(
         connection,
-        "SELECT i.project_id, i.item_key, i.kind, i.author_id, i.sent_at, i.clean_text FROM jira_items i "
+        "SELECT i.project_id, i.item_key, i.kind, i.author_id, i.sent_at, i.clean_text, i.assignee_id "
+        "FROM jira_items i "
         "JOIN jira_projects p ON p.jira_id = i.project_id WHERE p.status = ? ORDER BY i.project_id, i.item_key",
         (ALLOWED,),
     )
-    involved = {a["account_id"] for a in access} | {i["author_id"] for i in items}
+    for item in items:  # S6-16: written only for an assigned issue
+        if item["assignee_id"] is None:
+            del item["assignee_id"]
+    involved = (
+        {a["account_id"] for a in access} | {i["author_id"] for i in items}
+        | {i["assignee_id"] for i in items if "assignee_id" in i}
+    )
     users = [
         u for u in _rows(
             connection, "SELECT account_id, display_name, is_active FROM jira_users ORDER BY account_id",
@@ -140,6 +149,10 @@ def write_seed_file(data: dict, path: Path, *, overwrite: bool = False, token: s
         file.write(content)
 
 
+# S6-16: the one optional field of an item row (issues only).
+OPTIONAL_ITEM_FIELDS = {"assignee_id": _is_id}
+
+
 def _validate(data: object) -> None:
     if not isinstance(data, dict) or data.get("format") != FORMAT or data.get("version") != VERSION:
         raise SeedError(f"Seed file is invalid: format must be '{FORMAT}' and version {VERSION}.")
@@ -149,12 +162,15 @@ def _validate(data: object) -> None:
         rows = data[list_name]
         if not isinstance(rows, list):
             raise SeedError(f"Seed file is invalid: {list_name} must be a list.")
+        optional = OPTIONAL_ITEM_FIELDS if list_name == "jira_items" else {}
         for index, row in enumerate(rows):
-            if not isinstance(row, dict) or set(row) != set(checks):
+            if not isinstance(row, dict) or not set(checks) <= set(row) <= set(checks) | set(optional):
                 raise SeedError(f"Seed file is invalid: {list_name}[{index}] has wrong fields.")
-            for name, check in checks.items():
+            for name, check in (checks | {n: c for n, c in optional.items() if n in row}).items():
                 if not check(row[name]):
                     raise SeedError(f"Seed file is invalid: {list_name}[{index}].{name}")
+            if "assignee_id" in row and row["kind"] != "issue":
+                raise SeedError(f"Seed file is invalid: {list_name}[{index}].assignee_id (only an issue has one)")
 
 
 def read_seed(path: Path, *, token: str = "", email: str = "") -> dict:
@@ -227,11 +243,12 @@ def load_seed(
                     )
                     counts["access_rows"] += 1
             for item in items:
+                # S6-16: an assignee who is not in the file's people is NULL, the same rule as sync.
                 connection.execute(
                     "INSERT INTO jira_items (project_id, item_key, kind, author_id, sent_at, clean_text, "
-                    "secret_counts) VALUES (:project_id, :item_key, :kind, :author_id, :sent_at, :clean_text, "
-                    ":secret_counts)",
-                    item,
+                    "secret_counts, assignee_id) VALUES (:project_id, :item_key, :kind, :author_id, :sent_at, "
+                    ":clean_text, :secret_counts, (SELECT account_id FROM jira_users WHERE account_id = :assignee_id))",
+                    {"assignee_id": None} | item,
                 )
                 counts["items"] += 1
     except sqlite3.IntegrityError:
