@@ -11,8 +11,11 @@ Run (inside server/): .venv/Scripts/python -m app.jira_connector.sync [--days 30
 - S6-16: an issue keeps who it is assigned to (assignee_id; NULL when unassigned, for a person not in jira_users, and
   always for comments).
 - Every run is one sync_runs row. The e-mail, the token and the body of an error answer never reach the output.
+- S6-11: a changed item loses its detector verdict; at the end every item without a current verdict is checked by
+  the hidden instruction detector once (database/detector_scan.py).
 """
 import argparse
+import logging
 import sqlite3
 import sys
 import time
@@ -23,11 +26,14 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import settings
+from ..database.detector_scan import scan_pending
 from ..database.schema import connect, create_tables
 from ..slack_connector import sanitize
 from .client import HttpxJiraClient, JiraClient, JiraError
 from .rules import ALLOWED, BLOCKED, EXCLUDED, blocked_list_error, project_list_warnings, project_status
 from .transform import comment_item, issue_item, project_row, user_row
+
+log = logging.getLogger("agentstack")
 
 SOURCE = "jira"
 DEFAULT_DAYS = 30
@@ -66,6 +72,8 @@ class SyncResult:
     user_count: int = 0
     access_rows: int = 0
     item_count: int = 0
+    detector_checked: int = 0  # S6-11: items that got a detector verdict in this run
+    detector_unchecked: int = 0  # S6-11: items left without one (checked at question time); -1: the check failed
 
     @property
     def ok_count(self) -> int:
@@ -257,8 +265,8 @@ def _sync_project(
                     "(SELECT account_id FROM jira_users WHERE account_id = :assignee_id)) "
                     "ON CONFLICT (project_id, item_key) DO UPDATE SET kind = excluded.kind, "
                     "author_id = excluded.author_id, sent_at = excluded.sent_at, clean_text = excluded.clean_text, "
-                    "secret_counts = excluded.secret_counts, is_suspicious = NULL, "
-                    "assignee_id = excluded.assignee_id "
+                    "secret_counts = excluded.secret_counts, is_suspicious = NULL, detector_score = NULL, "
+                    "detector_rule_hit = NULL, detector_version = NULL, assignee_id = excluded.assignee_id "
                     "WHERE jira_items.clean_text IS NOT excluded.clean_text "
                     "OR jira_items.author_id IS NOT excluded.author_id OR jira_items.sent_at IS NOT excluded.sent_at "
                     "OR jira_items.kind IS NOT excluded.kind "
@@ -362,6 +370,13 @@ def run_jira_sync(
             "SELECT count(*) FROM jira_items i JOIN jira_projects p ON p.jira_id = i.project_id WHERE p.status = ?",
             (ALLOWED,),
         ).fetchone()[0]
+        # 5. S6-11: the detector checks every item without a current verdict (a failure never fails the sync).
+        try:
+            scan = scan_pending(connection, "jira_items")
+            summary.detector_checked, summary.detector_unchecked = scan.scanned, scan.unscanned
+        except sqlite3.Error as error:
+            summary.detector_unchecked = -1
+            log.warning("Detector check at Jira sync failed: %s", type(error).__name__)
         _finish_run(connection, summary.run_id, now, summary)
         return summary
     finally:
@@ -391,6 +406,11 @@ def print_summary(result: SyncResult, write: Callable[[str], None]) -> None:
     width = max((len(r.key) for r in result.projects), default=0) + 1
     for r in result.projects:
         write(_project_line(r, width))
+    if result.detector_unchecked < 0:
+        write("Detector: the check at sync failed; items are checked at question time.")
+    else:
+        write(f"Detector: {result.detector_checked} items checked, {result.detector_unchecked} not checked "
+              "(checked at question time).")
     write(f"Loaded: {result.project_count} projects (allowed {result.allowed_count}, blocked {result.blocked_count}), "
           f"{result.user_count} users, {result.access_rows} access rows, {result.item_count} items.")
 

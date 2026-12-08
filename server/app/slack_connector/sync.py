@@ -9,8 +9,12 @@ Run (inside server/): .venv/Scripts/python -m app.slack_connector.sync [--days 3
 - The token is never written to any output, the audit log or an error message.
 - Secrets in a message are masked before it is written (sanitize, S3-05); if the filter fails, nothing of that channel
   is written (CHANNEL_FILTER_FAILED).
+- S6-11: a message whose text changed in Slack (edited) gets the new (masked) text and loses its detector verdict; at
+  the end every message without a current verdict is checked by the hidden instruction detector once
+  (database/detector_scan.py). The first sync after the detector changes can take long.
 """
 import argparse
+import logging
 import sqlite3
 import sys
 import time
@@ -26,6 +30,7 @@ from ..audit.log import write_event
 from ..database.rules import (
     ALLOWED, BLOCKED, EXCLUDED, blocked_list_error, channel_list_warnings, channel_status,
 )
+from ..database.detector_scan import scan_pending
 from ..database.schema import connect, create_tables
 from . import sanitize
 from .transform import channel_row, oldest_ts, skip_reason, ts_to_iso, user_row
@@ -45,6 +50,7 @@ class ChannelResult:
     name: str
     status: str  # "ok", "error", "excluded" or "blocked"
     new_messages: int = 0
+    edited_messages: int = 0  # S6-11: stored text changed (edited in Slack)
     fetched_messages: int = 0
     skipped: Counter = field(default_factory=Counter)  # skip reason (subtype name) -> count
     member_count: int = 0
@@ -61,6 +67,8 @@ class SyncSummary:
     user_count: int = 0
     membership_count: int = 0
     message_count: int = 0
+    detector_checked: int = 0  # S6-11: messages that got a detector verdict in this run
+    detector_unchecked: int = 0  # S6-11: messages left without one (checked at question time)
     channels: list[ChannelResult] = field(default_factory=list)
     failed_to_start: str | None = None  # reason code if a list could not be fetched
     error_detail: str | None = None
@@ -201,6 +209,7 @@ def _sync_channel(connection, client, row, bot_member, allowed, blocked, *, olde
     updated_at = now().isoformat()
     member_set = set(members)
     new = 0
+    edited = 0
     try:
         with connection:
             # For an unknown member or author, first a user row with empty names.
@@ -232,10 +241,19 @@ def _sync_channel(connection, client, row, bot_member, allowed, blocked, *, olde
                     (channel_id, m["ts"], m["user"], ts_to_iso(m["ts"]), clean_text, secret_counts),
                 )
                 new += cursor.rowcount
+                if not cursor.rowcount:
+                    # S6-11: an edited message: the new text, and its detector verdict is checked again.
+                    edited += connection.execute(
+                        "UPDATE messages SET clean_text = ?, secret_counts = ?, is_suspicious = NULL, "
+                        "detector_score = NULL, detector_rule_hit = NULL, detector_version = NULL "
+                        "WHERE channel_id = ? AND ts = ? AND clean_text IS NOT ?",
+                        (clean_text, secret_counts, channel_id, m["ts"], clean_text),
+                    ).rowcount
     except sqlite3.Error as e:
         return error("CHANNEL_WRITE_FAILED", _error_detail(e))
 
     result.new_messages = new
+    result.edited_messages = edited
     result.fetched_messages = len(messages)
     result.skipped = skipped
     result.member_count = len(member_set)
@@ -308,6 +326,13 @@ def sync_slack(
     summary.channel_count = len(succeeded)
     summary.membership_count = sum(r.member_count for r in succeeded)
     summary.message_count = sum(r.new_messages for r in succeeded)
+    # 5. S6-11: the detector checks every message without a current verdict (a failure here never fails the sync).
+    try:
+        scan = scan_pending(connection, "messages")
+        summary.detector_checked, summary.detector_unchecked = scan.scanned, scan.unscanned
+    except sqlite3.Error as e:
+        summary.detector_unchecked = -1
+        logging.getLogger("agentstack").warning("Detector check at sync failed: %s", type(e).__name__)
     with connection:
         write_event(
             connection, created_at=now().isoformat(), request_id=run_id, step=STEP, decision="ok",
@@ -347,6 +372,11 @@ def print_summary(summary: SyncSummary, write: Callable[[str], None]) -> None:
     width = max((len(r.name) for r in summary.channels), default=0) + 1
     for r in summary.channels:
         write(_channel_line(r, width))
+    if summary.detector_unchecked < 0:
+        write("Detector: the check at sync failed; messages are checked at question time.")
+    else:
+        write(f"Detector: {summary.detector_checked} messages checked, {summary.detector_unchecked} not checked "
+              "(checked at question time).")
     write(f"Summary: {summary.channel_count} channels, {summary.user_count} users, "
           f"{summary.membership_count} memberships, {summary.message_count} new messages. "
           "Written to the audit log.")

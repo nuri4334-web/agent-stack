@@ -139,6 +139,7 @@ def test_messages_have_no_raw_text_column(db):
     columns = _columns(db, "messages")
     assert columns == {
         "id", "channel_id", "ts", "author_id", "sent_at", "clean_text", "is_suspicious", "secret_counts",
+        "detector_score", "detector_rule_hit", "detector_version",  # S6-11: the verdict of sync time, no text
     }
     assert not any("ham" in s or "raw" in s for s in columns)
 

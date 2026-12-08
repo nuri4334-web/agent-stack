@@ -137,10 +137,31 @@ _RULES = tuple(re.compile(p) for p in (
 ))
 
 
+# --- Version of the verdicts (S6-11) --------------------------------------------------------------------------------
+
+def detector_version(model_files: Mapping[str, str], threshold: float, rules: Sequence[re.Pattern]) -> str:
+    """A short value (<= 100 chars) that changes when a model file, the threshold or a rule changes.
+
+    Sync stores it next to each verdict; at question time a stored verdict is used only when its version is the
+    current DETECTOR_VERSION. Built from the expected SHA-256 of every model file (the loader refuses any other file),
+    the threshold and the rule patterns; never from a text.
+    """
+    digest = hashlib.sha256()
+    for name in sorted(model_files):
+        digest.update(f"file:{name}={str(model_files[name]).lower()}\n".encode())
+    digest.update(f"threshold:{threshold!r}\n".encode())
+    for rule in rules:
+        digest.update(f"rule:{rule.pattern}\n".encode())
+    return "tur4-" + digest.hexdigest()[:24]
+
+
 def matches_rules(text: str) -> bool:
     """Whether a text matches an explicit redirection rule (the text should already be normalized)."""
     folded = _fold(text)
     return any(rule.search(folded) for rule in _RULES)
+
+
+DETECTOR_VERSION = detector_version(MODEL_FILES, THRESHOLD, _RULES)
 
 
 # --- Model ---------------------------------------------------------------------------------------------------------

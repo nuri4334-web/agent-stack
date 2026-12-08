@@ -22,6 +22,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .. import settings
+from ..database.detector_scan import scan_pending
 from ..database.schema import connect, create_tables
 from ..slack_connector import sanitize
 from ..slack_connector.seed import check_for_secrets as check_slack_patterns
@@ -309,8 +310,10 @@ def run_command(
         try:
             create_tables(connection)
             counts = load_seed(connection, data, allowed, now, blocked_projects=blocked)
+            scan = scan_pending(connection, "jira_items")  # S6-11: the same check as sync
         finally:
             connection.close()
+        write(f"Detector: {scan.scanned} items checked, {scan.unscanned} not checked (checked at question time).")
         write(f"Loaded: {counts['projects']} projects (allowed {counts['allowed_projects']}, "
               f"blocked {counts['blocked_projects']}), {counts['users']} users, "
               f"{counts['access_rows']} access rows, {counts['items']} items.")
