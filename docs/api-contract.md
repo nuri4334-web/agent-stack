@@ -631,10 +631,14 @@ ActionResult(ref, url)`, raises `TargetError`):
   `result` = `{"ref": "DEV-15", "url": "<JIRA_BASE_URL>/browse/DEV-15"}`. `create_issue` is the only write to Jira.
 - `slack_dm` (S6-17): `conversations.open` with the recipient's Slack id; the channel it gives back must start with
   `D` (a direct message), otherwise nothing is sent and `502`. Then one `chat.postMessage` to that channel with the exact
-  card text, link previews off. `result` = `{"ref": "<ts>", "url": null}`.
-- `slack_post` (S6-17): one `chat.postMessage` to the channel **id** of the card (`C…`/`G…` only), the exact card text,
-  link previews off. Slack `not_in_channel` (the bot was not invited) → `502`. `result` = `{"ref": "<ts>", "url": null}`.
+  card text (escaped, see below), link previews off. `result` = `{"ref": "<ts>", "url": null}`.
+- `slack_post` (S6-17): one `chat.postMessage` to the channel **id** of the card (`C…`/`G…` only), the exact card text
+  (escaped, see below), link previews off. Slack `not_in_channel` (the bot was not invited) → `502`. `result` =
+  `{"ref": "<ts>", "url": null}`.
   A channel renamed after the card, or another channel with the same name, changes nothing: the id decides.
+- Both Slack executors send the text with Slack's escaping: `&` → `&amp;`, `<` → `&lt;`, `>` → `&gt;` (#61 review).
+  So Slack shows the card text as it is: `<!channel>`, `<!here>` or `<@U…>` in it notify nobody, `<url|label>` is no
+  link.
 
 ### `POST /api/actions/{id}/cancel` (S6-15)
 Session required. Body `{"reason": "cancel" | "not_now" | "dismiss"}` (anything else → `422`). The same `404` rule.

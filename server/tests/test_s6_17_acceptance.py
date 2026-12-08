@@ -354,3 +354,55 @@ def test_post_to_channel_refuses_a_dm_id():
         with pytest.raises(slack_client.SlackError):
             slack_client.post_to_channel(fake.client(), channel, "x")
     assert fake.calls == []
+
+
+# --- K10 (#61 review): the text is escaped for Slack, the card shows it as it is ------------------------------------------
+
+LOUD = "<!channel> hi & <@U0CA5HH3M1V> see <https://example.com/EXAMPLE|the fix>"
+LOUD_SENT = (
+    "&lt;!channel&gt; hi &amp; &lt;@U0CA5HH3M1V&gt; see &lt;https://example.com/EXAMPLE|the fix&gt;"
+)
+
+
+@pytest.mark.parametrize(("text", "sent"), [
+    ("plain text", "plain text"),
+    ("a & b", "a &amp; b"),
+    ("<!channel>", "&lt;!channel&gt;"),
+    ("<!here> <!everyone>", "&lt;!here&gt; &lt;!everyone&gt;"),
+    ("<@U0CA5HH3M1V>", "&lt;@U0CA5HH3M1V&gt;"),
+    ("&lt; stays visible", "&amp;lt; stays visible"),  # & first: Slack shows "&lt;", not "<"
+    ("x > 3 && y < 4", "x &gt; 3 &amp;&amp; y &lt; 4"),
+])
+def test_k10_escape_text(text, sent):
+    assert slack_client.escape_text(text) == sent
+
+
+def test_k10_post_to_channel_with_channel_mention_notifies_nobody(client_as, slack):
+    client = client_as("ali")
+    action = propose(client, f"post to #dev: {LOUD}")
+    card_text = f"Message from ali via Agent Stack: {LOUD}"
+    assert action["fields"][1] == {"label": "Message", "value": card_text}  # the card shows the text as it is
+    assert json.loads(rows("SELECT payload FROM actions")[0][0])["text"] == card_text  # stored as it is
+    r = approve(client, action["id"])
+    assert r.status_code == 200, r.text
+    assert slack.calls == [("chat.postMessage", {
+        "channel": DEV, "text": f"Message from ali via Agent Stack: {LOUD_SENT}",
+        "unfurl_links": False, "unfurl_media": False,
+    })]
+
+
+def test_k10_direct_message_is_escaped_too(client_as, slack):
+    client = client_as("ayse")
+    r = approve(client, propose(client, f"tell +ali on Slack: {LOUD}")["id"])
+    assert r.status_code == 200, r.text
+    assert slack.calls[-1] == ("chat.postMessage", {
+        "channel": "D0EXAMPLE01", "text": f"Message from ayse via Agent Stack: {LOUD_SENT}",
+        "unfurl_links": False, "unfurl_media": False,
+    })
+
+
+def test_k10_no_unescaped_text_reaches_chat_post_message():
+    source = inspect.getsource(slack_client)
+    bodies = re.findall(r'client\.post\("chat\.postMessage", \{(.*?)\}\)', source, re.DOTALL)
+    assert len(bodies) == 2
+    assert all('"text": escape_text(text)' in body for body in bodies)

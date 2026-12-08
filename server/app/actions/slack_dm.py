@@ -4,7 +4,7 @@
   to the same Slack account, no secret in the text).
 - execute: slack_connector.client.send_dm: conversations.open with the recipient's Slack id, then one
   chat.postMessage to the "D..." channel it gives back, with the exact text of the payload ("Message from <username>
-  via Agent Stack: ..."), link previews off. Result: the message ts, no link.
+  via Agent Stack: ..."), escaped (&, <, >), link previews off. Result: the message ts, no link.
 The bot needs the scopes chat:write and im:write (server/README.md, "Slack bot scopes").
 """
 import sqlite3

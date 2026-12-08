@@ -164,6 +164,15 @@ _DM_CHANNEL_ID = re.compile(r"D[A-Z0-9]{2,31}")
 _TS = re.compile(r"[0-9]{10}\.[0-9]{6}")
 
 
+def escape_text(text: str) -> str:
+    """Slack's escaping for message text: &, <, > -> &amp;, &lt;, &gt; (& first).
+
+    Without it `<!channel>`, `<!here>` or `<@U...>` in the approved text would notify people, and `<url|label>` would
+    turn into a link with other words. Slack then shows exactly the text the card showed.
+    """
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
 def _message_ts(answer: dict) -> str:
     ts = answer.get("ts")
     if not isinstance(ts, str) or not _TS.fullmatch(ts):
@@ -185,7 +194,7 @@ def send_dm(client: SlackWriter, user_id: str, text: str) -> str:
     if not isinstance(channel_id, str) or not _DM_CHANNEL_ID.fullmatch(channel_id):
         raise SlackError("not_a_direct_message")
     return _message_ts(client.post("chat.postMessage", {
-        "channel": channel_id, "text": text, "unfurl_links": False, "unfurl_media": False,
+        "channel": channel_id, "text": escape_text(text), "unfurl_links": False, "unfurl_media": False,
     }))
 
 
@@ -197,5 +206,5 @@ def post_to_channel(client: SlackWriter, channel_id: str, text: str) -> str:
     if not isinstance(channel_id, str) or not _CHANNEL_ID.fullmatch(channel_id):
         raise SlackError("not_a_channel")
     return _message_ts(client.post("chat.postMessage", {
-        "channel": channel_id, "text": text, "unfurl_links": False, "unfurl_media": False,
+        "channel": channel_id, "text": escape_text(text), "unfurl_links": False, "unfurl_media": False,
     }))

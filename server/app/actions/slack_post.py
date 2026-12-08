@@ -3,7 +3,7 @@
 - recheck: checks.recheck_slack_post, by channel **id**: allowed in the table and by the settings now (BLOCKED_CHANNELS
   always wins), the asker's Slack account a member, no secret in the text.
 - execute: slack_connector.client.post_to_channel: one chat.postMessage to that "C..."/"G..." id with the exact text
-  of the payload, link previews off. Slack's not_in_channel (the bot was not invited) is a target error.
+  of the payload, escaped (&, <, >), link previews off. Slack's not_in_channel (the bot was not invited) is a target error.
 Result: the message ts, no link.
 """
 import sqlite3
