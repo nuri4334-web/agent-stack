@@ -24,7 +24,9 @@ MAX_ATTEMPTS = 3
 # Against an endless loop: at most this many pages are read in one list.
 MAX_PAGES = 1000
 
-ISSUE_FIELDS = ["summary", "description", "reporter", "creator", "created", "project", "assignee"]
+# S6-14: "security" (an issue with a security level is never stored). A comment's "visibility" comes with every
+# comment answer by default (GET .../comment has no field list), so the comment request needs no change.
+ISSUE_FIELDS = ["summary", "description", "reporter", "creator", "created", "project", "assignee", "security"]
 _ISSUE_REF = re.compile(r"[A-Z][A-Z0-9_]{0,19}-[0-9]{1,9}")
 _PROJECT_ID = re.compile(r"[0-9]{1,18}")
 

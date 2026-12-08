@@ -131,6 +131,8 @@ def _issue_json(item: dict) -> dict:
             "created": item["sent_at"],
             "creator": {"accountId": item["author_id"]},
             "project": {"id": project[0], "key": project[1]},
+            # S6-14: an item may carry a security level (issue); absent means none, as in Jira.
+            **({"security": item["security"]} if item.get("security") else {}),
         },
     }
 
@@ -268,6 +270,8 @@ class FakeJira:
                 {
                     "id": i["item_key"].split("#c")[1], "author": {"accountId": i["author_id"]},
                     "created": i["sent_at"], "body": adf(i["clean_text"]),
+                    # S6-14: a comment may be visible only to a role or group.
+                    **({"visibility": i["visibility"]} if i.get("visibility") else {}),
                 }
                 for i in page
             ],

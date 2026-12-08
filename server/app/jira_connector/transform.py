@@ -166,6 +166,11 @@ def _person(value: object) -> tuple[str | None, str]:
     return None, ""
 
 
+def _restricted(value: object) -> bool:
+    """Whether a Jira security level / comment visibility is set. Anything but empty counts (fail-closed)."""
+    return value not in (None, "", {}, [])
+
+
 def issue_item(issue: object, project_id: str) -> tuple[dict | None, str | None]:
     """(row, None) or (None, skip reason). Text: summary, a new line, the description as plain text."""
     if not isinstance(issue, dict):
@@ -174,6 +179,9 @@ def issue_item(issue: object, project_id: str) -> tuple[dict | None, str | None]
     fields = issue.get("fields") if isinstance(issue.get("fields"), dict) else {}
     if not isinstance(key, str) or not _ISSUE_REF.fullmatch(key):
         return None, "invalid"
+    if _restricted(fields.get("security")):
+        # S6-14: a security level means not everyone who browses the project may see it: never stored.
+        return None, "restricted_issue"
     author_id, author_name = _person(fields.get("reporter"))
     if author_id is None:
         author_id, author_name = _person(fields.get("creator"))
@@ -201,6 +209,9 @@ def comment_item(comment: object, issue_key: str, project_id: str) -> tuple[dict
     """(row, None) or (None, skip reason). item_key: "<ISSUE-KEY>#c<comment id>"."""
     if not isinstance(comment, dict):
         return None, "invalid"
+    if _restricted(comment.get("visibility")):
+        # S6-14: a comment visible only to a role or group: never stored.
+        return None, "restricted_comment"
     comment_id = str(comment.get("id", ""))
     if not _COMMENT_ID.fullmatch(comment_id):
         return None, "invalid"
