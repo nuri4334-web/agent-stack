@@ -8,6 +8,9 @@ The masked text sent to the AI is kept only in masked_texts (S3-14); never a Vau
 Schema 9 (S5-01) adds invitations, oauth_states and the Jira tables (jira_items has no raw text column either),
 sync_runs, detector_scores and detector_measurements (numbers only), and the source and author_name columns of
 suspicious_messages. Invite and OAuth tokens are kept only as a SHA-256 hash.
+Schema 10 (Sprint 6) adds the actions table (S6-15): an action is done only after its approver approves it; its
+payload (the text that will be sent) is kept only while the decision is open. Audit rows get the step 'action'.
+S6-16 adds jira_items.assignee_id (who an issue is assigned to; NULL for comments and unknown people).
 Details: docs/data-model.md
 """
 import sqlite3
@@ -16,7 +19,7 @@ from pathlib import Path
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 9
+SCHEMA_VERSION = 10
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -117,7 +120,7 @@ CREATE TABLE IF NOT EXISTS audit_events (
     step              TEXT NOT NULL CHECK (step IN (
                           'identity', 'authorization', 'data_selection', 'sanitization',
                           'ask_ai', 'response_check', 'presentation',
-                          'slack_sync', 'login', 'logout')),
+                          'slack_sync', 'login', 'logout', 'action')),
     decision          TEXT NOT NULL CHECK (decision IN ('passed', 'stopped', 'ok', 'error')),
     reason_code       TEXT CHECK (
                           reason_code IS NULL OR (
@@ -242,6 +245,7 @@ CREATE TABLE IF NOT EXISTS jira_items (
     secret_counts  TEXT NOT NULL DEFAULT '{}' CHECK (
                        json_valid(secret_counts) AND json_type(secret_counts) = 'object'
                    ),
+    assignee_id    TEXT REFERENCES jira_users (account_id) CHECK (assignee_id IS NULL OR kind = 'issue'),
     UNIQUE (project_id, item_key)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS jira_items_project_sent_at ON jira_items (project_id, sent_at);
@@ -280,6 +284,26 @@ CREATE TABLE IF NOT EXISTS detector_measurements (
     normal_count  INTEGER NOT NULL,
     false_alarms  INTEGER NOT NULL
 ) STRICT;
+
+CREATE TABLE IF NOT EXISTS actions (
+    id            TEXT PRIMARY KEY CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
+    created_at    TEXT NOT NULL,
+    expires_at    TEXT NOT NULL,
+    kind          TEXT NOT NULL CHECK (kind IN ('jira_task', 'slack_dm', 'github_pr', 'slack_post')),
+    origin        TEXT NOT NULL CHECK (origin IN ('command', 'assistant')),
+    requested_by  INTEGER REFERENCES people (id),
+    approver_id   INTEGER NOT NULL REFERENCES people (id),
+    request_id    TEXT,
+    status        TEXT NOT NULL CHECK (status IN (
+                      'pending', 'running', 'done', 'failed', 'cancelled', 'dismissed', 'snoozed', 'expired')),
+    payload       TEXT NOT NULL CHECK (json_valid(payload) AND json_type(payload) = 'object'),
+    decided_at    TEXT,
+    result_ref    TEXT CHECK (result_ref IS NULL OR length(result_ref) BETWEEN 1 AND 200),
+    result_url    TEXT CHECK (result_url IS NULL OR length(result_url) BETWEEN 1 AND 500),
+    error_code    TEXT CHECK (error_code IS NULL OR (length(error_code) BETWEEN 1 AND 40
+                                                      AND error_code NOT GLOB '*[^A-Z0-9_]*'))
+) STRICT;
+CREATE INDEX IF NOT EXISTS actions_approver_status ON actions (approver_id, status);
 """
 
 

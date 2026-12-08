@@ -1,9 +1,9 @@
-"""Jira Cloud client (S5-08): read-only REST v3 calls, 429 wait and paging.
+"""Jira Cloud client (S5-08): REST v3 calls, 429 wait and paging.
 
 The e-mail and the API token live only in the Basic auth header; they never go into a URL, a log, the screen or an
 error message. The body of an error answer is never read (it may echo request details): only the status code goes
-into JiraError. There is no method that writes to Jira. Tests never go to a real Jira: they pass the transport of
-tests/fake_jira.FakeJira.
+into JiraError. The only write is `create_issue`, called only by an approved action (S6-16). Tests never go to a real
+Jira: they pass the transport of tests/fake_jira.FakeJira.
 """
 import re
 from collections.abc import Callable, Iterable
@@ -26,7 +26,7 @@ MAX_PAGES = 1000
 
 # S6-14: "security" (an issue with a security level is never stored). A comment's "visibility" comes with every
 # comment answer by default (GET .../comment has no field list), so the comment request needs no change.
-ISSUE_FIELDS = ["summary", "description", "reporter", "creator", "created", "project", "security"]
+ISSUE_FIELDS = ["summary", "description", "reporter", "creator", "created", "project", "assignee", "security"]
 _ISSUE_REF = re.compile(r"[A-Z][A-Z0-9_]{0,19}-[0-9]{1,9}")
 _PROJECT_ID = re.compile(r"[0-9]{1,18}")
 
@@ -52,6 +52,10 @@ class JiraClient(Protocol):
     def search_issues(self, project_id: str, days: int) -> list[dict]: ...
 
     def issue_comments(self, issue_key: str) -> list[dict]: ...
+
+    def issue_types(self, project_id: str) -> list[dict]: ...
+
+    def create_issue(self, fields: dict) -> dict: ...
 
 
 def _wait_seconds(retry_after: str | None) -> float:
@@ -93,7 +97,10 @@ class HttpxJiraClient:
         return "HttpxJiraClient(email=<secret>, token=<secret>)"
 
     # -- one request -------------------------------------------------------------------------------------------
-    def _request(self, method: str, path: str, *, params: dict | None = None, body: dict | None = None):
+    def _request(
+        self, method: str, path: str, *, params: dict | None = None, body: dict | None = None,
+        expected: tuple[int, ...] = (200,),
+    ):
         for attempt in range(1, self._max_attempts + 1):
             try:
                 response = self._http.request(method, path, params=params, json=body)
@@ -105,7 +112,7 @@ class HttpxJiraClient:
                     break
                 self._sleep(_wait_seconds(response.headers.get("Retry-After")))
                 continue
-            if response.status_code != 200:
+            if response.status_code not in expected:
                 raise JiraError(f"http_{response.status_code}")
             try:
                 return response.json()
@@ -214,6 +221,27 @@ class HttpxJiraClient:
             if not page or (isinstance(total, int) and start >= total):
                 return comments
         raise JiraError("page_limit")
+
+    # -- S6-16: the issue types of a project and the only write ---------------------------------------------------
+    def issue_types(self, project_id: str) -> list[dict]:
+        """The issue types of one project ({id, name, ...}), for looking up JIRA_TASK_ISSUE_TYPE by name."""
+        if not _PROJECT_ID.fullmatch(str(project_id)):
+            raise JiraError("invalid_project_id")
+        body = self._request("GET", "/rest/api/3/issuetype/project", params={"projectId": str(project_id)})
+        if not isinstance(body, list):
+            raise JiraError("invalid_response")
+        return [t for t in body if isinstance(t, dict)]
+
+    def create_issue(self, fields: dict) -> dict:
+        """POST /rest/api/3/issue with these fields -> {id, key, self}. The only write to Jira (S6-16).
+
+        Called only by the jira_task executor of an approved action. A 429 is repeated (Jira did not take it);
+        anything else but 201 is a JiraError with the status code only.
+        """
+        body = self._request("POST", "/rest/api/3/issue", body={"fields": fields}, expected=(201,))
+        if not isinstance(body, dict) or not isinstance(body.get("key"), str):
+            raise JiraError("invalid_response")
+        return body
 
     def close(self) -> None:
         self._http.close()

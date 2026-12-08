@@ -28,8 +28,8 @@ def _columns(db, table):
 
 
 def test_version_is_9_and_new_tables_exist(db):
-    assert SCHEMA_VERSION == 9
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 9
+    assert SCHEMA_VERSION >= 9  # Sprint 6 cards add to it (01-ORTAK-KURALLAR §3)
+    assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
     names = {row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert NEW_TABLES <= names
 
@@ -42,6 +42,7 @@ def test_new_tables_have_the_contract_columns(db):
     assert _columns(db, "jira_project_access") == ["project_id", "account_id", "updated_at"]
     assert _columns(db, "jira_items") == [
         "id", "project_id", "item_key", "kind", "author_id", "sent_at", "clean_text", "is_suspicious", "secret_counts",
+        "assignee_id",  # S6-16
     ]
     assert _columns(db, "sync_runs") == [
         "id", "source", "trigger", "started_at", "finished_at", "result", "error_kind", "ok_count", "failed_count",

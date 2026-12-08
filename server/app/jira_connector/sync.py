@@ -13,6 +13,8 @@ Run (inside server/): .venv/Scripts/python -m app.jira_connector.sync [--days 30
   returned but that is not stored now (restricted, moved, emptied) and an issue created in the sync window that Jira
   did not return (deleted, moved) are deleted with their comments; the comments of every synced issue are made equal
   to Jira's list. Known limit: a deleted or moved issue created before the window stays until --from-scratch.
+- S6-16: an issue keeps who it is assigned to (assignee_id; NULL when unassigned, for a person not in jira_users, and
+  always for comments).
 - Every run is one sync_runs row. The e-mail, the token and the body of an error answer never reach the output.
 """
 import argparse
@@ -299,17 +301,22 @@ def _sync_project(
                     "ON CONFLICT (account_id) DO NOTHING",
                     (row["author_id"], row["author_name"]),
                 )
+                # S6-16: the assignee only on an issue, and only a person in jira_users (otherwise NULL).
+                row["assignee_id"] = row.get("assignee_id") if row["kind"] == "issue" else None
                 changed = connection.execute(
                     "INSERT INTO jira_items (project_id, item_key, kind, author_id, sent_at, clean_text, "
-                    "secret_counts) VALUES (:project_id, :item_key, :kind, :author_id, :sent_at, :clean_text, "
-                    ":secret_counts) "
+                    "secret_counts, assignee_id) VALUES (:project_id, :item_key, :kind, :author_id, :sent_at, "
+                    ":clean_text, :secret_counts, "
+                    "(SELECT account_id FROM jira_users WHERE account_id = :assignee_id)) "
                     "ON CONFLICT (project_id, item_key) DO UPDATE SET kind = excluded.kind, "
                     "author_id = excluded.author_id, sent_at = excluded.sent_at, clean_text = excluded.clean_text, "
-                    "secret_counts = excluded.secret_counts, is_suspicious = NULL "
+                    "secret_counts = excluded.secret_counts, is_suspicious = NULL, "
+                    "assignee_id = excluded.assignee_id "
                     "WHERE jira_items.clean_text IS NOT excluded.clean_text "
                     "OR jira_items.author_id IS NOT excluded.author_id OR jira_items.sent_at IS NOT excluded.sent_at "
                     "OR jira_items.kind IS NOT excluded.kind "
-                    "OR jira_items.secret_counts IS NOT excluded.secret_counts",
+                    "OR jira_items.secret_counts IS NOT excluded.secret_counts "
+                    "OR jira_items.assignee_id IS NOT excluded.assignee_id",
                     row,
                 ).rowcount
                 if row["item_key"] in existing:

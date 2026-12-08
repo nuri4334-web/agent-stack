@@ -195,10 +195,14 @@ def issue_item(issue: object, project_id: str) -> tuple[dict | None, str | None]
     text = f"{summary}\n{description}" if description else summary
     if not text.strip():
         return None, "empty"
-    return {
+    row = {
         "project_id": project_id, "item_key": key, "kind": "issue", "author_id": author_id,
         "author_name": author_name, "sent_at": sent_at, "text": text,
-    }, None
+    }
+    assignee_id, _ = _person(fields.get("assignee"))  # S6-16: only an assigned issue has the key
+    if assignee_id is not None:
+        row["assignee_id"] = assignee_id
+    return row, None
 
 
 def comment_item(comment: object, issue_key: str, project_id: str) -> tuple[dict | None, str | None]:

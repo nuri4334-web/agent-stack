@@ -150,6 +150,13 @@ class FakeJira:
         self.require_auth = require_auth
         self.errors: dict[str, int] = {}  # path prefix -> HTTP status to answer
         self.calls: list[tuple[str, str, dict]] = []
+        # S6-16: issue types of every project, who each issue is assigned to, and the created issues.
+        self.issue_types: list[dict] = [{"id": "10010", "name": "Task"}, {"id": "10011", "name": "Bug"}]
+        self.assignees: dict[str, str] = {}  # issue key -> account id
+        self.created: list[dict] = []  # the "fields" of every POST /rest/api/3/issue
+        self.next_key = "DEV-15"
+        self.create_status = 201
+        self.create_error: Exception | None = None  # raised by the transport (e.g. httpx.ReadTimeout)
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handler)
@@ -197,6 +204,17 @@ class FakeJira:
             return self._permissions_check(body)
         if request.method == "POST" and path == "/rest/api/3/search/jql":
             return self._search_jql(body)
+        if request.method == "GET" and path == "/rest/api/3/issuetype/project":
+            return httpx.Response(200, json=self.issue_types)
+        if request.method == "POST" and path == "/rest/api/3/issue":
+            if self.create_error is not None:
+                raise self.create_error
+            if self.create_status != 201:
+                return httpx.Response(self.create_status, json={"errorMessages": ["EXAMPLE create error"]})
+            self.created.append(body.get("fields", {}))
+            return httpx.Response(201, json={
+                "id": "10099", "key": self.next_key, "self": f"{BASE_URL}/rest/api/3/issue/10099",
+            })
         comment_path = re.fullmatch(r"/rest/api/3/issue/([A-Z]+-\d+)/comment", path)
         if request.method == "GET" and comment_path:
             return self._comments(comment_path.group(1), query)
@@ -227,12 +245,18 @@ class FakeJira:
         start = int(body.get("nextPageToken") or 0)
         size = self._size(body.get("maxResults"))
         page = issues[start:start + size]
-        answer: dict = {"issues": [_issue_json(i) for i in page]}
+        answer: dict = {"issues": [self._with_assignee(_issue_json(i)) for i in page]}
         if start + size < len(issues):
             answer["nextPageToken"] = str(start + size)
         else:
             answer["isLast"] = True
         return httpx.Response(200, json=answer)
+
+    def _with_assignee(self, issue: dict) -> dict:
+        account = self.assignees.get(issue["key"])
+        if account is not None:
+            issue["fields"]["assignee"] = {"accountId": account, "displayName": "EXAMPLE assignee"}
+        return issue
 
     def _comments(self, issue_key: str, query: dict) -> httpx.Response:
         comments = [
