@@ -55,7 +55,8 @@ def test_k1_normal_question_messages_are_still_stored(client_as, sent_to_ai):
     body = ask(client_as("ali"), NORMAL_QUESTION)
     text = stored_text(body["request_id"])
     data = text[len(NOT_STORED_PREFIX):]
-    assert data.startswith("[#genel | ")
+    # S6-12: the block starts with the box rule now; its first message line is still the first #genel message.
+    assert [line for line in data.split("\n") if line.startswith("[#")][0].startswith("[#genel | ")
     assert len(sent_to_ai) == 1
     sent = sent_to_ai[0]
     # Exactly the same messages as the AI got; only the question line differs.

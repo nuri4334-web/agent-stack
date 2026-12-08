@@ -118,3 +118,10 @@ ATLASSIAN_REDIRECT_URI = _text_or_default(os.getenv("ATLASSIAN_REDIRECT_URI"), "
 
 # Automatic sync period in minutes for Slack and Jira (0-1440; 0 = off). An invalid value stops the server at start.
 SYNC_INTERVAL_MINUTES = _int_or_default("SYNC_INTERVAL_MINUTES", os.getenv("SYNC_INTERVAL_MINUTES"), 5, 0, 1440)
+
+# --- Sprint 6 ---
+# S6-15: lifetime in minutes of an action created by a user command (1-1440). An invalid value stops the server at start.
+ACTION_TTL_MINUTES = _int_or_default("ACTION_TTL_MINUTES", os.getenv("ACTION_TTL_MINUTES"), 30, 1, 1440)
+
+# S6-16: the Jira issue type name of a new task; looked up by name in the project's issue types at approval time.
+JIRA_TASK_ISSUE_TYPE = _text_or_default(os.getenv("JIRA_TASK_ISSUE_TYPE"), "Task")

@@ -726,3 +726,127 @@ def admin_detector(admin: SignedInPerson = Depends(current_admin)) -> dict:
             "last_measurement": detector_records.last_measurement(connection),
             "recent": detector_records.recent_scores(connection),
         }
+
+
+# --- S6-15 actions ---
+from .actions import api as action_api  # noqa: E402  (imported here so each card keeps to its own block)
+from .schemas import (  # noqa: E402
+    ActionApproveResponse, ActionCancelRequest, ActionList, AdminActionList, PeopleHandleList,
+)
+
+
+def _outcome(outcome: "action_api.Outcome") -> Response:
+    if outcome.body is None:
+        return Response(status_code=outcome.status_code)
+    return JSONResponse(status_code=outcome.status_code, content=outcome.body)
+
+
+async def read_empty_body(request: Request) -> None:
+    """The approve body must be empty (API contract C5): no bytes at all; anything else (even `{}`) -> 422."""
+    if await request.body():
+        raise RequestValidationError([])
+
+
+async def read_cancel_body(request: Request) -> ActionCancelRequest:
+    return await _read_json_body(request, ActionCancelRequest)
+
+
+def read_action_status(request: Request) -> bool:
+    """`?status=pending` (default) or `?status=all`; True = all. Anything else -> 422."""
+    values = request.query_params.getlist("status")
+    if not values:
+        return False
+    if len(values) != 1 or values[0] not in ("pending", "all"):
+        raise RequestValidationError([])
+    return values[0] == "all"
+
+
+def read_admin_action_limit(request: Request) -> int:
+    try:
+        return parse_bounded_int(
+            request.query_params.getlist("limit"), action_api.ADMIN_LIMIT_DEFAULT, 1, action_api.ADMIN_LIMIT_MAX,
+        )
+    except ValueError:
+        raise RequestValidationError([]) from None
+
+
+@app.get("/api/people/handles", response_model=PeopleHandleList, responses={401: {"model": ErrorResponse}})
+def people_handles(person: SignedInPerson = Depends(current_person)) -> PeopleHandleList:
+    # Only user names of active people, for the "+" list of the screen. No audit event (like /api/channels).
+    with _database() as connection:
+        return PeopleHandleList(people=action_api.people_handles(connection))
+
+
+@app.get(
+    "/api/actions", response_model=ActionList,
+    responses={401: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+)
+def list_actions(
+    person: SignedInPerson = Depends(current_person),  # first: the session before the query
+    include_closed: bool = Depends(read_action_status),
+) -> ActionList:
+    with _database() as connection:
+        return ActionList(actions=action_api.list_actions(connection, person, include_closed))
+
+
+@app.post(
+    "/api/actions/{action_id}/approve", response_model=ActionApproveResponse,
+    responses={
+        401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse},
+        410: {"model": ErrorResponse}, 422: {"model": ErrorResponse}, 502: {"model": ErrorResponse},
+    },
+)
+def approve_action(
+    action_id: str,
+    person: SignedInPerson = Depends(current_person),  # first: the session before the body
+    _: None = Depends(read_empty_body),
+):
+    with _database() as connection:
+        return _outcome(action_api.approve(connection, action_id, person))
+
+
+@app.post(
+    "/api/actions/{action_id}/cancel", status_code=204, response_class=Response,
+    responses={
+        401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse},
+        410: {"model": ErrorResponse}, 422: {"model": ErrorResponse},
+    },
+    openapi_extra={"requestBody": {
+        "required": True, "content": {"application/json": {"schema": ActionCancelRequest.model_json_schema()}},
+    }},
+)
+def cancel_action(
+    action_id: str,
+    person: SignedInPerson = Depends(current_person),  # first: the session before the body
+    body: ActionCancelRequest = Depends(read_cancel_body),
+):
+    with _database() as connection:
+        return _outcome(action_api.cancel(connection, action_id, person, body.reason))
+
+
+@app.get(
+    "/api/admin/actions", response_model=AdminActionList,
+    responses={**_ERRORS, 422: {"model": ErrorResponse}},
+)
+def admin_actions(
+    admin: SignedInPerson = Depends(current_admin),  # first: session and role before the limit
+    limit: int = Depends(read_admin_action_limit),
+) -> AdminActionList:
+    with _database() as connection:
+        return AdminActionList(actions=action_api.admin_actions(connection, limit))
+
+
+# --- S6-16 jira task ---
+from .actions import registry as action_registry  # noqa: E402  (imported here so each card keeps to its own block)
+from .actions.jira_task import JiraTaskExecutor  # noqa: E402
+
+action_registry.register(JiraTaskExecutor())
+
+
+# --- S6-17 slack message ---
+from .actions import registry as slack_action_registry  # noqa: E402  (imported here so each card keeps to its own block)
+from .actions.slack_dm import SlackDmExecutor  # noqa: E402
+from .actions.slack_post import SlackPostExecutor  # noqa: E402
+
+slack_action_registry.register(SlackDmExecutor())
+slack_action_registry.register(SlackPostExecutor())

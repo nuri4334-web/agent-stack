@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 import pytest
 
 from app import ai, settings
+from app.actions import registry as action_registry
 from app.data_selection import selection
 from app.filters import injection
 from app.main import app
@@ -70,6 +71,22 @@ def _sprint5_settings(monkeypatch):
     }
     for name, value in values.items():
         monkeypatch.setattr(settings, name, value)
+
+
+@pytest.fixture(autouse=True)
+def _sprint6_settings(monkeypatch):
+    """In every test the Sprint 6 settings have their defaults, never the developer's .env."""
+    monkeypatch.setattr(settings, "ACTION_TTL_MINUTES", 30)
+    monkeypatch.setattr(settings, "JIRA_TASK_ISSUE_TYPE", "Task")
+
+
+@pytest.fixture(autouse=True)
+def _action_registry(monkeypatch):
+    """Every test starts with the executors registered at import time and leaves no executor behind (S6-15).
+
+    A test that needs a fake executor registers it with registry.register; it is gone after the test.
+    """
+    monkeypatch.setattr(action_registry, "_executors", dict(action_registry._executors))
 
 
 @pytest.fixture(autouse=True)
