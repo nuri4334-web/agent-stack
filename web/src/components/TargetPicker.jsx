@@ -1,50 +1,60 @@
-import { filterChannels } from '../security';
-import {
-  EMPTY_CHANNELS_MESSAGE,
-  EMPTY_PROJECTS_MESSAGE,
-  filterProjects,
-} from '../targets';
+import { TARGET_SOURCES, findTargetSource } from '../targets';
 
 /**
- * Shared autocomplete dropdown for Slack channels (`#`) and Jira projects (`@`).
- * Shows only server-returned items, or a clear empty-state message when the user has none.
+ * Shared autocomplete dropdown driven entirely by the target source configuration table
+ * (`#` channels, `@` Jira projects, `+` people, and extensible sources like `repo:` or `/`).
  */
 export function TargetPicker({
   open = true,
+  isOpen = true,
+  source = null,
+  sources = TARGET_SOURCES,
   kind = '',
   trigger = '',
-  items = [],
-  channels = [],
-  projects = [],
+  filteredItems,
+  items,
+  channels,
+  projects,
+  people,
   query = '',
-  hasAnyItems,
   highlightedIndex = 0,
   onSelect,
 }) {
-  if (!open) return null;
+  if (!open || isOpen === false) return null;
 
-  const isJira = kind === 'jira' || kind === 'project' || trigger === '@';
-  const hasExplicitItems = Array.isArray(items) && items.length > 0;
-  const sourceItems = hasExplicitItems ? items : isJira ? projects : channels;
-  const normalized = isJira
-    ? filterProjects(sourceItems, query)
-    : filterChannels(sourceItems, query);
-  const safeIndex =
-    normalized.length > 0 ? Math.min(Math.max(0, highlightedIndex), normalized.length - 1) : 0;
-  const isEmptyServerList = hasAnyItems === false || hasAnyItems === undefined;
+  const resolvedSource = findTargetSource({ source, trigger, kind }, sources);
+  if (!resolvedSource) return null;
 
-  const ariaLabel = isJira ? 'Jira projects' : 'Channels';
-  const testId = isJira ? 'project-picker' : 'channel-picker';
+  let normalized;
+  if (Array.isArray(filteredItems)) {
+    normalized = filteredItems;
+  } else {
+    const legacyFallback =
+      resolvedSource.trigger === '@'
+        ? projects
+        : resolvedSource.trigger === '+'
+          ? people
+          : resolvedSource.trigger === '#'
+            ? channels
+            : undefined;
+    const rawItems =
+      Array.isArray(items) && items.length > 0
+        ? items
+        : Array.isArray(legacyFallback)
+          ? legacyFallback
+          : Array.isArray(items)
+            ? items
+            : [];
+    normalized =
+      typeof resolvedSource.filter === 'function'
+        ? resolvedSource.filter(rawItems, query)
+        : rawItems;
+  }
+
+  const ariaLabel = resolvedSource.ariaLabel || 'Targets';
+  const testId = resolvedSource.testId || 'target-picker';
 
   if (normalized.length === 0) {
-    const emptyText = isJira
-      ? isEmptyServerList
-        ? EMPTY_PROJECTS_MESSAGE
-        : 'No matching projects'
-      : isEmptyServerList
-        ? EMPTY_CHANNELS_MESSAGE
-        : 'No matching channels';
-
     return (
       <ul
         className="channel-picker-dropdown target-picker-dropdown"
@@ -53,11 +63,14 @@ export function TargetPicker({
         data-testid={testId}
       >
         <li className="target-picker-empty" role="status">
-          {emptyText}
+          {resolvedSource.emptyText}
         </li>
       </ul>
     );
   }
+
+  const safeIndex = Math.min(Math.max(0, highlightedIndex), normalized.length - 1);
+  const optionPrefix = testId.replace(/-picker$/, '');
 
   return (
     <ul
@@ -66,50 +79,41 @@ export function TargetPicker({
       aria-label={ariaLabel}
       data-testid={testId}
     >
-      {isJira
-        ? normalized.map((project, idx) => (
-            <li
-              key={project.key}
-              role="option"
-              aria-selected={idx === safeIndex}
-              className={`target-picker-item ${idx === safeIndex ? 'active' : ''}`}
-              data-testid={`project-option-${project.key}`}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onSelect?.(project.key);
-              }}
-              onClick={() => onSelect?.(project.key)}
-            >
-              <span className="target-picker-primary">
-                <span className="target-picker-sigil" aria-hidden="true">
-                  @
-                </span>
-                {project.key}
+      {normalized.map((item, idx) => {
+        const val = String(resolvedSource.value(item) ?? '');
+        const rawLabel = String(resolvedSource.label(item) ?? val);
+        const strippedLabel = rawLabel.startsWith(resolvedSource.trigger)
+          ? rawLabel.slice(resolvedSource.trigger.length)
+          : rawLabel;
+        const splitPrefix = `${val} — `;
+        const primaryText = strippedLabel.startsWith(splitPrefix) ? val : strippedLabel;
+        const secondaryText = strippedLabel.startsWith(splitPrefix)
+          ? strippedLabel.slice(splitPrefix.length)
+          : '';
+
+        return (
+          <li
+            key={val || idx}
+            role="option"
+            aria-selected={idx === safeIndex}
+            className={`target-picker-item ${idx === safeIndex ? 'active' : ''}`}
+            data-testid={`${optionPrefix}-option-${val}`}
+            onMouseDown={(e) => {
+              e.preventDefault();
+              onSelect?.(val);
+            }}
+            onClick={() => onSelect?.(val)}
+          >
+            <span className="target-picker-primary">
+              <span className="target-picker-sigil" aria-hidden="true">
+                {resolvedSource.trigger}
               </span>
-              {project.name && <span className="target-picker-secondary">{project.name}</span>}
-            </li>
-          ))
-        : normalized.map((channel, idx) => (
-            <li
-              key={channel}
-              role="option"
-              aria-selected={idx === safeIndex}
-              className={`target-picker-item ${idx === safeIndex ? 'active' : ''}`}
-              data-testid={`channel-option-${channel}`}
-              onMouseDown={(e) => {
-                e.preventDefault();
-                onSelect?.(channel);
-              }}
-              onClick={() => onSelect?.(channel)}
-            >
-              <span className="target-picker-primary">
-                <span className="target-picker-sigil" aria-hidden="true">
-                  #
-                </span>
-                {channel}
-              </span>
-            </li>
-          ))}
+              {primaryText}
+            </span>
+            {secondaryText && <span className="target-picker-secondary">{secondaryText}</span>}
+          </li>
+        );
+      })}
     </ul>
   );
 }

@@ -1632,6 +1632,12 @@ a {
   font-weight: 600;
 }
 
+.channel-token-green,
+.target-token-green {
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
 .channel-picker-dropdown {
   position: absolute;
   left: 0;

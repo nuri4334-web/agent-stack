@@ -1,14 +1,63 @@
-// Pure, DOM-free target helpers for Slack channels (#channel) and Jira projects (@KEY).
-// Follows Decision K3c and API contract v6 (sections 8, 9a, 9i, 9j), preserving all S4-11 rules.
+// Pure, DOM-free target helpers for Slack channels (#), Jira projects (@), people (+),
+// and extensible target picker sources (e.g. repo:, /).
+// Follows API contract v7 (sections 8, 9a, 9i, 9j, 9l / C1, C2, D), preserving all S4-11 & S5-06 rules.
 
-import { getChannelTokenColor, normalizeChannelList } from './security.js';
+import { getChannels, getJiraProjects, getPeopleHandles } from './api.js';
+import { filterChannels, getChannelTokenColor, normalizeChannelList } from './security.js';
 
 export const TARGET_PICKER_HINT = 'Pick a Slack channel with # or a Jira project with @.';
 export const EMPTY_CHANNELS_MESSAGE = 'No channels you can ask about yet';
 export const EMPTY_PROJECTS_MESSAGE = 'No projects you can ask about yet';
+export const EMPTY_PEOPLE_MESSAGE = 'No people found.';
 
 // API contract v6 (section 9i) & Decision K3c: @ + capital letter + 1-9 capital letters or digits.
-export const JIRA_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}$/;
+export const JIRA_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}$/; // example: DEV
+
+// API contract v7 (section 9l / C2): mirrors server/app/accounts/rules.py::USERNAME_PATTERN.
+export const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+
+function extractChannelName(channel) {
+  if (typeof channel === 'string') {
+    return channel.trim().replace(/^#+/, '').toLowerCase();
+  }
+  if (channel && typeof channel === 'object' && typeof channel.name === 'string') {
+    return channel.name.trim().replace(/^#+/, '').toLowerCase();
+  }
+  return '';
+}
+
+function extractProjectKey(project) {
+  if (typeof project === 'string') {
+    return project.trim().replace(/^@+/, '').toUpperCase();
+  }
+  if (project && typeof project === 'object' && typeof project.key === 'string') {
+    return project.key.trim().replace(/^@+/, '').toUpperCase();
+  }
+  return '';
+}
+
+function formatProjectLabel(project) {
+  const key = extractProjectKey(project);
+  const name =
+    project && typeof project === 'object' && typeof project.name === 'string'
+      ? project.name.trim()
+      : '';
+  return name ? `${key} — ${name}` : key;
+}
+
+/**
+ * Extracts only the normalized lowercase username from a person entry (`"ali"` or `{ username: "ali" }`).
+ * Never reads display names, emails, roles, ids, or link states (API contract v7 C1 / K6).
+ */
+export function extractPersonUsername(person) {
+  if (typeof person === 'string') {
+    return person.trim().replace(/^\++/, '').toLowerCase();
+  }
+  if (person && typeof person === 'object' && typeof person.username === 'string') {
+    return person.username.trim().replace(/^\++/, '').toLowerCase();
+  }
+  return '';
+}
 
 /**
  * Normalizes a list of Jira project objects (`[{ key, name }]`) or key strings (`['DEV']`)
@@ -21,16 +70,9 @@ export function normalizeProjectList(projects) {
   const seen = new Set();
   const result = [];
   for (const item of projects) {
-    let rawKey = '';
-    let rawName = '';
-    if (typeof item === 'string') {
-      rawKey = item;
-    } else if (item && typeof item === 'object' && typeof item.key === 'string') {
-      rawKey = item.key;
-      rawName = typeof item.name === 'string' ? item.name : '';
-    }
-    const key = rawKey.trim().replace(/^@+/, '').toUpperCase();
-    const name = rawName.trim();
+    const key = extractProjectKey(item);
+    const name =
+      item && typeof item === 'object' && typeof item.name === 'string' ? item.name.trim() : '';
     if (key && !seen.has(key)) {
       seen.add(key);
       result.push({ key, name });
@@ -60,11 +102,204 @@ export function filterProjects(projects, query = '') {
 }
 
 /**
- * Finds an active `#query` (Slack) or `@query` (Jira) at the end of `text.slice(0, cursorIndex)`.
- * The sigil must be at the start of `text` or preceded by whitespace (so emails & `<@U...>` never trigger it).
+ * Normalizes a list of people handle objects (`[{ username }]`) or strings (`['ali']`)
+ * into a deduplicated array of lowercase usernames, discarding any other fields (K6).
  */
-export function getActiveTargetQuery(text, cursorIndex = text?.length) {
+export function normalizePeopleList(people) {
+  if (!Array.isArray(people)) {
+    return [];
+  }
+  const seen = new Set();
+  const result = [];
+  for (const item of people) {
+    const username = extractPersonUsername(item);
+    if (username && !seen.has(username)) {
+      seen.add(username);
+      result.push(username);
+    }
+  }
+  return result;
+}
+
+/**
+ * Filters people handles by lowercase username prefix (ignoring a leading `+`).
+ */
+export function filterPeople(people, query = '') {
+  const list = normalizePeopleList(people);
+  if (typeof query !== 'string') {
+    return list;
+  }
+  const prefix = (query.startsWith('+') ? query.slice(1) : query).trim().toLowerCase();
+  if (!prefix) {
+    return list;
+  }
+  return list.filter((username) => username.startsWith(prefix));
+}
+
+/**
+ * Single source of truth for the `+username` rule (API contract v7 C2 / S6-24 #4):
+ * - `+` must not follow a letter, digit, or `+`.
+ * - Immediately after `+` must be a username start character (`[a-z0-9]`), continuing with `[a-z0-9._-]*`.
+ * - `+` followed by space, end of text, or non-username start is plain text (`2 + 2`, `+ add`).
+ * - When `allowPartial` is true (active picker query), matches a 1+ char prefix up to the end of `text`.
+ * - When `allowPartial` is false (complete handle in text), strips trailing `._-`, stops before
+ *   apostrophe suffixes (`+ali'ye` -> `ali`), rejects trailing letters/digits (`+alişan`), and checks `USERNAME_PATTERN`.
+ */
+export function matchPlusHandle(text, plusIndex, { allowPartial = false } = {}) {
+  if (
+    typeof text !== 'string' ||
+    typeof plusIndex !== 'number' ||
+    plusIndex < 0 ||
+    plusIndex >= text.length ||
+    text[plusIndex] !== '+'
+  ) {
+    return null;
+  }
+  const prevChar = plusIndex > 0 ? text[plusIndex - 1] : '';
+  if (prevChar && /[\p{L}\p{N}+]/u.test(prevChar)) {
+    return null;
+  }
+  const rest = text.slice(plusIndex + 1);
+  const match = /^([a-z0-9][a-z0-9._-]*)/.exec(rest);
+  if (!match) {
+    return null;
+  }
+  const raw = match[1];
+  const rawEnd = plusIndex + 1 + raw.length;
+  const nextChar = rawEnd < text.length ? text[rawEnd] : '';
+  if (nextChar && /[\p{L}\p{N}]/u.test(nextChar)) {
+    return null;
+  }
+  if (allowPartial) {
+    if (rawEnd !== text.length) {
+      return null;
+    }
+    return {
+      username: raw,
+      query: raw,
+      start: plusIndex,
+      end: rawEnd,
+    };
+  }
+  const cleaned = raw.replace(/[._-]+$/, '');
+  if (!USERNAME_PATTERN.test(cleaned)) {
+    return null;
+  }
+  return {
+    username: cleaned,
+    query: cleaned,
+    start: plusIndex,
+    end: plusIndex + 1 + cleaned.length,
+  };
+}
+
+/**
+ * Extracts valid `+username` handles from `text` in first-seen order without repeats (API contract v7 C2).
+ */
+export function handlesInQuestion(text) {
   if (typeof text !== 'string' || text.length === 0) {
+    return [];
+  }
+  const names = [];
+  for (let i = 0; i < text.length; i += 1) {
+    if (text[i] !== '+') continue;
+    const matched = matchPlusHandle(text, i, { allowPartial: false });
+    if (matched && !names.includes(matched.username)) {
+      names.push(matched.username);
+    }
+  }
+  return names;
+}
+
+const sourcesRegistrySymbol = Symbol.for('agentstack.targetSources');
+
+const DEFAULT_TARGET_SOURCES = [
+  {
+    trigger: '#',
+    load: () => getChannels(),
+    filter: (items, query) => filterChannels(items, query),
+    label: (item) => extractChannelName(item),
+    value: (item) => extractChannelName(item),
+    ariaLabel: 'Channels',
+    testId: 'channel-picker',
+    emptyText: EMPTY_CHANNELS_MESSAGE,
+  },
+  {
+    trigger: '@',
+    load: () => getJiraProjects(),
+    filter: (items, query) => filterProjects(items, query),
+    label: (item) => formatProjectLabel(item),
+    value: (item) => extractProjectKey(item),
+    ariaLabel: 'Jira projects',
+    testId: 'project-picker',
+    emptyText: EMPTY_PROJECTS_MESSAGE,
+  },
+  {
+    trigger: '+',
+    load: () => getPeopleHandles(),
+    filter: (items, query) => filterPeople(items, query),
+    label: (item) => extractPersonUsername(item),
+    value: (item) => extractPersonUsername(item),
+    ariaLabel: 'People',
+    testId: 'people-picker',
+    emptyText: EMPTY_PEOPLE_MESSAGE,
+  },
+];
+
+if (!Array.isArray(globalThis[sourcesRegistrySymbol])) {
+  globalThis[sourcesRegistrySymbol] = DEFAULT_TARGET_SOURCES;
+}
+
+/**
+ * Unified target picker source configuration table (S6-24 #1).
+ * New sources (such as `repo:` and `/`) only add a row here without changing picker or keyboard code.
+ */
+export const TARGET_SOURCES = globalThis[sourcesRegistrySymbol];
+
+export const PICKER_SOURCES = TARGET_SOURCES;
+
+function kindForTrigger(trigger) {
+  if (trigger === '#') return 'slack';
+  if (trigger === '@') return 'jira';
+  if (trigger === '+') return 'people';
+  return trigger;
+}
+
+/**
+ * Resolves a picker source object from `TARGET_SOURCES` (or a custom `sources` list)
+ * by explicit `source`, `trigger`, or legacy `kind`.
+ */
+export function findTargetSource({ source = null, trigger = '', kind = '' } = {}, sources = TARGET_SOURCES) {
+  if (source && typeof source === 'object' && typeof source.trigger === 'string') {
+    return source;
+  }
+  const list = Array.isArray(sources) ? sources : TARGET_SOURCES;
+  if (trigger) {
+    const byTrigger = list.find((s) => s && s.trigger === trigger);
+    if (byTrigger) return byTrigger;
+  }
+  if (kind) {
+    const mappedTrigger =
+      kind === 'slack' || kind === 'channel'
+        ? '#'
+        : kind === 'jira' || kind === 'project'
+          ? '@'
+          : kind === 'people' || kind === 'person' || kind === 'handle'
+            ? '+'
+            : kind;
+    const byKind = list.find((s) => s && s.trigger === mappedTrigger);
+    if (byKind) return byKind;
+  }
+  return list[0] || null;
+}
+
+/**
+ * Finds an active picker query at the end of `text.slice(0, cursorIndex)` across all configured `sources`.
+ * - `+` uses the single C2 rule (`matchPlusHandle` with `allowPartial: true`).
+ * - `#`, `@`, and extensible triggers (`repo:`, `/`, etc.) match at the start of `text` or after whitespace.
+ */
+export function getActiveTargetQuery(text, cursorIndex = text?.length, sources = TARGET_SOURCES) {
+  if (typeof text !== 'string' || text.length === 0 || !Array.isArray(sources)) {
     return null;
   }
   const resolvedCursor =
@@ -72,20 +307,64 @@ export function getActiveTargetQuery(text, cursorIndex = text?.length) {
       ? Math.min(Math.max(0, cursorIndex), text.length)
       : text.length;
   const prefix = text.slice(0, resolvedCursor);
-  const match = /(?:^|\s)([#@])([\p{L}\p{N}_-]*)$/u.exec(prefix);
-  if (!match) {
+  if (!prefix) {
     return null;
   }
-  const sigil = match[1];
-  const query = match[2];
-  const start = resolvedCursor - query.length - 1;
-  return {
-    kind: sigil === '#' ? 'slack' : 'jira',
-    sigil,
-    query,
-    start,
-    end: resolvedCursor,
-  };
+
+  const wsMatch = /\S+$/.exec(prefix);
+  if (!wsMatch) {
+    return null;
+  }
+  const tokenStart = wsMatch.index;
+  const trailingToken = wsMatch[0];
+
+  const orderedSources = [...sources]
+    .filter((s) => s && typeof s.trigger === 'string' && s.trigger.length > 0)
+    .sort((a, b) => b.trigger.length - a.trigger.length);
+
+  for (const src of orderedSources) {
+    if (src.trigger === '+') {
+      const lastPlus = prefix.lastIndexOf('+');
+      if (lastPlus >= tokenStart) {
+        const plusMatch = matchPlusHandle(prefix, lastPlus, { allowPartial: true });
+        if (plusMatch) {
+          return {
+            kind: 'people',
+            trigger: '+',
+            sigil: '+',
+            query: plusMatch.query,
+            start: plusMatch.start,
+            end: plusMatch.end,
+            source: src,
+          };
+        }
+      }
+      continue;
+    }
+
+    if (!trailingToken.startsWith(src.trigger)) {
+      continue;
+    }
+    const query = trailingToken.slice(src.trigger.length);
+    const validQuery =
+      src.trigger === '#' || src.trigger === '@'
+        ? /^[\p{L}\p{N}_-]*$/u.test(query)
+        : /^[\p{L}\p{N}._/-]*$/u.test(query);
+    if (!validQuery) {
+      continue;
+    }
+    return {
+      kind: kindForTrigger(src.trigger),
+      trigger: src.trigger,
+      sigil: src.trigger,
+      query,
+      start: tokenStart,
+      end: resolvedCursor,
+      source: src,
+    };
+  }
+
+  return null;
 }
 
 /**
@@ -93,61 +372,155 @@ export function getActiveTargetQuery(text, cursorIndex = text?.length) {
  */
 export function getActiveProjectQuery(text, cursorIndex = text?.length) {
   const active = getActiveTargetQuery(text, cursorIndex);
-  if (!active || active.kind !== 'jira') {
+  if (!active || active.trigger !== '@') {
     return null;
   }
   return active;
 }
 
+function resolveInsertedValue(source, itemOrValue) {
+  if (source && typeof source.value === 'function') {
+    try {
+      const extracted = source.value(itemOrValue);
+      if (typeof extracted === 'string' && extracted.trim()) {
+        return extracted.trim();
+      }
+    } catch {
+      // Fall back when `itemOrValue` is already an extracted value string.
+    }
+  }
+  return typeof itemOrValue === 'string' ? itemOrValue.trim() : '';
+}
+
 /**
- * Replaces the active `@query` up to `cursorIndex` with UPPERCASE `@KEY ` (Decision K3c).
+ * Replaces the active target fragment at `cursorIndex` with `<trigger><value>` and one trailing space,
+ * avoiding a double space if a space already follows `active.end`, and returns `{ text, cursor }`
+ * with `cursor` right after the single space (S6-24 #3, K1, K4, K5).
+ */
+export function completeTargetSelection(
+  text,
+  itemOrValue,
+  cursorIndex = text?.length,
+  sources = TARGET_SOURCES,
+) {
+  if (typeof text !== 'string') {
+    return { text: '', cursor: 0 };
+  }
+  const fallbackCursor =
+    typeof cursorIndex === 'number' && !Number.isNaN(cursorIndex)
+      ? Math.min(Math.max(0, cursorIndex), text.length)
+      : text.length;
+  const active = getActiveTargetQuery(text, fallbackCursor, sources);
+  if (!active) {
+    return { text, cursor: fallbackCursor };
+  }
+
+  const rawResolved = resolveInsertedValue(active.source, itemOrValue);
+  const cleaned = rawResolved.startsWith(active.trigger)
+    ? rawResolved.slice(active.trigger.length).trim()
+    : rawResolved.trim();
+  if (!cleaned) {
+    return { text, cursor: active.end };
+  }
+
+  const before = text.slice(0, active.start);
+  const after = text.slice(active.end);
+  const token = `${active.trigger}${cleaned}`;
+  const hasTrailingSpace = after.startsWith(' ');
+  const nextText = hasTrailingSpace ? `${before}${token}${after}` : `${before}${token} ${after}`;
+  const nextCursor = before.length + token.length + 1;
+
+  return { text: nextText, cursor: nextCursor };
+}
+
+/**
+ * Replaces the active `@query` up to `cursorIndex` with UPPERCASE `@KEY ` (Decision K3c, K4).
  */
 export function applyProjectSelection(text, projectOrKey, cursorIndex = text?.length) {
   if (typeof text !== 'string') {
     return '';
   }
-  const rawKey =
-    typeof projectOrKey === 'string'
-      ? projectOrKey
-      : projectOrKey && typeof projectOrKey.key === 'string'
-        ? projectOrKey.key
-        : '';
-  const cleanedKey = rawKey.trim().replace(/^@+/, '').toUpperCase();
-  if (!cleanedKey) {
-    return text;
-  }
   const active = getActiveProjectQuery(text, cursorIndex);
   if (!active) {
     return text;
   }
-  return `${text.slice(0, active.start)}@${cleanedKey} ${text.slice(active.end)}`;
+  const cleanedKey = extractProjectKey(projectOrKey);
+  if (!cleanedKey) {
+    return text;
+  }
+  return completeTargetSelection(text, cleanedKey, cursorIndex).text;
 }
 
 /**
- * Replaces the active `#query` or `@query` up to `cursorIndex` with `#channel ` or `@KEY `.
+ * Replaces the active target query up to `cursorIndex` with `<trigger><value> ` (single trailing space).
  */
-export function applyTargetSelection(text, value, cursorIndex = text?.length) {
+export function applyTargetSelection(
+  text,
+  value,
+  cursorIndex = text?.length,
+  sources = TARGET_SOURCES,
+) {
   if (typeof text !== 'string') {
     return '';
   }
-  const active = getActiveTargetQuery(text, cursorIndex);
-  if (!active) {
-    return text;
+  return completeTargetSelection(text, value, cursorIndex, sources).text;
+}
+
+/**
+ * Pure keyboard decision helper for the target picker (S6-24 #2, K1, K2, K5, K7):
+ * - Closed picker (`!open`) or `Shift+Tab` -> `{ handled: false }` (normal browser focus / form behavior).
+ * - Open picker: `ArrowDown` / `ArrowUp` wrap, `Tab` and `Enter` select the highlighted item, `Escape` closes.
+ */
+export function resolveTargetPickerKey(
+  key,
+  { open = false, shiftKey = false, items = [], highlightedIndex = 0, source = null } = {},
+) {
+  if (!open) {
+    return { handled: false };
   }
-  if (active.kind === 'jira') {
-    return applyProjectSelection(text, value, cursorIndex);
+  if (key === 'Escape') {
+    return { handled: true, action: 'close' };
   }
-  const rawName =
-    typeof value === 'string'
-      ? value
-      : value && typeof value.name === 'string'
-        ? value.name
-        : '';
-  const cleanedChannel = rawName.trim().replace(/^#+/, '').toLowerCase();
-  if (!cleanedChannel) {
-    return text;
+  const list = Array.isArray(items) ? items : [];
+  const safeIndex = list.length > 0 ? Math.min(Math.max(0, highlightedIndex), list.length - 1) : 0;
+
+  if (key === 'Tab') {
+    if (shiftKey) {
+      return { handled: false };
+    }
+    if (list.length === 0) {
+      return { handled: true, action: 'noop' };
+    }
+    const item = list[safeIndex];
+    const value = resolveInsertedValue(source, item);
+    return { handled: true, action: 'select', index: safeIndex, item, value };
   }
-  return `${text.slice(0, active.start)}#${cleanedChannel} ${text.slice(active.end)}`;
+
+  if (list.length === 0) {
+    return { handled: false };
+  }
+
+  if (key === 'ArrowDown') {
+    return {
+      handled: true,
+      action: 'move',
+      index: (safeIndex + 1) % list.length,
+    };
+  }
+  if (key === 'ArrowUp') {
+    return {
+      handled: true,
+      action: 'move',
+      index: (safeIndex - 1 + list.length) % list.length,
+    };
+  }
+  if (key === 'Enter') {
+    const item = list[safeIndex];
+    const value = resolveInsertedValue(source, item);
+    return { handled: true, action: 'select', index: safeIndex, item, value };
+  }
+
+  return { handled: false };
 }
 
 /**
@@ -202,9 +575,36 @@ export function getProjectTokenColor(token, knownProjects) {
 }
 
 /**
- * Determines the highlight color ('blue' | 'red' | null) for either a `#channel` or `@KEY` token.
+ * Determines the highlight color ('green' | null) for a single `+username` token (S6-24 #6):
+ * - Valid C2 `+username` present in `knownPeople` -> `'green'`
+ * - Unknown or non-handle `+...` -> `null` (never red; never rejects a question)
  */
-export function getTargetTokenColor(token, knownChannels = [], knownProjects = []) {
+export function getPersonTokenColor(token, knownPeople) {
+  if (typeof token !== 'string' || !token.startsWith('+')) {
+    return null;
+  }
+  const withoutSuffix = token.replace(/['’][\p{L}\p{N}_-]*$/u, '');
+  const matched = matchPlusHandle(withoutSuffix, 0, { allowPartial: false });
+  if (!matched) {
+    return null;
+  }
+  const trailingRest = withoutSuffix.slice(matched.end);
+  if (trailingRest && !/^[._-]+$/.test(trailingRest)) {
+    return null;
+  }
+  const knownSet = new Set(normalizePeopleList(knownPeople));
+  return knownSet.has(matched.username) ? 'green' : null;
+}
+
+/**
+ * Determines the highlight color ('blue' | 'red' | 'green' | null) for a `#channel`, `@KEY`, or `+person` token.
+ */
+export function getTargetTokenColor(
+  token,
+  knownChannels = [],
+  knownProjects = [],
+  knownPeople = [],
+) {
   if (typeof token !== 'string') {
     return null;
   }
@@ -214,109 +614,151 @@ export function getTargetTokenColor(token, knownChannels = [], knownProjects = [
   if (token.startsWith('@')) {
     return getProjectTokenColor(token, knownProjects);
   }
+  if (token.startsWith('+')) {
+    return getPersonTokenColor(token, knownPeople);
+  }
   return null;
 }
 
 /**
  * Splits question text into contiguous segments without losing any characters:
- * `{ text, color: 'blue' | 'red' | null, kind: 'slack' | 'jira' | null, target, channel, project }`.
+ * `{ text, color: 'blue' | 'red' | 'green' | null, kind: 'slack' | 'jira' | 'people' | null, target, channel, project, person }`.
  *
  * Rules:
  * - Preserves all S4-11 `#channel` rules (`#42`, `C#` plain; `#genel'i` splits apostrophe suffix).
- * - Decision K3c for `@`:
- *   - Uppercase `@KEY` in user's project list -> `'blue'`.
- *   - Lowercase `@dev` or unlisted `@OPS` -> `'red'`.
- *   - Emails (`user@dev.com`) and Slack mentions (`<@U12345>`) -> plain text (`color: null`).
+ * - Preserves Decision K3c for `@` (known uppercase `@KEY` -> `'blue'`; lowercase `@dev` or unknown `@OPS` -> `'red'`;
+ *   emails & `<@U...>` -> plain).
+ * - S6-24 #6 for `+`: valid C2 `+username` in `knownPeople` -> `'green'`; unknown `+username` -> plain (`color: null`).
  */
-export function tokenizeQuestionTargets(text, knownChannels = [], knownProjects = []) {
+export function tokenizeQuestionTargets(
+  text,
+  channelsOrOptions = [],
+  knownProjects = [],
+  knownPeople = [],
+) {
   if (typeof text !== 'string' || text.length === 0) {
     return [];
   }
-  const knownChannelSet = new Set(normalizeChannelList(knownChannels));
-  const knownProjectSet = new Set(normalizeProjectList(knownProjects).map((p) => p.key));
+
+  let channelsList = channelsOrOptions;
+  let projectsList = knownProjects;
+  let peopleList = knownPeople;
+
+  if (
+    channelsOrOptions &&
+    typeof channelsOrOptions === 'object' &&
+    !Array.isArray(channelsOrOptions)
+  ) {
+    channelsList = channelsOrOptions.channels ?? channelsOrOptions.knownChannels ?? [];
+    projectsList = channelsOrOptions.projects ?? channelsOrOptions.knownProjects ?? [];
+    peopleList =
+      channelsOrOptions.people ??
+      channelsOrOptions.handles ??
+      channelsOrOptions.knownPeople ??
+      [];
+  }
+
+  const knownChannelSet = new Set(normalizeChannelList(channelsList));
+  const knownProjectSet = new Set(normalizeProjectList(projectsList).map((p) => p.key));
+  const knownPeopleSet = new Set(normalizePeopleList(peopleList));
+
   const segments = [];
-  const regex = /([#@])([\p{L}\p{N}_-]+)/gu;
   let plainStart = 0;
-  let match;
+  let i = 0;
 
-  while ((match = regex.exec(text)) !== null) {
-    const matchIndex = match.index;
-    const fullToken = match[0];
-    const sigil = match[1];
-    const rawName = match[2];
-    const prevChar = matchIndex > 0 ? text[matchIndex - 1] : '';
-
-    if (sigil === '#') {
-      if ((prevChar && /[\p{L}\p{N}_]/u.test(prevChar)) || /^\d+$/.test(rawName)) {
-        continue;
-      }
-
-      if (matchIndex > plainStart) {
-        segments.push({
-          text: text.slice(plainStart, matchIndex),
-          color: null,
-          kind: null,
-          target: null,
-          channel: null,
-          project: null,
-        });
-      }
-
-      const channel = rawName.toLowerCase();
-      const color = knownChannelSet.has(channel) ? 'blue' : 'red';
+  const pushPlainUpTo = (endIdx) => {
+    if (endIdx > plainStart) {
       segments.push({
-        text: fullToken,
-        color,
-        kind: 'slack',
-        target: channel,
-        channel,
-        project: null,
-      });
-      plainStart = matchIndex + fullToken.length;
-      continue;
-    }
-
-    // sigil === '@'
-    // Skip email addresses (`user@dev.com`, `a.b@DEV`), Slack mentions (`<@U12345>`), and numeric `@42`.
-    if ((prevChar && /[\p{L}\p{N}_.<+%-]/u.test(prevChar)) || !/^\p{L}/u.test(rawName)) {
-      continue;
-    }
-
-    if (matchIndex > plainStart) {
-      segments.push({
-        text: text.slice(plainStart, matchIndex),
+        text: text.slice(plainStart, endIdx),
         color: null,
         kind: null,
         target: null,
         channel: null,
         project: null,
+        person: null,
       });
     }
+  };
 
-    const isUpperValid = JIRA_KEY_PATTERN.test(rawName);
-    const color = isUpperValid && knownProjectSet.has(rawName) ? 'blue' : 'red';
-    segments.push({
-      text: fullToken,
-      color,
-      kind: 'jira',
-      target: rawName,
-      channel: null,
-      project: rawName,
-    });
-    plainStart = matchIndex + fullToken.length;
+  while (i < text.length) {
+    const ch = text[i];
+
+    if (ch === '#') {
+      const hashMatch = /^#([\p{L}\p{N}_-]+)/u.exec(text.slice(i));
+      if (hashMatch) {
+        const fullToken = hashMatch[0];
+        const rawName = hashMatch[1];
+        const prevChar = i > 0 ? text[i - 1] : '';
+        if (!(prevChar && /[\p{L}\p{N}_]/u.test(prevChar)) && !/^\d+$/.test(rawName)) {
+          pushPlainUpTo(i);
+          const channel = rawName.toLowerCase();
+          const color = knownChannelSet.has(channel) ? 'blue' : 'red';
+          segments.push({
+            text: fullToken,
+            color,
+            kind: 'slack',
+            target: channel,
+            channel,
+            project: null,
+            person: null,
+          });
+          i += fullToken.length;
+          plainStart = i;
+          continue;
+        }
+        i += fullToken.length;
+        continue;
+      }
+    } else if (ch === '@') {
+      const atMatch = /^@([\p{L}\p{N}_-]+)/u.exec(text.slice(i));
+      if (atMatch) {
+        const fullToken = atMatch[0];
+        const rawName = atMatch[1];
+        const prevChar = i > 0 ? text[i - 1] : '';
+        if (!(prevChar && /[\p{L}\p{N}_.<+%-]/u.test(prevChar)) && /^\p{L}/u.test(rawName)) {
+          pushPlainUpTo(i);
+          const isUpperValid = JIRA_KEY_PATTERN.test(rawName);
+          const color = isUpperValid && knownProjectSet.has(rawName) ? 'blue' : 'red';
+          segments.push({
+            text: fullToken,
+            color,
+            kind: 'jira',
+            target: rawName,
+            channel: null,
+            project: rawName,
+            person: null,
+          });
+          i += fullToken.length;
+          plainStart = i;
+          continue;
+        }
+        i += fullToken.length;
+        continue;
+      }
+    } else if (ch === '+') {
+      const plusMatch = matchPlusHandle(text, i, { allowPartial: false });
+      if (plusMatch && knownPeopleSet.has(plusMatch.username)) {
+        pushPlainUpTo(i);
+        const fullToken = text.slice(plusMatch.start, plusMatch.end);
+        segments.push({
+          text: fullToken,
+          color: 'green',
+          kind: 'people',
+          target: plusMatch.username,
+          channel: null,
+          project: null,
+          person: plusMatch.username,
+        });
+        i = plusMatch.end;
+        plainStart = i;
+        continue;
+      }
+    }
+
+    i += 1;
   }
 
-  if (plainStart < text.length) {
-    segments.push({
-      text: text.slice(plainStart),
-      color: null,
-      kind: null,
-      target: null,
-      channel: null,
-      project: null,
-    });
-  }
-
+  pushPlainUpTo(text.length);
   return segments;
 }
 
