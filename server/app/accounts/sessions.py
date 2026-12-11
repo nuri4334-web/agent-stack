@@ -52,16 +52,20 @@ def resolve_session(connection: sqlite3.Connection, token: str, now: datetime) -
     token_hash = hash_session_token(token)
     row = connection.execute(
         "SELECT s.expires_at, s.last_seen_at, p.id, p.username, p.display_name, p.role, p.is_active, "
-        "a.source_account_id, j.source_account_id "
+        "a.source_account_id, j.source_account_id, g.source_account_id "
         "FROM sessions s JOIN people p ON p.id = s.person_id "
         "LEFT JOIN linked_accounts a ON a.person_id = p.id AND a.source = 'slack' "
         "LEFT JOIN linked_accounts j ON j.person_id = p.id AND j.source = 'jira' "
+        "LEFT JOIN linked_accounts g ON g.person_id = p.id AND g.source = 'github' "
         "WHERE s.token_hash = ?",
         (token_hash,),
     ).fetchone()
     if row is None:
         return None
-    expires_at, last_seen_at, person_id, username, display_name, role, is_active, slack_user_id, jira_account_id = row
+    (
+        expires_at, last_seen_at, person_id, username, display_name, role, is_active, slack_user_id, jira_account_id,
+        github_account_id,
+    ) = row
     if datetime.fromisoformat(expires_at) <= now or not is_active:
         with connection:
             connection.execute("DELETE FROM sessions WHERE token_hash = ?", (token_hash,))
@@ -70,7 +74,7 @@ def resolve_session(connection: sqlite3.Connection, token: str, now: datetime) -
         _write_last_seen(connection, token_hash, now)
     return SignedInPerson(
         id=person_id, username=username, display_name=display_name, role=role, slack_user_id=slack_user_id,
-        jira_account_id=jira_account_id,
+        jira_account_id=jira_account_id, github_account_id=github_account_id,
     )
 
 

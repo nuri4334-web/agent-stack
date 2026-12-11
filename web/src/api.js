@@ -305,6 +305,51 @@ export async function getJiraProjects() {
   return Array.isArray(data?.projects) ? data.projects : [];
 }
 
+/** GET of a user (non-admin) endpoint that answers JSON; errors become ApiError (S6-02). */
+async function userGet(path, defaultMessage) {
+  let response;
+  try {
+    response = await fetch(`${API_URL}${path}`, { method: 'GET', credentials: 'include' });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        'Received an invalid response from the server.',
+      );
+    }
+  }
+
+  if (!response.ok) {
+    const defaultCode = response.status === 401 ? 'UNAUTHENTICATED' : 'SERVER_ERROR';
+    const message = response.status === 401 ? 'Please sign in.' : defaultMessage;
+    throw new ApiError(response.status, data?.error?.code || defaultCode, data?.error?.message || message);
+  }
+  return data;
+}
+
+/** Names of the repositories the signed-in user can ask about (GET /api/github/repos, v7 9m C1). */
+export async function getGithubRepos() {
+  const data = await userGet('/api/github/repos', 'Could not load repositories.');
+  return Array.isArray(data?.repos) ? data.repos.map((repo) => repo?.name).filter(Boolean) : [];
+}
+
+/** Folders of a repository the user can ask about (GET /api/github/repos/{name}/folders, v7 9m C1). */
+export async function getGithubRepoFolders(name) {
+  const data = await userGet(
+    `/api/github/repos/${encodeURIComponent(name)}/folders`,
+    'Could not load folders.',
+  );
+  return Array.isArray(data?.folders) ? data.folders : [];
+}
+
 /**
  * Validates an invite link without a session (GET /api/invites/{token}, v6 section 9d).
  * Security (K2): token is placed only in the URL path, never logged or returned in errors.
@@ -434,10 +479,11 @@ export async function acceptInvite(token, password) {
 /** Full-page OAuth redirect URLs for connecting Slack or Jira (v6 section 9f). */
 export const SLACK_CONNECT_URL = `${API_URL}/api/slack/connect`;
 export const JIRA_CONNECT_URL = `${API_URL}/api/jira/connect`;
+export const GITHUB_CONNECT_URL = `${API_URL}/api/github/connect`;
 
 export function getConnectUrl(provider, baseUrl = API_URL) {
   const normalized = typeof provider === 'string' ? provider.trim().toLowerCase() : '';
-  if (normalized !== 'slack' && normalized !== 'jira') return '';
+  if (normalized !== 'slack' && normalized !== 'jira' && normalized !== 'github') return '';
   const base = String(baseUrl || API_URL).replace(/\/+$/, '');
   return `${base}/api/${normalized}/connect`;
 }
@@ -448,6 +494,10 @@ export function getSlackConnectUrl(baseUrl = API_URL) {
 
 export function getJiraConnectUrl(baseUrl = API_URL) {
   return getConnectUrl('jira', baseUrl);
+}
+
+export function getGithubConnectUrl(baseUrl = API_URL) {
+  return getConnectUrl('github', baseUrl);
 }
 
 // ---- Admin endpoints (API contract v6, sections 9d, 9e, 9g, 9h, 9k) --------------------
@@ -614,6 +664,29 @@ export async function deactivateAdminPerson(username) {
 export async function activateAdminPerson(username) {
   return adminRequest(`/api/admin/people/${encodeURIComponent(username)}/activate`, {
     method: 'POST',
+    allowNotFound: true,
+  });
+}
+
+/** Repositories of the organization with their status (GET /api/admin/repos, v7 9m C4). */
+export async function getAdminRepos() {
+  return adminRequest('/api/admin/repos');
+}
+
+/** Allows a repository and starts a GitHub sync (POST /api/admin/repos/{repo_id}/add, v7 9m C4). 202 {started}. */
+export async function addAdminRepo(repoId) {
+  return adminRequest(`/api/admin/repos/${encodeURIComponent(repoId)}/add`, {
+    method: 'POST',
+    body: {},
+    allowNotFound: true,
+  });
+}
+
+/** Removes a repository and its stored data (POST /api/admin/repos/{repo_id}/remove, v7 9m C4). 204. */
+export async function removeAdminRepo(repoId) {
+  return adminRequest(`/api/admin/repos/${encodeURIComponent(repoId)}/remove`, {
+    method: 'POST',
+    body: {},
     allowNotFound: true,
   });
 }

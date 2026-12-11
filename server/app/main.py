@@ -173,6 +173,7 @@ def _person_response(person: SignedInPerson) -> PersonResponse:
         role=person.role,
         slack_linked=person.slack_user_id is not None,
         jira_linked=person.jira_account_id is not None,
+        github_linked=person.github_account_id is not None,
     )
 
 
@@ -850,3 +851,115 @@ from .actions.slack_post import SlackPostExecutor  # noqa: E402
 
 slack_action_registry.register(SlackDmExecutor())
 slack_action_registry.register(SlackPostExecutor())
+
+
+# --- S6-02 github ---
+from .accounts import connect_github  # noqa: E402  (imported here so each card keeps to its own block)
+from .data_selection import github as github_selection  # noqa: E402
+from .github_connector import admin as github_admin  # noqa: E402
+
+_REPO_NOT_FOUND = "There is no such repository."
+
+
+@app.get(
+    "/api/github/connect", status_code=302, response_class=Response,
+    responses={401: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+def github_connect(person: SignedInPerson = Depends(current_person)):
+    try:
+        with _database() as connection:
+            url = connect_github.start_connect(connection, person.id, _utc_now())
+    except connect_github.NotConfigured:
+        return error_response(503, "CONNECT_NOT_CONFIGURED", "Connect GitHub is not set up on the server.")
+    return Response(status_code=302, headers={"Location": url, "Cache-Control": "no-store", "Referrer-Policy": "no-referrer"})
+
+
+@app.get("/api/github/callback", status_code=302, response_class=Response)
+def github_callback(request: Request):
+    try:
+        try:
+            person_id = current_person(request).id
+        except NotSignedIn:
+            person_id = None
+        params = request.query_params
+        with _database() as connection:
+            failure = connect_github.finish_callback(
+                connection, person_id, params.get("state"), params.get("code"), params.get("error"), _utc_now(),
+            )
+    except Exception as error:  # never a 500 here: only the error type is logged (no message, no trace)
+        log.error("connect_github: callback failed (%s)", type(error).__name__)
+        failure = connect_github.PROVIDER_REFUSED
+    if failure is None:
+        return _connect_redirect("connected=github")
+    return _connect_redirect(f"connect_error={failure}")
+
+
+@app.get("/api/github/repos", responses={401: {"model": ErrorResponse}, 500: {"model": ErrorResponse}})
+def github_repos(person: SignedInPerson = Depends(current_person)) -> dict:
+    # The same decision as "repo:<name>" at question time; no linked GitHub account -> an empty list. No audit event.
+    with _database() as connection:
+        names = github_selection.listable_repo_names(connection, person.github_account_id)
+    return {"repos": [{"name": name} for name in names]}
+
+
+@app.get(
+    "/api/github/repos/{name:path}/folders",
+    responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+)
+def github_repo_folders(name: str, person: SignedInPerson = Depends(current_person)):
+    # One 404 body for every repository the person may not ask about (unknown, not allowed, blocked, not a collaborator).
+    lowered = name.lower()
+    with _database() as connection:
+        github_id = person.github_account_id
+        decision = None
+        if github_id and github_selection.repo_names_in_question(f"repo:{lowered}") == [lowered]:
+            decision = github_selection.decide_repo_access(
+                [lowered], github_selection.question_time_repos(connection),
+                github_selection.collaborator_repo_ids(connection, github_id), github_id,
+            )
+        if decision is None or decision.reason_code or len(decision.channel_ids) != 1:
+            return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
+        return {"folders": github_selection.repo_folders(connection, decision.channel_ids[0])}
+
+
+@app.get("/api/admin/repos", responses=_ERRORS)
+def admin_repos(admin: SignedInPerson = Depends(current_admin)) -> dict:
+    with _database() as connection:
+        return github_admin.list_repos(connection)
+
+
+@app.post(
+    "/api/admin/repos/{repo_id}/add", status_code=202,
+    responses={**_ERRORS, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse},
+               422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+def admin_add_repo(
+    repo_id: str,
+    admin: SignedInPerson = Depends(current_admin),  # first: session and role before the body
+    _: None = Depends(read_json_post),
+):
+    with _database() as connection:
+        failure = github_admin.add_repo(connection, repo_id, admin.id)
+    if failure == github_admin.NOT_FOUND:
+        return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
+    if failure == github_admin.REPO_BLOCKED:
+        return error_response(409, "REPO_BLOCKED", "This repository is blocked on the server.")
+    if failure == github_admin.GITHUB_NOT_CONFIGURED:
+        return error_response(503, "GITHUB_NOT_CONFIGURED", "GitHub is not set up on the server.")
+    return JSONResponse(status_code=202, content={"started": sync_scheduler.start_github_sync()})
+
+
+@app.post(
+    "/api/admin/repos/{repo_id}/remove", status_code=204, response_class=Response,
+    responses={**_ERRORS, 404: {"model": ErrorResponse}, 422: {"model": ErrorResponse}},
+)
+def admin_remove_repo(
+    repo_id: str,
+    admin: SignedInPerson = Depends(current_admin),  # first: session and role before the body
+    _: None = Depends(read_json_post),
+):
+    with _database() as connection:
+        failure = github_admin.remove_repo(connection, repo_id)
+    if failure == github_admin.NOT_FOUND:
+        return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
+    return Response(status_code=204)

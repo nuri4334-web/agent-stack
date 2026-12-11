@@ -564,7 +564,7 @@ export function buildSecurityChecks(answerData) {
         id: 'data_selection',
         tone: 'neutral',
         label: 'Finding messages',
-        text: 'No channel or project was named in the question. Pick one with # or @.',
+        text: 'No channel, project or repository was named in the question. Pick one with #, @ or repo:.',
       },
       {
         id: 'rest',

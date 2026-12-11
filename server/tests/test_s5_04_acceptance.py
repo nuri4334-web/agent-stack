@@ -15,8 +15,8 @@ import pytest
 
 from app import settings
 
-NEEDS_TARGET_ANSWER = "Which channel or project? Pick one with # or @."
-NO_ACCESS_ANSWER = "There is no channel or project you can ask about with this name."
+NEEDS_TARGET_ANSWER = "Which channel, project or repository? Pick one with #, @ or repo:."
+NO_ACCESS_ANSWER = "There is no channel, project or repository you can ask about with this name."
 OLD_NO_ACCESS_ANSWER = "There is no channel you can ask about with this name."
 ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
 

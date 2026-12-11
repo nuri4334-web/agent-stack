@@ -12,7 +12,7 @@ from app.data_selection.jira import jira_people_names, jira_targets_in_question
 from tests import fake_jira
 
 ASK = "/api/ask"
-NO_ACCESS_ANSWER = "There is no channel or project you can ask about with this name."
+NO_ACCESS_ANSWER = "There is no channel, project or repository you can ask about with this name."
 NO_MESSAGES_ANSWER = "No messages were found for this question."
 ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
 

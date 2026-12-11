@@ -1,6 +1,6 @@
 """OAuth state (S5-01): the one-time value that ties a "connect" callback to the person who started it.
 
-Used by Connect Slack (S5-03) and Connect Jira (S5-10). Only the SHA-256 hash of a state is stored, never the state.
+Used by Connect Slack (S5-03) and Connect Jira (S5-10) and Connect GitHub (S6-02). Only the SHA-256 hash of a state is stored, never the state.
 A state lives 10 minutes, belongs to one person and one provider, and works once.
 """
 import secrets
@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from .rules import SESSION_TOKEN_PATTERN, hash_session_token
 
 STATE_LIFETIME = timedelta(minutes=10)
-PROVIDERS = ("slack", "jira")
+PROVIDERS = ("slack", "jira", "github")
 
 
 def _check_now(now: datetime) -> None:

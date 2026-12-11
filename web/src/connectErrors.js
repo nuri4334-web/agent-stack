@@ -12,6 +12,7 @@ export const CONNECT_ERROR_MESSAGES = Object.freeze({
 export const CONNECT_SUCCESS_MESSAGES = Object.freeze({
   slack: 'Slack connected',
   jira: 'Jira connected',
+  github: 'GitHub connected',
 });
 
 export const DEFAULT_CONNECT_ERROR_MESSAGE = 'Could not connect your account. Try again.';
@@ -30,7 +31,7 @@ export function getConnectErrorMessage(code) {
 export const explainConnectError = getConnectErrorMessage;
 
 /**
- * Maps a `connected` query provider (`slack` | `jira`) to its success banner message.
+ * Maps a `connected` query provider (`slack` | `jira` | `github`) to its success banner message.
  */
 export function getConnectSuccessMessage(provider) {
   if (typeof provider !== 'string') return '';
@@ -85,7 +86,7 @@ export function parseConnectQuery(search = '') {
 }
 
 /**
- * Parses `?connected=slack|jira` and `?connect_error=CODE` from a search string.
+ * Parses `?connected=slack|jira|github` and `?connect_error=CODE` from a search string.
  * Returns `null` when neither connect param produces a notice, otherwise returns
  * `{ tone, provider, code, message, cleanedSearch }`.
  */

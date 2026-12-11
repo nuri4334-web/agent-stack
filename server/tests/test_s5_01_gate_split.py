@@ -11,7 +11,7 @@ from tests import fake_jira
 from tests.auth_clients import TEST_PERSON
 
 ASK = "/api/ask"
-SLACK_ONLY_NO_ACCESS = "There is no channel or project you can ask about with this name."
+SLACK_ONLY_NO_ACCESS = "There is no channel, project or repository you can ask about with this name."
 
 
 def _query(sql, params=()):
@@ -145,7 +145,7 @@ def test_needs_target_answer_without_sources_and_without_the_ai(client_as, sent_
     client_as("ali")  # writes the test accounts (TEST_PERSON is the row of ali)
     response = gateway.handle_question("bir şey sor", TEST_PERSON)
     assert response.status == "needs_target"
-    assert response.answer == "Which channel or project? Pick one with # or @."
+    assert response.answer == "Which channel, project or repository? Pick one with #, @ or repo:."
     assert response.sources == []
     assert sent_to_ai == []
     assert _events(response.request_id)[-1] == ("authorization", "stopped", "NO_TARGET")
@@ -267,7 +267,7 @@ def test_k6_me_and_login_have_jira_linked(client_as, who, linked):
     client = client_as(who)
     body = client.get("/api/auth/me").json()
     assert body["jira_linked"] is linked
-    assert set(body) == {"username", "name", "role", "slack_linked", "jira_linked"}
+    assert set(body) == {"username", "name", "role", "slack_linked", "jira_linked", "github_linked"}
 
 
 def test_the_jira_account_comes_from_the_session(client_as):

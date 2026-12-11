@@ -78,6 +78,12 @@ def _sprint6_settings(monkeypatch):
     """In every test the Sprint 6 settings have their defaults, never the developer's .env."""
     monkeypatch.setattr(settings, "ACTION_TTL_MINUTES", 30)
     monkeypatch.setattr(settings, "JIRA_TASK_ISSUE_TYPE", "Task")
+    monkeypatch.setattr(settings, "GITHUB_TOKEN", "")
+    monkeypatch.setattr(settings, "GITHUB_ORG", "")
+    monkeypatch.setattr(settings, "BLOCKED_GITHUB_REPOS", [])
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "")
+    monkeypatch.setattr(settings, "GITHUB_CLIENT_SECRET", "")
+    monkeypatch.setattr(settings, "GITHUB_REDIRECT_URI", "http://localhost:8000/api/github/callback")
 
 
 @pytest.fixture(autouse=True)

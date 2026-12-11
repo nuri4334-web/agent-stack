@@ -1,4 +1,4 @@
-import { API_URL, getJiraConnectUrl, getSlackConnectUrl } from '../api';
+import { API_URL, getGithubConnectUrl, getJiraConnectUrl, getSlackConnectUrl } from '../api';
 import {
   getConnectErrorMessage,
   getConnectSuccessMessage,
@@ -26,6 +26,8 @@ export function ConnectCard({
   const activeUser = currentUser || user;
   const needsSlack = Boolean(activeUser) && !activeUser.slack_linked;
   const needsJira = Boolean(activeUser) && !activeUser.jira_linked;
+  // Only a strict `false` (S6-02): a user object without the field shows no GitHub card.
+  const needsGithub = Boolean(activeUser) && activeUser.github_linked === false;
 
   let resolvedNotice = null;
   if (notice && notice.message) {
@@ -40,23 +42,30 @@ export function ConnectCard({
     resolvedNotice = parseConnectQuery(search).notice;
   }
 
-  if (!needsSlack && !needsJira && !resolvedNotice) {
+  if (!needsSlack && !needsJira && !needsGithub && !resolvedNotice) {
     return null;
   }
 
+  const missing = [needsSlack, needsJira, needsGithub].filter(Boolean).length;
   const cardTitle =
-    needsSlack && needsJira
+    missing > 1
       ? 'Connect your accounts'
       : needsSlack
         ? 'Connect Slack'
-        : 'Connect Jira';
+        : needsJira
+          ? 'Connect Jira'
+          : 'Connect GitHub';
 
   const cardLead =
-    needsSlack && needsJira
+    needsSlack && needsJira && !needsGithub
       ? 'Link Slack and Jira so the assistant can answer from channels and projects you can see.'
-      : needsSlack
-        ? 'Link your Slack account to ask questions about channels you are a member of.'
-        : 'Link your Jira account to ask questions about projects you can view.';
+      : missing > 1
+        ? 'Link your accounts so the assistant can answer from the channels, projects and repositories you can see.'
+        : needsSlack
+          ? 'Link your Slack account to ask questions about channels you are a member of.'
+          : needsJira
+            ? 'Link your Jira account to ask questions about projects you can view.'
+            : 'Link your GitHub account to ask questions about repositories you collaborate on.';
 
   return (
     <div className="connect-stack" data-testid="connect-section">
@@ -81,7 +90,7 @@ export function ConnectCard({
         </Banner>
       )}
 
-      {(needsSlack || needsJira) && (
+      {(needsSlack || needsJira || needsGithub) && (
         <Card className="connect-card" data-testid="connect-card">
           <div className="connect-card-head">
             <h3>{cardTitle}</h3>
@@ -123,6 +132,25 @@ export function ConnectCard({
                   data-testid="connect-jira-link"
                 >
                   Connect Jira
+                </a>
+              </li>
+            )}
+
+            {needsGithub && (
+              <li className="connect-row">
+                <span className="connect-row-icon" aria-hidden="true">
+                  <Icon name="link" size={20} />
+                </span>
+                <div className="connect-row-main">
+                  <strong>GitHub</strong>
+                  <span>Required for asking about repositories with repo:.</span>
+                </div>
+                <a
+                  href={getGithubConnectUrl(apiUrl)}
+                  className="btn-primary btn-sm connect-action"
+                  data-testid="connect-github-link"
+                >
+                  Connect GitHub
                 </a>
               </li>
             )}

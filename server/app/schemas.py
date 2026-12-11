@@ -38,6 +38,7 @@ class PersonResponse(BaseModel):
     role: Literal["user", "admin"]
     slack_linked: bool
     jira_linked: bool
+    github_linked: bool
 
 
 class SourceMessage(BaseModel):

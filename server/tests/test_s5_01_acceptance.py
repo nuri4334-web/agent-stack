@@ -118,7 +118,7 @@ def test_k1_suspicious_messages_gets_source_and_author(_temporary_database):
     "INSERT INTO jira_projects (jira_id, project_key, name) VALUES ('DEV', 'DEV', 'x')",   # id must be digits
     "INSERT INTO jira_projects (jira_id, project_key, name, status) VALUES ('19999', 'ZZ', 'x', 'open')",
     "INSERT INTO oauth_states (person_id, provider, state_hash, created_at, expires_at) "
-    "VALUES (1, 'github', 'h', 't', 't')",
+    "VALUES (1, 'teams', 'h', 't', 't')",
     "INSERT INTO sync_runs (source, trigger, started_at) VALUES ('teams', 'auto', 't')",
     "INSERT INTO detector_scores (request_id, created_at, source, channel_name, score, rule_hit, removed) "
     "VALUES ('ab12', 't', 'slack', 'dev', 1.5, 0, 0)",
@@ -308,7 +308,7 @@ def test_k4_no_target_question_now_needs_target(client_as, sent_to_ai):
     may read; now the answer asks which channel or project, and nothing is read or sent to the AI."""
     body = s.ask(client_as("ali"), "bu hafta ne konuşuldu?").json()
     assert body["status"] == "needs_target"
-    assert body["answer"] == "Which channel or project? Pick one with # or @."
+    assert body["answer"] == "Which channel, project or repository? Pick one with #, @ or repo:."
     assert body["sources"] == [] and body["removed_messages"] == []
     assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
     assert sent_to_ai == []

@@ -9,3 +9,4 @@ export { DetectorTab } from './pages/security/Detector';
 export { ChannelsTab } from './pages/security/ChannelsProjects';
 export { PeopleTab } from './pages/security/PeopleSessions';
 export { SyncTab } from './pages/security/SyncPage';
+export { ReposTab } from './pages/security/Repositories';
