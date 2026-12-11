@@ -7,6 +7,9 @@ carry the fake token as a Bearer header, else the answer is 401. An unknown path
 
 The data is invented and harmless (three repositories, small files, five people with mixed permissions); it is not read
 from demo-data or showcase files. Fake secrets contain EXAMPLE.
+
+S6-03: the head sha and the trees are computed from FILES at request time, so a test may change FILES
+(monkeypatch.setitem(fake_github.FILES, "payments", {...})) and the next sync sees new, changed and deleted files.
 """
 import base64
 import hashlib
@@ -80,7 +83,10 @@ def blob_sha(repo: str, path: str) -> str:
 
 
 def head_sha(repo: str) -> str:
-    return _sha("commit", f"{repo}:head".encode())
+    """The head commit sha of "main". S6-03: it depends on the files (paths and contents), so a test that changes
+    FILES (monkeypatch.setitem) gets a new head, like a real push."""
+    listing = "\n".join(f"{path}\0{blob_sha(repo, path)}" for path in sorted(FILES[repo]))
+    return _sha("commit", f"{repo}:head\n{listing}".encode())
 
 
 def _user_by_login(login: str) -> tuple[int, str] | None:
@@ -127,15 +133,19 @@ class FakeGitHub:
     def __init__(self, *, page_size: int | None = None):
         self.page_size = page_size
         self.requests: list[httpx.Request] = []
-        self._trees: dict[str, tuple[str, str]] = {}
+
+    def _trees(self) -> dict[str, tuple[str, str]]:
+        """tree or commit sha -> (repo, folder prefix), from the current FILES (S6-03: read at request time)."""
+        trees: dict[str, tuple[str, str]] = {}
         for _, name in REPOS:
-            self._trees[head_sha(name)] = (name, "")
-            self._trees[_tree_sha(name, "")] = (name, "")
+            trees[head_sha(name)] = (name, "")
+            trees[_tree_sha(name, "")] = (name, "")
             for path in FILES[name]:
                 parts = path.split("/")
                 for i in range(1, len(parts)):
                     prefix = "/".join(parts[:i]) + "/"
-                    self._trees[_tree_sha(name, prefix)] = (name, prefix)
+                    trees[_tree_sha(name, prefix)] = (name, prefix)
+        return trees
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handler)
@@ -194,7 +204,7 @@ class FakeGitHub:
             return self._json({"name": "main", "commit": {"sha": head_sha(repo)}})
         found = re.fullmatch(r"/git/trees/([0-9a-f]{40})", rest)
         if found:
-            where = self._trees.get(found.group(1))
+            where = self._trees().get(found.group(1))
             if where is None or where[0] != repo:
                 return self._not_found()
             recursive = query.get("recursive") == ["1"]
