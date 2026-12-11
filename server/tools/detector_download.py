@@ -3,9 +3,9 @@
 Run (inside server/):
   .venv/Scripts/python -m tools.detector_download
 
-- The files are the assets of the public repository's `detector-tur4` release (injection.MODEL_RELEASE_URL): no
+- The files are the assets of the public repository's `detector-s6` release (injection.MODEL_RELEASE_URL): no
   GitHub or Hugging Face account is needed, and no credential or extra header is ever sent.
-- They go to injection.MODEL_DIR (server/models/injection-guard-tur4, git-ignored). A file that is already there with
+- They go to injection.MODEL_DIR (server/models/injection-guard-s6, git-ignored). A file that is already there with
   the expected SHA-256 (injection.MODEL_FILES) is not downloaded again.
 - A file is streamed to `<name>.part` first; only when its SHA-256 matches is it moved into place (os.replace).
   Otherwise the `.part` file is deleted, so a wrong file is never kept.
@@ -75,7 +75,7 @@ def _download(client: httpx.Client, url: str, target: Path, expected: str) -> st
 def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         prog="python -m tools.detector_download",
-        description="Download the injection detector model files from the detector-tur4 release and check them.",
+        description="Download the injection detector model files from the detector-s6 release and check them.",
     )
     parser.parse_args(list(argv) if argv is not None else None)
 

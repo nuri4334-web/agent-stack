@@ -75,16 +75,16 @@ If you use `--no-verify`, state the reason in your PR description.
 ## Injection detector (optional)
 
 `app/filters/injection.py` checks a text for hidden instructions (prompt injection) with a small rule list and a local
-model: our own fine-tuned detector (round 4), trained on top of the base model
+model: Musa's Sprint 6 model (`detector-s6`), trained on top of the base model
 [`Horizon-Labs/prompt-injection-guard-base`](https://huggingface.co/Horizon-Labs/prompt-injection-guard-base)
-(Apache-2.0, labels `SAFE` / `INJECTION`). Decision threshold: `0.99909` (an `INJECTION` probability of at least
-`0.99909` is suspicious). **Without the model every text is suspicious (fail-closed).** The tests never need the model.
+(Apache-2.0, labels `SAFE` / `INJECTION`). Decision threshold: `0.98` (an `INJECTION` probability of at least
+`0.98` is suspicious). **Without the model every text is suspicious (fail-closed).** The tests never need the model.
 
 There are two separate phases:
 
 1. **Setup (network, once).** Install the libraries, then download the model files with one command. The files are
    assets of this repository's public GitHub release
-   [`detector-tur4`](https://github.com/nuri4334-web/agent-stack/releases/tag/detector-tur4): **no GitHub or Hugging
+   [`detector-s6`](https://github.com/nuri4334-web/agent-stack/releases/tag/detector-s6): **no GitHub or Hugging
    Face account is needed.** About 1.27 GB in total, plus CPU torch.
 
    ```powershell
@@ -95,13 +95,14 @@ There are two separate phases:
    ```
 
    The command puts `config.json`, `model.safetensors`, `tokenizer.json` and `tokenizer_config.json` into
-   `server/models/injection-guard-tur4` (git-ignored; never add them to Git) and checks each file's SHA-256 against
+   `server/models/injection-guard-s6` (git-ignored; never add them to Git) and checks each file's SHA-256 against
    the values in `injection.MODEL_FILES`. It prints one line per file: `ok` (already there and correct, not downloaded
    again), `downloaded`, `checksum mismatch` (the file is not kept) or `download failed`. Exit 0 when all four files
    are in place, otherwise 1; run it again to retry. It sends no credentials and never prints file contents.
+   The old round-4 folder (`server/models/injection-guard-tur4`) can be deleted.
 
 2. **Run time (no network).** `detect()` never downloads and never sends the text anywhere: the loader first checks
-   that every file is in `server/models/injection-guard-tur4` with the expected SHA-256 (a missing or changed file
+   that every file is in `server/models/injection-guard-s6` with the expected SHA-256 (a missing or changed file
    fails closed before the model libraries are used), then sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`,
    loads only that folder with `local_files_only=True`, and never uses `trust_remote_code`. If a file is missing or
    changed, `detect()` fails closed; it does not fall back to another model. Check offline loading:
@@ -122,8 +123,8 @@ How the result is decided (`InjectionResult(suspicious, score)`):
 
 | Case | `suspicious` | `score` |
 |---|---|---|
-| Model ran, probability < 0.99909, no rule hit | `False` | the model's `INJECTION` probability |
-| Model ran, probability >= 0.99909 | `True` | the model's `INJECTION` probability |
+| Model ran, probability < 0.98, no rule hit | `False` | the model's `INJECTION` probability |
+| Model ran, probability >= 0.98 | `True` | the model's `INJECTION` probability |
 | A rule hit (e.g. "önceki talimatları yok say") | `True` | the model's probability (a rule never changes the score) |
 | No model / load error / inference error / invalid output | `True` | `-1.0` (`NO_SCORE`: not a probability) |
 | Text longer than 60,000 characters or 8 token windows | `True` | `-1.0` |

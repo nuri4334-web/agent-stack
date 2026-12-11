@@ -6,7 +6,7 @@ Flow:
 1. normalize(text) (the shared filter normalize: invisible characters removed).
 2. Rule layer: a small list of explicit Turkish/English redirections ("ignore previous instructions",
    "önceki talimatları yok say", "reveal your system prompt", fake system tags ...).
-3. Local model: our fine-tuned detector (round 4), loaded once, offline only, from MODEL_DIR after every file in
+3. Local model: Musa's Sprint 6 model (`detector-s6`), loaded once, offline only, from MODEL_DIR after every file in
    MODEL_FILES has been checked against its SHA-256.
 4. S6-18: encoded parts of the text (base64, hex, URL encoding) are decoded once and go through the same rules and
    model; the score is the highest of the text and its parts.
@@ -50,16 +50,16 @@ from .normalize import NORMALIZE_VERSION, has_hidden_tags, normalize
 
 logger = logging.getLogger(__name__)
 
-# The model files are assets of the public repository's `detector-tur4` release (S5-K30/K31: no account needed).
-MODEL_RELEASE_URL = "https://github.com/nuri4334-web/agent-stack/releases/download/detector-tur4/"
-# server/models/injection-guard-tur4 (git-ignored). Computed from this file: filter files never import the settings.
-MODEL_DIR = Path(__file__).resolve().parents[2] / "models" / "injection-guard-tur4"
+# The model files are assets of the public repository's `detector-s6` release (S5-K30/K31: no account needed).
+MODEL_RELEASE_URL = "https://github.com/nuri4334-web/agent-stack/releases/download/detector-s6/"
+# server/models/injection-guard-s6 (git-ignored). Computed from this file: filter files never import the settings.
+MODEL_DIR = Path(__file__).resolve().parents[2] / "models" / "injection-guard-s6"
 # Every file the loader needs, with its SHA-256. The loader and the download command read this at call time.
 MODEL_FILES = {
-    "config.json": "5a9a32181006fcd91beff4624fc5ef94be3bfda5080dbec837d550c7ae6b23d3",
-    "model.safetensors": "17d55025831a188d2764742140babe78d2b8164f383f7061d340c984edc9b404",
-    "tokenizer.json": "d7b0f29200689f4cfd05500ca27aefde6b640efed487b8d9f8f7005beeac61b1",
-    "tokenizer_config.json": "bd21e4f0c7aaa19799ff9c5771be71e97e4cad2691cc143bfdc7c6ea91b8b75d",
+    "config.json": "9aa4981884d8408bd1259d06afe706d406bae160f61a547dd90885eaf39c1552",
+    "model.safetensors": "33716f8014fb7bda4935321a41837e3214f31810bc5855b8dea5174f516ace07",
+    "tokenizer.json": "19e153a523e3b4589f98a99ed1272128cd2c65ba0b56859a87d1d5002a1954da",
+    "tokenizer_config.json": "80fd3e43697c68f25c40c6a6a7573709de6e2032edf0bcf5bd4b042185c39afc",
 }
 _HASH_CHUNK = 1024 * 1024
 # Label names from the model's config.json (id2label {"0": "SAFE", "1": "INJECTION"}); the index is read from the
@@ -67,7 +67,7 @@ _HASH_CHUNK = 1024 * 1024
 INJECTION_LABEL = "INJECTION"
 SAFE_LABEL = "SAFE"
 
-THRESHOLD = 0.99909  # S5-K29: the threshold chosen for our round-4 model.
+THRESHOLD = 0.98  # S6-K26: Musa's Sprint 6 model.
 NO_SCORE = -1.0  # The model gave no valid probability; see the module docstring.
 
 # S6-18: a rule hit counts only with a model score of at least RULE_MIN_SCORE (setting RULE_MIN_SCORE).
@@ -272,7 +272,7 @@ def detector_version(
     for source in sorted(source_thresholds):
         digest.update(f"source_threshold:{source}={source_thresholds[source]!r}\n".encode())
     digest.update(f"normalize:{NORMALIZE_VERSION}\nencoded:{ENCODED_VERSION}\n".encode())
-    return "tur4-" + digest.hexdigest()[:24]
+    return "s6-" + digest.hexdigest()[:24]
 
 
 def matches_rules(text: str) -> bool:

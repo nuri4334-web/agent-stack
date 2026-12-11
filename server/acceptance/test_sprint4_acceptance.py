@@ -138,7 +138,7 @@ def test_s4_06_k1_k4_counts_ids_and_never_text(monkeypatch, capsys, tmp_path):
     }
     assert err == ""
     assert all(row["text"] not in out + err for row in rows)
-    assert injection.THRESHOLD == 0.99909
+    assert injection.THRESHOLD == 0.98
 
 
 def test_s4_06_k2_unavailable_has_no_counts(monkeypatch, capsys, tmp_path):
