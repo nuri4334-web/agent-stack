@@ -293,6 +293,38 @@ def start_github_sync(*, now: Callable[[], datetime] = _utc_now) -> bool:
     return True
 
 
+def start_repo_rebuild(repo_id: str, person_id: int | None, *, now: Callable[[], datetime] = _utc_now) -> bool:
+    """The admin's "Rebuild" of one repository map (S6-03), in a background thread with its own connection. False when
+    another sync holds the lock (nothing else happens). Uses only stored files, never GitHub. Never raises from the
+    thread."""
+    global _admin_thread
+    if not _lock.acquire(blocking=False):
+        return False
+
+    def work() -> None:
+        try:
+            from .repo_map import builder  # here: the builder imports the gateway
+
+            connection = connect(settings.DATABASE_PATH)
+            try:
+                create_tables(connection)
+                builder.rebuild_repo(connection, repo_id, now, person_id)
+            finally:
+                connection.close()
+        except Exception as error:
+            log.error("Repo map rebuild failed: %s", type(error).__name__)
+        finally:
+            _lock.release()
+
+    _admin_thread = threading.Thread(target=work, name="agentstack-repo-rebuild", daemon=True)
+    try:
+        _admin_thread.start()
+    except Exception:
+        _lock.release()
+        raise
+    return True
+
+
 def wait_idle(timeout: float = 30.0) -> bool:
     """Waits until the admin's sync thread has finished (for tests and shutdown). True if idle."""
     thread = _admin_thread

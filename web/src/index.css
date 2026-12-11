@@ -4915,3 +4915,66 @@ button.tile-interactive.tile-warn.tile-selected {
     margin-left: 0;
   }
 }
+
+/* Repo map (S6-03) */
+.repo-open-map {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  color: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.map-head-actions,
+.map-edit-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+
+.map-list,
+.map-updates {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.map-line-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: center;
+}
+
+.map-line-path {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.map-line-text {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.map-edit {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.map-edit-error {
+  margin: 0;
+  color: var(--color-alarm-red);
+  font-weight: 600;
+}
+
+.map-updates-title {
+  margin: 20px 0 8px;
+}

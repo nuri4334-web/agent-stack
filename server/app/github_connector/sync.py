@@ -4,7 +4,9 @@ Runs in the 5-minute loop of the sync scheduler and after an admin adds a reposi
 sends GET). A new repository is "excluded" until an admin adds it; a repository on BLOCKED_GITHUB_REPOS is "blocked"
 and always stays so. Collaborators are read only for allowed repositories (the blocked list is checked again right
 before each call). When the collaborators of a repository cannot be read, its collaborator rows are deleted: nobody
-may ask about it until a sync succeeds (fail-closed). Files and the repository map come with S6-03.
+may ask about it until a sync succeeds (fail-closed). Then (S6-03) the files and the repository map of each allowed
+repository whose collaborators were read are updated (repo_map.builder.update_repo); its outcome never changes the
+result of this sync, which is about collaborator access.
 
 Every run is one sync_runs row and one audit row (step 'github_sync'; counts only). No repository name, login, path or
 text goes into a log line or an audit row, and the token never leaves the client.
@@ -46,6 +48,8 @@ class GitHubSyncResult:
     failed_count: int = 0  # allowed repositories whose collaborators could not be read
     users_written: int = 0
     collaborators_written: int = 0
+    maps_updated: int = 0  # S6-03: repository maps updated (result "ok")
+    maps_failed: int = 0  # S6-03: repository maps whose update failed (result "error")
 
 
 def is_configured() -> bool:
@@ -212,6 +216,34 @@ def _finish(
     return summary
 
 
+def _update_maps(
+    connection: sqlite3.Connection, client: GitHubClient, now: Callable[[], datetime], repo_ids: list[str],
+    summary: GitHubSyncResult,
+) -> None:
+    """The map update of each repository. Status and the blocked list are checked again right before each one.
+    A failure here is logged by type name only and never changes the sync result."""
+    from ..repo_map import builder  # here: the builder imports the gateway
+
+    for repo_id in repo_ids:
+        current = connection.execute("SELECT status FROM github_repos WHERE repo_id = ?", (repo_id,)).fetchone()
+        if current is None or current[0] != ALLOWED or repo_id in _blocked_ids():
+            continue
+        try:
+            outcome = builder.update_repo(connection, client, repo_id, now)
+        except Exception as error:
+            log.error("GitHub sync: map update failed (%s)", type(error).__name__)
+            if connection.in_transaction:
+                connection.rollback()
+            summary.maps_failed += 1
+            continue
+        if outcome is None:
+            continue
+        if outcome.result == "ok":
+            summary.maps_updated += 1
+        elif outcome.result == "error":
+            summary.maps_failed += 1
+
+
 def run_github_sync(
     connection: sqlite3.Connection, now: Callable[[], datetime], trigger: str, *, client: GitHubClient,
 ) -> GitHubSyncResult:
@@ -245,6 +277,8 @@ def run_github_sync(
         summary.blocked_count = sum(1 for r in repos if statuses.get(r["repo_id"]) == BLOCKED)
         summary.allowed_count = sum(1 for r in repos if statuses.get(r["repo_id"]) == ALLOWED)
 
+        mapped: list[str] = []
+
         # 4. Collaborators of the allowed repositories (the blocked list and the status are checked again per repository).
         for repo in sorted(repos, key=lambda r: r["repo_id"]):
             repo_id = repo["repo_id"]
@@ -268,6 +302,10 @@ def run_github_sync(
             summary.ok_count += 1
             summary.users_written += written[0]
             summary.collaborators_written += written[1]
+            mapped.append(repo_id)
+
+        # 4b. Files and repository map (S6-03) of the repositories whose collaborators were read in this run.
+        _update_maps(connection, client, now, mapped, summary)
 
         # 5. The result.
         if summary.failed_count:

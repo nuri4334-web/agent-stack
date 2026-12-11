@@ -11,7 +11,8 @@ Python (FastAPI) server. All logic is here; the frontend has no keys.
 | `schemas.py` | The API contract in code: request and response formats. | Nuri |
 | `settings.py` | Reads settings from the `.env` file. | Nuri |
 | `slack_connector/` | Fetching channels, users, memberships and messages from Slack. | Nuri |
-| `github_connector/` | GitHub: the read-only client (S6-01); sync, map and the pull request executor come with later cards. | Nuri |
+| `github_connector/` | GitHub: the read-only client (S6-01), sync (S6-02), reading repository files (S6-03); the pull request executor comes with a later card. | Nuri |
+| `repo_map/` | The repo map (S6-03): the AI-written line per file, folder and repository, automatic updates, admin edit and rebuild. | Nuri |
 | `ai/` | AI connection: Gemini and fake provider. | Boran |
 | `filters/` | Secret and name masking, hidden instruction detection. | Musa |
 | `audit/` | The decision and duration of every step; contains no message text. | Nuri |

@@ -690,3 +690,26 @@ export async function removeAdminRepo(repoId) {
     allowNotFound: true,
   });
 }
+
+/** The repo map of a repository: status, lines and the last 20 updates (GET /api/admin/repos/{repo_id}/map, v7 9m C4). */
+export async function getAdminRepoMap(repoId) {
+  return adminRequest(`/api/admin/repos/${encodeURIComponent(repoId)}/map`, { allowNotFound: true });
+}
+
+/** Saves one corrected map line (PUT /api/admin/repos/{repo_id}/map, body {path, line}). 204; 422 MAP_LINE_REFUSED. */
+export async function saveAdminRepoMapLine(repoId, path, line) {
+  return adminRequest(`/api/admin/repos/${encodeURIComponent(repoId)}/map`, {
+    method: 'PUT',
+    body: { path, line },
+    allowNotFound: true,
+  });
+}
+
+/** Rewrites every map line (POST /api/admin/repos/{repo_id}/rebuild, v7 9m C4). 202 {started}. */
+export async function rebuildAdminRepoMap(repoId) {
+  return adminRequest(`/api/admin/repos/${encodeURIComponent(repoId)}/rebuild`, {
+    method: 'POST',
+    body: {},
+    allowNotFound: true,
+  });
+}
