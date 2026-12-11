@@ -379,7 +379,7 @@ How it works:
   `PUBLIC_BASE_URL/?connect_error=<CODE>` (`STATE_INVALID`, `PROVIDER_REFUSED`, `WRONG_WORKSPACE`, `UNKNOWN_ACCOUNT`,
   `ACCOUNT_TAKEN`). The account must already be in `slack_users` (run the sync or the seed first) and must not be a bot.
 - The access token, client secret, code and state are never stored, logged or returned. The access log hides only the
-  `code` and `state` values of `/api/slack/callback` and `/api/jira/callback`.
+  `code` and `state` values of `/api/slack/callback`, `/api/jira/callback` and `/api/github/callback`.
 - Connecting does not write an audit event (decision S5-K15). The person's old Slack link is replaced by the new one.
 
 ### Connect Jira (S5-10)
@@ -409,6 +409,44 @@ How it works:
 ```powershell
 .venv/Scripts/python -m app.accounts link-jira --username ali --account-id <atlassian-account-id>
 ```
+
+### Connect GitHub (S6-02)
+
+A signed-in person links their own GitHub account with a classic **OAuth App** that asks for **no scope**: the access
+token can read nothing but who the person is. It is used once to read the GitHub user id (`GET
+https://api.github.com/user`), then dropped. Who may ask about which repository is decided by the repository's
+collaborator list (read by the sync), never by this token.
+
+OAuth App (GitHub -> **Settings -> Developer settings -> OAuth Apps -> New OAuth App**):
+
+1. Homepage URL `http://localhost:5173`; Authorization callback URL `http://localhost:8000/api/github/callback` (it must
+   match `GITHUB_REDIRECT_URI` exactly).
+2. Copy the Client ID and a new Client secret into `.env` as `GITHUB_CLIENT_ID` and `GITHUB_CLIENT_SECRET`.
+3. Run the GitHub sync first (it runs with the other syncs, and right after an admin adds a repository): the account
+   must be in `github_users`, i.e. a collaborator of an allowed repository.
+
+How it works:
+
+- `GET /api/github/connect` (needs a session) redirects to `https://github.com/login/oauth/authorize` (`client_id`,
+  `redirect_uri`, `state`, `allow_signup=false`, no `scope`). A setting empty -> `503 CONNECT_NOT_CONFIGURED`.
+- `GET /api/github/callback` always answers `302` to `PUBLIC_BASE_URL/?connected=github` or
+  `PUBLIC_BASE_URL/?connect_error=<CODE>` (`STATE_INVALID`, `PROVIDER_REFUSED`, `UNKNOWN_ACCOUNT`, `ACCOUNT_TAKEN`).
+- The access token, client secret, code and state are never stored, logged or returned. The person's old GitHub link is
+  replaced; the Slack and Jira links are never touched.
+- Demo fallback for the admin (link method `admin`; the id must be in `github_users`, otherwise exit 2):
+
+```powershell
+.venv/Scripts/python -m app.accounts link-github --username ali --github-id <github-user-id>
+```
+
+### Repositories (S6-02)
+
+An admin sees the organization's repositories on the **Repositories** page (`GET /api/admin/repos`) and presses **Add**
+for the ones that may be read (`POST /api/admin/repos/{repo_id}/add`; **Remove** undoes it and deletes the repository's
+collaborators, files and map). A new repository is `excluded`; one on `BLOCKED_GITHUB_REPOS` is `blocked` and cannot be
+added (`409 REPO_BLOCKED`). The GitHub sync runs after the Slack and Jira steps of every sync (and right after Add) and
+reads the collaborators of the allowed repositories; a person can ask `repo:<name>` only if their linked GitHub account
+is one of them, so a person removed on GitHub loses the repository at the next sync (at most `SYNC_INTERVAL_MINUTES`).
 
 ## GitHub setup (S6-01)
 

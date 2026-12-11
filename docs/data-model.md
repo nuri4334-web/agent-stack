@@ -4,7 +4,7 @@ The server's SQLite tables. Sprint 1 · S1-03; accounts and sessions: Sprint 2 �
 
 - The database is opened with Python's own `sqlite3` module; there is no extra package, ORM or migration tool.
 - The file location is the `DATABASE_PATH` setting in `.env` (a relative path is resolved from the repo root). Tests use an in-memory (`:memory:`) database or a seeded database in a temporary folder; they never touch the real file.
-- The schema version is kept in `PRAGMA user_version`; the current version is **12** (S6-01: the GitHub tables `github_users`, `github_repos`, `github_collaborators`, `github_files`, `repo_map`, `repo_map_updates`, the assistant tables `assistant_notifications`, `assistant_seen` and the audit steps `github_sync`, `repo_map`, `assistant`; version 11, S6-11: the detector verdict columns of `messages` and `jira_items`; version 10, S6-15: the `actions` table and the audit step `action`; S6-16: `jira_items.assignee_id`; version 9, S5-01: the Sprint 5 tables `invitations`, `oauth_states`, `jira_projects`, `jira_users`, `jira_project_access`, `jira_items`, `sync_runs`, `detector_scores`, `detector_measurements`, and the columns `source` and `author_name` of `suspicious_messages`; version 8, S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
+- The schema version is kept in `PRAGMA user_version`; the current version is **13** (S6-02: `github` is now a valid `oauth_states.provider` and `sync_runs.source`; version 12, S6-01: the GitHub tables `github_users`, `github_repos`, `github_collaborators`, `github_files`, `repo_map`, `repo_map_updates`, the assistant tables `assistant_notifications`, `assistant_seen` and the audit steps `github_sync`, `repo_map`, `assistant`; version 11, S6-11: the detector verdict columns of `messages` and `jira_items`; version 10, S6-15: the `actions` table and the audit step `action`; S6-16: `jira_items.assignee_id`; version 9, S5-01: the Sprint 5 tables `invitations`, `oauth_states`, `jira_projects`, `jira_users`, `jira_project_access`, `jira_items`, `sync_runs`, `detector_scores`, `detector_measurements`, and the columns `source` and `author_name` of `suspicious_messages`; version 8, S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
 - All tables are `STRICT` (a value of the wrong type is rejected; at least SQLite 3.38.0 is needed: 3.37 for `STRICT`, 3.38 for the built-in JSON functions of the `secret_counts` check).
 - Time fields are ISO 8601 text (e.g. `2026-10-22T14:05:00+03:00`). The database does not fill in the time itself; the writing code always gives the time.
 - There is no cascading delete (`ON DELETE CASCADE`).
@@ -24,6 +24,10 @@ So a person can see the messages of channels where their linked Slack account is
 ### Jira chain (S5-01 tables; the rule itself comes with S5-09)
 
 `people` → `linked_accounts` (source `jira`, the Jira account id) → `jira_project_access` (who may browse which project, from Jira at sync) → `jira_projects` (`allowed` in the table **and** by the current `ALLOWED_JIRA_PROJECTS` / `BLOCKED_JIRA_PROJECTS`). A project is decided only by its numeric **id**; the key (`DEV`) and the name are for display and for the `@KEY` in a question and never allow anything. The blocked list always wins. In S5-01 the gate refuses every question that names a project with an upper case `@KEY` (`@DEV`, `@OPS2`; `@Ali`, `@dev` and e-mail addresses are plain text) (`PROJECT_NOT_ALLOWED`) and reads no Jira item.
+
+### GitHub chain (S6-02)
+
+`people` → `linked_accounts` (source `github`, the GitHub user id) → `github_collaborators` (from GitHub at sync) → `github_repos` (`allowed` in the table **and** not in `BLOCKED_GITHUB_REPOS` **and** GitHub set up). A repository is decided only by its numeric **id**; the name (`payments`) is for the `repo:` target and never allows anything. The blocked list always wins. The decision is `decide_repo_access` (`server/app/data_selection/github.py`), read from the database on every question and used by `GET /api/github/repos` too.
 
 ## 1. `people`
 
@@ -284,7 +288,7 @@ The one-time `state` of a "Connect Slack" / "Connect Jira" round trip. Code: `se
 |---|---|
 | `id` | Number id. |
 | `person_id` | The person who started the connect (`people.id`); another person's callback is refused. |
-| `provider` | `slack` or `jira`. |
+| `provider` | `slack`, `jira` or (schema 13, S6-02) `github`. |
 | `state_hash` | SHA-256 of the state (hex, **unique**). The state itself (32 random bytes, URL-safe) is never stored. |
 | `created_at`, `expires_at` | ISO 8601 UTC; the state lives 10 minutes. |
 | `used_at` | NULL until used. `consume_state` is one conditional update (`used_at IS NULL`), so a state works once even under two parallel requests. |
@@ -332,7 +336,7 @@ The id of an item in the answer is `jira:<project_id>:<item_key>`.
 
 ## 18. `sync_runs` (S5-01; written by S5-11)
 
-One row per sync run: `source` (`slack` / `jira`), `trigger` (`auto` / `admin` / `command`), `started_at`, `finished_at` (NULL while running), `result` (`ok` / `error` / `skipped` or NULL), `error_kind` (an error **type name** only, never a message or value), `ok_count` and `failed_count` (channels or projects synced without / with an error).
+One row per sync run: `source` (`slack` / `jira` / (schema 13, S6-02) `github`), `trigger` (`auto` / `admin` / `command`), `started_at`, `finished_at` (NULL while running), `result` (`ok` / `error` / `skipped` or NULL), `error_kind` (an error **type name** only, never a message or value), `ok_count` and `failed_count` (channels or projects synced without / with an error).
 
 ## 19. `detector_scores` (S5-01; written by S5-13)
 
@@ -367,7 +371,7 @@ Index `actions_approver_status` on (`approver_id`, `status`). Every approve / ca
 
 ## 22. GitHub tables (schema 12, S6-01; written by S6-02 and later cards)
 
-Only the tables exist in S6-01; no code writes them yet. All are `STRICT`. Ids are non-empty digits (GitHub repository and user ids; an empty id is refused);
+S6-01 created the tables. From S6-02 the GitHub sync writes `github_users`, `github_repos` and `github_collaborators`, and the admin Add / Remove change `github_repos.status`; `github_files`, `repo_map` and `repo_map_updates` are still written by no code (S6-03). All are `STRICT`. Ids are non-empty digits (GitHub repository and user ids; an empty id is refused);
 a repository is decided only by its **id**, never by `full_name` or `name`. File text is stored only as `clean_text`
 (secrets already `[REDACTED]`); there is no raw text column.
 

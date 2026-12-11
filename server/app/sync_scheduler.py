@@ -1,4 +1,4 @@
-"""Automatic sync (S5-11): Slack, then Jira, every SYNC_INTERVAL_MINUTES, and the admin's "Sync now".
+"""Automatic sync (S5-11): Slack, then Jira, then GitHub (S6-02), every SYNC_INTERVAL_MINUTES, and the admin's "Sync now".
 
 - One sync at a time in this process (one lock). An automatic tick that finds it busy writes "skipped" rows; an admin
   request gets SyncRunning (409). The server runs as one process (README), so one lock is enough.
@@ -21,6 +21,8 @@ from . import settings
 from .data_selection.rules import author_name
 from .database.rules import ALLOWED, blocked_list_error as slack_blocked_list_error, channel_ids
 from .database.schema import connect, create_tables
+from .github_connector import sync as github_sync
+from .github_connector.client import GitHubClient, HttpxGitHubClient
 from .jira_connector import sync as jira_sync
 from .jira_connector.client import HttpxJiraClient, JiraClient
 from .jira_connector.rules import blocked_list_error as jira_blocked_list_error, project_ids
@@ -52,6 +54,10 @@ def make_slack_client(token: str) -> SlackClient:
 
 def make_jira_client() -> JiraClient:
     return HttpxJiraClient(settings.JIRA_BASE_URL, settings.JIRA_EMAIL, settings.JIRA_API_TOKEN, time.sleep)
+
+
+def make_github_client() -> GitHubClient:
+    return HttpxGitHubClient(settings.GITHUB_TOKEN, time.sleep)
 
 
 # --- sync_runs ------------------------------------------------------------------------------------------------
@@ -163,9 +169,52 @@ def jira_step(trigger: str, now: Callable[[], datetime], *, client: JiraClient |
         connection.close()
 
 
-def _run_steps(trigger: str, now: Callable[[], datetime], slack_client, jira_client) -> None:
-    """Slack first, then Jira. A step that fails never stops the other one."""
-    for name, step, client in (("Slack", slack_step, slack_client), ("Jira", jira_step, jira_client)):
+def github_step(trigger: str, now: Callable[[], datetime], *, client: GitHubClient | None = None) -> str:
+    """One GitHub sync (run_github_sync of S6-02) with its own connection. Returns the sync_runs result.
+
+    GitHub off (no token or no organization) and no client given: "skipped", and no sync_runs row at all.
+    """
+    if client is None and not github_sync.is_configured():
+        return "skipped"
+    try:
+        connection = connect(settings.DATABASE_PATH)
+    except Exception as error:
+        log.error("GitHub sync failed: %s", type(error).__name__)
+        return "error"
+    try:
+        create_tables(connection)
+        if settings.invalid_github_repo_ids(settings.BLOCKED_GITHUB_REPOS):
+            _record(connection, "github", trigger, now, "error", "InvalidSettings")
+            return "error"
+        own = client is None
+        client = make_github_client() if own else client
+        try:
+            return github_sync.run_github_sync(connection, now, trigger, client=client).result
+        finally:
+            close = getattr(client, "close", None) if own else None
+            if close:
+                close()
+    except Exception as error:
+        log.error("GitHub sync failed: %s", type(error).__name__)
+        try:  # a row run_github_sync started but could not finish
+            with connection:
+                connection.execute(
+                    "UPDATE sync_runs SET finished_at = ?, result = 'error', error_kind = ? "
+                    "WHERE source = 'github' AND result IS NULL",
+                    (now().isoformat(), type(error).__name__),
+                )
+        except sqlite3.Error:
+            pass
+        return "error"
+    finally:
+        connection.close()
+
+
+def _run_steps(trigger: str, now: Callable[[], datetime], slack_client, jira_client, github_client=None) -> None:
+    """Slack first, then Jira, then GitHub. A step that fails never stops the other ones."""
+    for name, step, client in (
+        ("Slack", slack_step, slack_client), ("Jira", jira_step, jira_client), ("GitHub", github_step, github_client),
+    ):
         try:
             step(trigger, now, client=client)
         except Exception as error:  # the steps catch their own errors; this is the last line of defense
@@ -176,7 +225,8 @@ def _record_busy(trigger: str, now: Callable[[], datetime]) -> None:
     connection = connect(settings.DATABASE_PATH)
     try:
         create_tables(connection)
-        for source in ("slack", "jira"):
+        sources = ("slack", "jira", "github") if github_sync.is_configured() else ("slack", "jira")
+        for source in sources:
             _record(connection, source, trigger, now, "skipped", "SyncRunning")
     except sqlite3.Error as error:
         log.error("Could not record a skipped sync: %s", type(error).__name__)
@@ -185,17 +235,17 @@ def _record_busy(trigger: str, now: Callable[[], datetime]) -> None:
 
 
 def tick(trigger: str = "auto", *, now: Callable[[], datetime] = _utc_now, slack_client: SlackClient | None = None,
-         jira_client: JiraClient | None = None) -> bool:
-    """One sync of both sources now, in this thread. False if another sync was running.
+         jira_client: JiraClient | None = None, github_client: GitHubClient | None = None) -> bool:
+    """One sync of all sources now, in this thread. False if another sync was running.
 
-    An automatic tick that finds a sync running writes a "skipped" row for both sources.
+    An automatic tick that finds a sync running writes a "skipped" row for each source (GitHub only when it is set up).
     """
     if not _lock.acquire(blocking=False):
         if trigger == "auto":
             _record_busy(trigger, now)
         return False
     try:
-        _run_steps(trigger, now, slack_client, jira_client)
+        _run_steps(trigger, now, slack_client, jira_client, github_client)
     finally:
         _lock.release()
     return True
@@ -219,6 +269,28 @@ def start_admin_sync(*, now: Callable[[], datetime] = _utc_now) -> None:
     except Exception:
         _lock.release()
         raise
+
+
+def start_github_sync(*, now: Callable[[], datetime] = _utc_now) -> bool:
+    """A GitHub sync in a background thread (an admin added a repository). False when another sync holds the lock:
+    the running or the next sync covers the new repository. Never waits."""
+    global _admin_thread
+    if not _lock.acquire(blocking=False):
+        return False
+
+    def work() -> None:
+        try:
+            github_step("admin", now)
+        finally:
+            _lock.release()
+
+    _admin_thread = threading.Thread(target=work, name="agentstack-github-sync", daemon=True)
+    try:
+        _admin_thread.start()
+    except Exception:
+        _lock.release()
+        raise
+    return True
 
 
 def wait_idle(timeout: float = 30.0) -> bool:

@@ -122,9 +122,9 @@ def reset_invite_attempts() -> None:
 
 _TOKEN_IN_PATH = re.compile(r"(/api/invites/)[^/?#\s\"]+")
 
-# Connect Slack / Connect Jira (S5-03): the callback address carries a one-time code and state in its query.
+# Connect Slack / Jira / GitHub (S5-03, S6-02): the callback address carries a one-time code and state in its query.
 # Only those two values are hidden; the rest of the line and the other parameters (error=access_denied) stay.
-_CALLBACK_PATH = re.compile(r"/api/(?:slack|jira)/callback\?[^\s\"]*")
+_CALLBACK_PATH = re.compile(r"/api/(?:slack|jira|github)/callback\?[^\s\"]*")
 _CODE_OR_STATE = re.compile(r"(?<![A-Za-z0-9_])(code|state)=[^&#\s\"]*")
 
 

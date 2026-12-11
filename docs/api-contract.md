@@ -39,6 +39,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | `slack_dm` executor (direct message) and the `slack_post` command and executor (post to a channel; `CHANNEL_NOT_ALLOWED`, `NOT_CHANNEL_MEMBER` at approval) (9l) | **S6-17** |
 | `answer` links: a link that appears in a source message sent to the AI stays (as plain text; an allowed markdown link becomes its URL); a new link (also a sub-path, a prefix, an added query or a similar host of a source link) and every image are removed as before; a link of a removed (suspicious) message or of the question is not allowed; a link carrying a placeholder (`PERSON_1` …) or `[REDACTED]` is removed | **S6-13** |
 | Settings, schema 12, GitHub client (no endpoint yet): the GitHub and assistant settings, the GitHub and assistant tables, the audit steps `github_sync`, `repo_map`, `assistant` (9m); nothing a user can see changes | **S6-01** |
+| Repository access and Connect GitHub (9m C1, C3, C4): `repo:<name>` targets and the access rule, `GET /api/github/repos`, `/folders`, `GET /api/github/connect`, `/callback`, `github_linked`, `GET /api/admin/repos`, `/add`, `/remove`, the GitHub sync step, the new `no_access` / `needs_target` sentences, reason codes `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, errors `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`; schema 13 | **S6-02** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
 
@@ -100,7 +101,7 @@ An unknown field → `422 INVALID_REQUEST`.
 ### Successful response — `200`
 `Set-Cookie: agentstack_session=…; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=28800`
 ```json
-{ "username": "ali", "name": "Ali Kaya", "role": "user", "slack_linked": true, "jira_linked": true }
+{ "username": "ali", "name": "Ali Kaya", "role": "user", "slack_linked": true, "jira_linked": true, "github_linked": true }
 ```
 
 | Field | Description |
@@ -110,6 +111,7 @@ An unknown field → `422 INVALID_REQUEST`.
 | `role` | `user` or `admin`. |
 | `slack_linked` | `true` if the person has a linked Slack account. Without one, channel questions get `no_access`. |
 | `jira_linked` | (v6, S5-01) `true` if the person has a linked Jira account. Without one, Jira questions get `no_access` (from S5-09). |
+| `github_linked` | (v7, S6-02) `true` if the person has a linked GitHub account. Without one, `repo:` questions get `no_access` (`NO_GITHUB_ACCOUNT`). |
 
 ### Failed login — `401`
 The user does not exist, the account is inactive, the password is wrong, or the account has no password yet: **all four** get the same status, the same body and a similar response time, so nobody can find out which user names exist.
@@ -139,7 +141,7 @@ Without a session (or with an expired one) the answer is also `204`: logout can 
 
 `200` → the same body as login:
 ```json
-{ "username": "ali", "name": "Ali Kaya", "role": "user", "slack_linked": true, "jira_linked": true }
+{ "username": "ali", "name": "Ali Kaya", "role": "user", "slack_linked": true, "jira_linked": true, "github_linked": true }
 ```
 No session, an expired session or an inactive account → `401`:
 ```json
@@ -208,7 +210,7 @@ A question that itself contained secrets (from S3-08; names and personal data fr
 | Field | Description |
 |---|---|
 | `request_id` | The request id. To match it with the audit log in the panel. |
-| `status` | `"ok"`, `"no_access"`, (v6) `"needs_target"` or (v7, S6-15) `"action_proposed"` (an action command; the answer then has the `action` field, section 9l). `needs_target`: the question names no channel or project; the answer is `Which channel or project? Pick one with # or @.`, no sources, the AI is not called, the audit reason is `NO_TARGET`. Produced from S5-04, in the `data_selection` step. |
+| `status` | `"ok"`, `"no_access"`, (v6) `"needs_target"` or (v7, S6-15) `"action_proposed"` (an action command; the answer then has the `action` field, section 9l). `needs_target`: the question names no channel, project or repository; the answer is `Which channel, project or repository? Pick one with #, @ or repo:.` (v7, S6-02; it was `Which channel or project? Pick one with # or @.`), no sources, the AI is not called, the audit reason is `NO_TARGET`. Produced from S5-04, in the `data_selection` step. |
 | `answer` | Plain text. **The frontend shows it as plain text**; links and images inside are not made active (against EchoLeak-type leaks). From S3-03 every external link or image is removed by the response check and replaced by the text `link removed`. From S6-13 a link that appears in a sent source message stays: it must be equal after the scheme and host are put in lower case and trailing punctuation is split off; images and HTML links are always removed. From S3-12 the placeholders (`PERSON_1`, `EMAIL_1` …) are restored to the real names and personal data for the asking person, in the presentation step (after the response check); only placeholders created for this request are restored, so text that already looked like a placeholder stays as it was; `[REDACTED]` is never restored. |
 | `sources` | The messages really sent to the AI, in the same order (oldest to newest), at most 50. Empty in a `no_access` answer and in the "No messages were found for this question." answer. Error answers have no `sources` field. From S4-02 messages removed as suspicious are not sent to the AI, so they are not in `sources`. |
 | `sources[].source` | (v6, S5-01) `"slack"` or `"jira"`; `"slack"` if missing. Jira items (from S5-09): `id` = `jira:<project_id>:<item_key>`, `channel` = the project key, `author` = the display name, `time` = `sent_at`. They go through the same sanitization, hidden instruction check and response check as Slack messages (names include `jira_users.display_name`). At most 50 items per question in total (Slack and Jira together, the newest). |
@@ -280,7 +282,7 @@ Signed in, but the person has no linked Slack account, the channel does not exis
 {
   "request_id": "9a1b2c3d4e5f",
   "status": "no_access",
-  "answer": "There is no channel or project you can ask about with this name.",
+  "answer": "There is no channel, project or repository you can ask about with this name.",
   "sources": [],
   "removed_messages": [],
   "security": { "blocked": 0, "masked": 0, "suspicious": 0, "alarm": false }
@@ -503,8 +505,8 @@ All errors keep the v5 format `{"error": {"code", "message"}}`. Admin endpoints:
 - A question may name several targets of both kinds; every one must pass, the first refused one gives the reason.
 - A question whose only targets are Jira projects (`@KEY`, no Slack target) skips the Slack checks entirely: no Slack account is needed and no Slack message is selected. With at least one Slack target, or with no target at all, the Slack rule runs first as before.
 - Jira secret counts (`jira_items.secret_counts`) of the selected items are added to `security.masked` and to the `masked_kinds` of the event, like Slack's.
-- **No target in the question** (S5-04) → `200` with `status: "needs_target"`, `answer: "Which channel or project? Pick one with # or @."`, no sources, the AI is not called, audit reason `NO_TARGET` (replaces "all readable channels").
-- A refused target (any reason, Slack or Jira) → the same v5 no_access body; from S5-04 the sentence `There is no channel you can ask about with this name.` is replaced by `There is no channel or project you can ask about with this name.`.
+- **No target in the question** (S5-04) → `200` with `status: "needs_target"`, `answer: "Which channel, project or repository? Pick one with #, @ or repo:."` (v7, S6-02; it was `Which channel or project? Pick one with # or @.`), no sources, the AI is not called, audit reason `NO_TARGET` (replaces "all readable channels").
+- A refused target (any reason, Slack or Jira) → the same v5 no_access body; from S5-04 the sentence `There is no channel you can ask about with this name.` is replaced by `There is no channel or project you can ask about with this name.`; from S6-02 (v7) by `There is no channel, project or repository you can ask about with this name.`.
 
 ## 9j. Jira projects for the screen (v6, S5-09)
 
@@ -654,25 +656,66 @@ payload, title, text or diff.
 
 ## 9m. GitHub and the assistant (v7, S6-01; filled by S6-02 … S6-08)
 
-**In effect from:** S6-01 has no endpoint: it adds the settings, schema 12 and the read-only GitHub client. Each
-subsection below is filled by the card named in it; until then the server behaves as in the rows above. With an empty
-`GITHUB_TOKEN` GitHub is off: no repository is readable and the endpoints of this section answer `503` or an empty list.
+**In effect from:** S6-01 added the settings, schema 12 and the read-only GitHub client. S6-02 (schema 13) adds C1, C3 and
+C4 below (list, add, remove) and the sync step; each other subsection is filled by the card named in it, and until then
+the server behaves as in the rows above. With an empty `GITHUB_TOKEN` GitHub is off: no repository is readable (every
+`repo:` question is refused with `REPO_NOT_ALLOWED`), the list endpoints answer an empty list and the admin endpoints
+answer `503 GITHUB_NOT_CONFIGURED`.
 
-### C1. Targets and the repository list (filled by S6-02)
-`repo:<name>` and `/folder` targets in a question, the access rule (`NO_GITHUB_ACCOUNT` → `REPO_NOT_ALLOWED` →
-`NOT_REPO_COLLABORATOR`), the new `no_access` and `needs_target` sentences, `GET /api/github/repos`,
-`GET /api/github/repos/{name}/folders`.
+### C1. Targets and the repository list (S6-02)
+- **Repository target:** `repo:<name>` (case-insensitive; the name is letters, digits, `_`, `.`, `-`; trailing dots are
+  dropped; not right after a letter or digit; `repo: x` with a space is no target). `<name>` = `github_repos.name` (lower
+  case). Access is decided by the repository **id** only: the row is `allowed` in the table, its id is not in
+  `BLOCKED_GITHUB_REPOS`, GitHub is set up, and the person's linked GitHub account is in `github_collaborators` of it
+  (any permission, as of the last sync). Rule order, like Slack and Jira: `NO_GITHUB_ACCOUNT` → `REPO_NOT_ALLOWED`
+  (unknown name, not added, blocked, two repositories with the same name, GitHub off, empty table) → `NOT_REPO_COLLABORATOR`.
+  The first refused name refuses the whole question; the body is the same `no_access` body for every reason, the AI is
+  never called, the reason is only in the audit log.
+- **Folder:** a token starting with `/` right after a `repo:` target, separated by spaces or tabs
+  (`repo:payments /src/refunds`), narrows the files to that folder (`src/refunds/`). An unknown folder is no error.
+- A question whose only targets are repositories skips the Slack checks (no Slack account needed). With a `#` channel the
+  Slack rule runs first. Until S6-04 selects files, a question that names only repositories and passes the access rule
+  answers `200`, `status: "ok"`, `answer: "No files were found for this question."`, no sources, the AI is not called,
+  audit reason `NO_GITHUB_DATA` (data_selection).
+- `GET /api/github/repos` (session, else `401`) → `200 {"repos": [{"name": "payments"}]}` sorted: the repositories the
+  person may ask about (the same function as at question time); empty without a linked GitHub account. No audit row.
+- `GET /api/github/repos/{name}/folders` (session) → `200 {"folders": ["src/", "src/refunds/"]}` (directory prefixes of
+  the readable files; empty until S6-03 reads files). A repository the person may not ask about, an unknown one, or GitHub
+  being off → `404 NOT_FOUND`, `"There is no such repository."` (one body for all).
 
 ### C2. Repository question (filled by S6-03)
 `POST /api/ask` with a `repo:` target: file selection, masking, detector, `sources[]` items with `source: "github"`,
 `path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`.
 
-### C3. Connect GitHub (filled by S6-04)
-`GET /api/github/connect`, `GET /api/github/callback` (OAuth App, no scope); `github_linked` in login and `me`.
+### C3. Connect GitHub (S6-02)
+Same shape as section 9f with `{provider}` = `github`: `GET /api/github/connect` (session; `503 CONNECT_NOT_CONFIGURED`
+when `GITHUB_CLIENT_ID` or `GITHUB_CLIENT_SECRET` is empty) → `302` to `https://github.com/login/oauth/authorize` with
+`client_id`, `redirect_uri` (= `GITHUB_REDIRECT_URI`), `state` and `allow_signup=false`; **no `scope`**.
+`GET /api/github/callback?code=…&state=…` → always `302` to `PUBLIC_BASE_URL/?connected=github` or
+`PUBLIC_BASE_URL/?connect_error=<CODE>` with the codes `STATE_INVALID`, `PROVIDER_REFUSED`, `UNKNOWN_ACCOUNT` (the GitHub id
+is not in `github_users`: not yet seen as a collaborator of an allowed repository) and `ACCOUNT_TAKEN`. The code is
+exchanged with `POST https://github.com/login/oauth/access_token` and the user id is read from
+`GET https://api.github.com/user` → `id`; the access token is used once and never stored. `github_linked` (bool) is in
+the login and `GET /api/auth/me` bodies. Fallback command: `python -m app.accounts link-github --username <u> --github-id <digits>`.
 
-### C4. Admin repositories (filled by S6-05)
-`GET /api/admin/repos`, `POST /api/admin/repos/{repo_id}/add`, `/remove`, `GET` and `PUT /api/admin/repos/{repo_id}/map`,
-`POST /api/admin/repos/{repo_id}/rebuild`; `MAP_LINE_REFUSED`, `REPO_BLOCKED`.
+### C4. Admin repositories (S6-02: list, add, remove; the map endpoints are filled by S6-03)
+All admin only (`401` / `403`); the POSTs need `Content-Type: application/json` (the body is not used).
+- `GET /api/admin/repos` → `200 {"configured": bool, "org": "<GITHUB_ORG>", "last_sync": <run|null>, "blocked_count": n,
+  "repos": [{"repo_id","full_name","status","map_status","map_updated_at","files","skipped","collaborators"}]}`, sorted by
+  `full_name`. `status` is `allowed` or `excluded` (a new repository is `excluded`). `run` is the object of section 9k for
+  the newest GitHub sync. Blocked repositories are never listed, only counted in `blocked_count`. Database only: the
+  endpoint never calls GitHub.
+- `POST /api/admin/repos/{repo_id}/add` → `202 {"started": true}` (a GitHub sync started in the background) or
+  `202 {"started": false}` (another sync was running; it or the next one covers the repository). Adding an allowed
+  repository again is also `202`. Unknown id → `404 NOT_FOUND`; blocked (table or `BLOCKED_GITHUB_REPOS`) →
+  `409 REPO_BLOCKED`; GitHub not set up → `503 GITHUB_NOT_CONFIGURED`.
+- `POST /api/admin/repos/{repo_id}/remove` → `204`: status `excluded` (a blocked row stays blocked); the collaborators,
+  files and map lines are deleted. Unknown id → `404 NOT_FOUND`.
+- Filled by S6-03: `GET` and `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, `MAP_LINE_REFUSED`.
+- The GitHub sync (every `SYNC_INTERVAL_MINUTES`, after Slack and Jira): lists the organization's repositories (a new one
+  is `excluded`, one on `BLOCKED_GITHUB_REPOS` is `blocked`), then reads the collaborators of the `allowed` ones. If the
+  collaborators of a repository cannot be read, its collaborator rows are deleted until a sync succeeds. It writes a
+  `sync_runs` row (`source = github`) and an audit row `github_sync` (counts only).
 
 ### C5. Assistant (filled by S6-07)
 `GET /api/assistant/feed`, `POST /api/assistant/notifications/{id}/dismiss`.
@@ -685,7 +728,8 @@ The approved pull request: recheck, execute, reason codes `NO_WRITE_PERMISSION`,
 The paths and changes for which no suggestion is made and approval refuses.
 
 ### C8. Reason codes (filled by the cards above)
-`NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, and the codes of C4 and C6.
+`NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA` (S6-02, gateway codes, section 11),
+`REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED` (S6-02, HTTP errors, section 10), and the codes of C4 (map) and C6.
 
 ## 10. Errors — every error has the same format
 
@@ -712,6 +756,9 @@ Errors added in v6 are listed with their endpoints in sections 9d–9k: `404 INV
 Errors added in v7 (section 9l, S6-15): `404 NOT_FOUND` (an unknown action or another person's), `409 ACTION_NOT_PENDING`,
 `410 ACTION_EXPIRED`, `409 ACTION_STALE` (with `reason`), `502 TARGET_ERROR` (Slack or Jira failed; the action is `failed`).
 
+Errors added in v7 (section 9m, S6-02): `409 REPO_BLOCKED` ("This repository is blocked on the server."),
+`503 GITHUB_NOT_CONFIGURED` ("GitHub is not set up on the server."), `404 NOT_FOUND` ("There is no such repository.").
+
 401 means "sign in"; 403 means "you are signed in, but you may not do this". "No access to a channel" is not an error: it is `200` with `status: "no_access"`.
 
 The frontend may show the `error.message` text to the user; messages never contain keys, passwords, request content, technical details or whether a user name exists.
@@ -737,6 +784,10 @@ The frontend may show the `error.message` text to the user; messages never conta
 | `PROJECT_NOT_ALLOWED` | authorization | (v6) The Jira project does not exist, is not `allowed`, or (S5-01 safe default) Jira questions are not open yet. |
 | `NOT_PROJECT_MEMBER` | authorization | (v6, S5-09) The person's Jira account may not browse the project. |
 | `NO_JIRA_DATA` | data_selection | (v6, S5-09) The database has no Jira data. |
+| `NO_GITHUB_ACCOUNT` | authorization | (v7, S6-02) The person has no linked GitHub account. |
+| `REPO_NOT_ALLOWED` | authorization | (v7, S6-02) The repository does not exist, is not `allowed`, is blocked, or GitHub is off. |
+| `NOT_REPO_COLLABORATOR` | authorization | (v7, S6-02) The person's GitHub account is not a collaborator of the repository. |
+| `NO_GITHUB_DATA` | data_selection | (v7, S6-02) The question names only repositories; no file is selected yet (S6-04). The answer is "No files were found for this question.". |
 
 **Action codes (v7, section 9l).** They are card `warnings`, the `error_code` of an action and the `reason_code` of
 `action` audit rows; the gateway steps above never give them:
@@ -765,5 +816,9 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
   `ACTION_EXPIRED`, `ACTION_STALE`, `TARGET_ERROR` and the reason codes of section 11. S6-16: the `jira_task` executor,
   `ISSUE_TYPE_MISSING`, `jira_items.assignee_id`. S6-17: the `slack_dm` executor, the `slack_post` command and
   executor, `CHANNEL_NOT_ALLOWED` / `NOT_CHANNEL_MEMBER` as action reasons.
+  S6-02: schema 13 (`github` as `oauth_states.provider` and `sync_runs.source`), `repo:` targets and the repository access
+  rule, `github_linked`, Connect GitHub, `GET /api/github/repos` and `/folders`, the admin repository list / add /
+  remove, the GitHub sync step, the new `no_access` and `needs_target` sentences, `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`,
+  and the four gateway reason codes of section 11.
   S6-01: settings, schema 12 and the read-only GitHub client (no endpoint yet; section 9m has the headings that
   S6-02 … S6-08 fill).
