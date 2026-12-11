@@ -32,7 +32,7 @@ DEFAULT_WAIT_SECONDS = 5.0
 MAX_WAIT_SECONDS = 60.0
 
 PERMISSIONS = ("read", "triage", "write", "maintain", "admin")
-_LEGACY_PERMISSIONS = {"pull": "read", "push": "write", "admin": "admin", "triage": "triage", "maintain": "maintain"}
+_LEGACY_PERMISSIONS = {"pull": "read", "read": "read", "push": "write", "write": "write", "admin": "admin", "triage": "triage", "maintain": "maintain"}
 
 _FULL_NAME = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", re.ASCII)
 _ORG = re.compile(r"[A-Za-z0-9_.-]{1,100}", re.ASCII)

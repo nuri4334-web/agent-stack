@@ -318,12 +318,12 @@ CREATE TABLE IF NOT EXISTS actions (
 CREATE INDEX IF NOT EXISTS actions_approver_status ON actions (approver_id, status);
 
 CREATE TABLE IF NOT EXISTS github_users (
-    github_id  TEXT PRIMARY KEY CHECK (github_id NOT GLOB '*[^0-9]*'),
+    github_id  TEXT PRIMARY KEY CHECK (github_id <> '' AND github_id NOT GLOB '*[^0-9]*'),
     login      TEXT NOT NULL
 ) STRICT;
 
 CREATE TABLE IF NOT EXISTS github_repos (
-    repo_id         TEXT PRIMARY KEY CHECK (repo_id NOT GLOB '*[^0-9]*'),
+    repo_id         TEXT PRIMARY KEY CHECK (repo_id <> '' AND repo_id NOT GLOB '*[^0-9]*'),
     full_name       TEXT NOT NULL,
     name            TEXT NOT NULL,
     status          TEXT NOT NULL CHECK (status IN ('allowed', 'excluded', 'blocked')),

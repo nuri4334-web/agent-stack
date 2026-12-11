@@ -367,14 +367,14 @@ Index `actions_approver_status` on (`approver_id`, `status`). Every approve / ca
 
 ## 22. GitHub tables (schema 12, S6-01; written by S6-02 and later cards)
 
-Only the tables exist in S6-01; no code writes them yet. All are `STRICT`. Ids are digits (GitHub repository and user ids);
+Only the tables exist in S6-01; no code writes them yet. All are `STRICT`. Ids are non-empty digits (GitHub repository and user ids; an empty id is refused);
 a repository is decided only by its **id**, never by `full_name` or `name`. File text is stored only as `clean_text`
 (secrets already `[REDACTED]`); there is no raw text column.
 
 | Table | Fields |
 |---|---|
-| `github_users` | `github_id` (primary key, digits), `login`. |
-| `github_repos` | `repo_id` (primary key, digits), `full_name` (display only), `name` (lower case, after the `/`), `status` (`allowed` / `excluded` / `blocked`), `default_branch`, `head_sha`, `map_status` (`none` / `building` / `ready` / `error`, default `none`), `map_updated_at`, `added_by` (`people.id`). |
+| `github_users` | `github_id` (primary key, non-empty digits), `login`. |
+| `github_repos` | `repo_id` (primary key, non-empty digits), `full_name` (display only), `name` (lower case, after the `/`), `status` (`allowed` / `excluded` / `blocked`), `default_branch`, `head_sha`, `map_status` (`none` / `building` / `ready` / `error`, default `none`), `map_updated_at`, `added_by` (`people.id`). |
 | `github_collaborators` | `repo_id`, `github_id`, `permission` (`read` / `triage` / `write` / `maintain` / `admin`); primary key (`repo_id`, `github_id`). |
 | `github_files` | `repo_id`, `path`, `blob_sha`, `size`, `skipped` (`secret_file` / `binary` / `too_large` or NULL), `clean_text` (NULL when skipped), `secret_counts` (JSON text, default `{}`), `is_suspicious` (0, 1 or NULL), `last_author_id`; primary key (`repo_id`, `path`). |
 | `repo_map` | `repo_id`, `path` (`''` = overview line, `dir/` = folder, else a file), `line` (1-300 characters), `edited_by` (`people.id`; not NULL = written by the admin), `file_changed` (0/1), `updated_at`; primary key (`repo_id`, `path`). |

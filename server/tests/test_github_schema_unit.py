@@ -61,3 +61,10 @@ def test_audit_steps_added_old_kept(db):
 def test_linked_accounts_accepts_github(db):
     db.execute("INSERT INTO people (username, display_name, created_at) VALUES ('ali', 'Ali', 't')")
     db.execute("INSERT INTO linked_accounts (person_id, source, source_account_id, link_method, linked_at) VALUES (1, 'github', '7001', 'self', 't')")
+
+
+def test_empty_ids_are_refused(db):
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("INSERT INTO github_users (github_id, login) VALUES ('', 'x')")
+    with pytest.raises(sqlite3.IntegrityError):
+        db.execute("INSERT INTO github_repos (repo_id, full_name, name, status) VALUES ('', 'o/x', 'x', 'allowed')")

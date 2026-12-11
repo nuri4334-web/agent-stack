@@ -238,6 +238,7 @@ def test_invalid_retry_after_gives_the_default(value):
 @pytest.mark.parametrize("item,expected", [
     ({"role_name": "maintain", "permission": "admin"}, "maintain"),
     ({"role_name": "custom-role", "permission": "admin"}, "none"),
+    ({"permission": "read"}, "read"), ({"permission": "write"}, "write"),
     ({"permission": "pull"}, "read"), ({"permission": "push"}, "write"), ({"permission": "admin"}, "admin"),
     ({"permission": "triage"}, "triage"), ({"permission": "maintain"}, "maintain"), ({"permission": "none"}, "none"),
     ({"permissions": {"pull": True, "push": True}}, "write"), ({}, "none"),
