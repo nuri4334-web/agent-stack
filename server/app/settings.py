@@ -61,6 +61,32 @@ def invalid_jira_project_ids(values: Iterable[str]) -> list[str]:
     return result
 
 
+def invalid_github_repo_ids(values: Iterable[str]) -> list[str]:
+    """The non-empty values that are not GitHub repository ids (ASCII digits only), in order, without repeats.
+
+    Repository ids are digits; names and full names never allow or block a repository.
+    """
+    result: list[str] = []
+    for v in values:
+        value = v.strip()
+        if value and not re.fullmatch(r"[0-9]+", value, re.ASCII) and value not in result:
+            result.append(value)
+    return result
+
+
+def parse_float_setting(name: str, value: str | None, default: float, minimum: float, maximum: float) -> float:
+    """A plain decimal number from minimum to maximum. Empty gives the default; anything else invalid stops the program.
+
+    Only digits with an optional dot are accepted (no sign, no exponent, no nan or inf). The error never has the value.
+    """
+    text = (value or "").strip()
+    if not text:
+        return default
+    if not re.fullmatch(r"[0-9]+(\.[0-9]+)?|\.[0-9]+", text, re.ASCII) or not minimum <= float(text) <= maximum:
+        raise ValueError(f"{name} must be a number from {minimum:g} to {maximum:g}.")
+    return float(text)
+
+
 # Slack bot token (xoxb-...). Only the sync command uses it; it is never written to any output.
 SLACK_BOT_TOKEN = os.getenv("SLACK_BOT_TOKEN", "")
 
@@ -125,3 +151,40 @@ ACTION_TTL_MINUTES = _int_or_default("ACTION_TTL_MINUTES", os.getenv("ACTION_TTL
 
 # S6-16: the Jira issue type name of a new task; looked up by name in the project's issue types at approval time.
 JIRA_TASK_ISSUE_TYPE = _text_or_default(os.getenv("JIRA_TASK_ISSUE_TYPE"), "Task")
+
+# --- Sprint 6 (S6-01): GitHub ---
+# Fine-grained token of the machine account. Empty: GitHub is off (nothing is read, no code suggestion). Never logged or shown.
+GITHUB_TOKEN = os.getenv("GITHUB_TOKEN", "").strip()
+# The organization whose repositories the admin may add.
+GITHUB_ORG = os.getenv("GITHUB_ORG", "").strip()
+
+# GitHub repository ids (digits) that are never read. Always wins. A value that is not digits stops the server at start.
+BLOCKED_GITHUB_REPOS = _parse_list(os.getenv("BLOCKED_GITHUB_REPOS", ""))
+if invalid_github_repo_ids(BLOCKED_GITHUB_REPOS):
+    raise ValueError("BLOCKED_GITHUB_REPOS must contain GitHub repository ids (digits only).")
+
+# "Connect GitHub" (OAuth App, no scope). Secrets: never logged or shown.
+GITHUB_CLIENT_ID = os.getenv("GITHUB_CLIENT_ID", "").strip()
+GITHUB_CLIENT_SECRET = os.getenv("GITHUB_CLIENT_SECRET", "").strip()
+GITHUB_REDIRECT_URI = _text_or_default(os.getenv("GITHUB_REDIRECT_URI"), "http://localhost:8000/api/github/callback")
+
+# Repository question and map limits, assistant limits. An invalid value stops the server at start.
+REPO_FILE_MAX_BYTES = _int_or_default("REPO_FILE_MAX_BYTES", os.getenv("REPO_FILE_MAX_BYTES"), 200000, 1, 10000000)
+REPO_QUESTION_MAX_FILES = _int_or_default("REPO_QUESTION_MAX_FILES", os.getenv("REPO_QUESTION_MAX_FILES"), 5, 1, 50)
+REPO_QUESTION_MAX_LINES = _int_or_default("REPO_QUESTION_MAX_LINES", os.getenv("REPO_QUESTION_MAX_LINES"), 400, 1, 5000)
+REPO_MAP_DAILY_UPDATES = _int_or_default("REPO_MAP_DAILY_UPDATES", os.getenv("REPO_MAP_DAILY_UPDATES"), 50, 0, 10000)
+ASSISTANT_DAILY_SUGGESTIONS = _int_or_default(
+    "ASSISTANT_DAILY_SUGGESTIONS", os.getenv("ASSISTANT_DAILY_SUGGESTIONS"), 5, 0, 1000)
+ASSISTANT_SUGGESTION_TTL_HOURS = _int_or_default(
+    "ASSISTANT_SUGGESTION_TTL_HOURS", os.getenv("ASSISTANT_SUGGESTION_TTL_HOURS"), 24, 1, 720)
+ASSISTANT_GRAY_MIN = parse_float_setting("ASSISTANT_GRAY_MIN", os.getenv("ASSISTANT_GRAY_MIN"), 0.95, 0.0, 1.0)
+
+# Jira project id (digits) for the assistant's new-task suggestions. Empty: no Jira task suggestions.
+ASSISTANT_JIRA_PROJECT = os.getenv("ASSISTANT_JIRA_PROJECT", "").strip()
+if ASSISTANT_JIRA_PROJECT and not re.fullmatch(r"[0-9]+", ASSISTANT_JIRA_PROJECT, re.ASCII):
+    raise ValueError("ASSISTANT_JIRA_PROJECT must be a Jira project id (digits only).")
+
+
+def github_configured() -> bool:
+    """True only when a GitHub token is set (read at call time, so tests can change the module value)."""
+    return bool(GITHUB_TOKEN)

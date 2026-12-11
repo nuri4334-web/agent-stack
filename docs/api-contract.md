@@ -38,6 +38,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | `jira_task` executor: the approved task is created in Jira (`ISSUE_TYPE_MISSING`); Jira sync keeps `jira_items.assignee_id` (9l) | **S6-16** |
 | `slack_dm` executor (direct message) and the `slack_post` command and executor (post to a channel; `CHANNEL_NOT_ALLOWED`, `NOT_CHANNEL_MEMBER` at approval) (9l) | **S6-17** |
 | `answer` links: a link that appears in a source message sent to the AI stays (as plain text; an allowed markdown link becomes its URL); a new link (also a sub-path, a prefix, an added query or a similar host of a source link) and every image are removed as before; a link of a removed (suspicious) message or of the question is not allowed; a link carrying a placeholder (`PERSON_1` …) or `[REDACTED]` is removed | **S6-13** |
+| Settings, schema 12, GitHub client (no endpoint yet): the GitHub and assistant settings, the GitHub and assistant tables, the audit steps `github_sync`, `repo_map`, `assistant` (9m); nothing a user can see changes | **S6-01** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
 
@@ -651,6 +652,41 @@ Admin only. → `200 {"actions": [{"id","created_at","kind","origin","requested_
 "result_ref","error_code"}]}` (`requested_by` / `approver` = usernames or `null`), newest first, `limit` 1–500. Never
 payload, title, text or diff.
 
+## 9m. GitHub and the assistant (v7, S6-01; filled by S6-02 … S6-08)
+
+**In effect from:** S6-01 has no endpoint: it adds the settings, schema 12 and the read-only GitHub client. Each
+subsection below is filled by the card named in it; until then the server behaves as in the rows above. With an empty
+`GITHUB_TOKEN` GitHub is off: no repository is readable and the endpoints of this section answer `503` or an empty list.
+
+### C1. Targets and the repository list (filled by S6-02)
+`repo:<name>` and `/folder` targets in a question, the access rule (`NO_GITHUB_ACCOUNT` → `REPO_NOT_ALLOWED` →
+`NOT_REPO_COLLABORATOR`), the new `no_access` and `needs_target` sentences, `GET /api/github/repos`,
+`GET /api/github/repos/{name}/folders`.
+
+### C2. Repository question (filled by S6-03)
+`POST /api/ask` with a `repo:` target: file selection, masking, detector, `sources[]` items with `source: "github"`,
+`path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`.
+
+### C3. Connect GitHub (filled by S6-04)
+`GET /api/github/connect`, `GET /api/github/callback` (OAuth App, no scope); `github_linked` in login and `me`.
+
+### C4. Admin repositories (filled by S6-05)
+`GET /api/admin/repos`, `POST /api/admin/repos/{repo_id}/add`, `/remove`, `GET` and `PUT /api/admin/repos/{repo_id}/map`,
+`POST /api/admin/repos/{repo_id}/rebuild`; `MAP_LINE_REFUSED`, `REPO_BLOCKED`.
+
+### C5. Assistant (filled by S6-07)
+`GET /api/assistant/feed`, `POST /api/assistant/notifications/{id}/dismiss`.
+
+### C6. Executor `github_pr` (filled by S6-06)
+The approved pull request: recheck, execute, reason codes `NO_WRITE_PERMISSION`, `FILE_CHANGED`, `PATCH_NOT_APPLICABLE`,
+`RISKY_CHANGE`.
+
+### C7. Risk rules (filled by S6-06)
+The paths and changes for which no suggestion is made and approval refuses.
+
+### C8. Reason codes (filled by the cards above)
+`NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, and the codes of C4 and C6.
+
 ## 10. Errors — every error has the same format
 
 ```json
@@ -729,3 +765,5 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
   `ACTION_EXPIRED`, `ACTION_STALE`, `TARGET_ERROR` and the reason codes of section 11. S6-16: the `jira_task` executor,
   `ISSUE_TYPE_MISSING`, `jira_items.assignee_id`. S6-17: the `slack_dm` executor, the `slack_post` command and
   executor, `CHANNEL_NOT_ALLOWED` / `NOT_CHANNEL_MEMBER` as action reasons.
+  S6-01: settings, schema 12 and the read-only GitHub client (no endpoint yet; section 9m has the headings that
+  S6-02 … S6-08 fill).
