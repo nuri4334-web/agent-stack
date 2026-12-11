@@ -59,6 +59,7 @@ import {
   sentFromMaskedTexts,
   stepLabel,
 } from '../explain';
+import { addNoticeText } from './security/Repositories';
 import { useAdminResource } from '../useMotion';
 
 const DECISION_TITLES = {
@@ -412,6 +413,7 @@ export function Security({
   const [syncError, setSyncError] = useState(null);
   const [busyRepoId, setBusyRepoId] = useState(null);
   const [repoActionError, setRepoActionError] = useState(null);
+  const [repoNotice, setRepoNotice] = useState(null);
 
   const [eventsState, setEventsState] = useState({
     key: null,
@@ -602,12 +604,14 @@ export function Security({
   };
 
   // Add / Remove of a repository (S6-02): one at a time, then the list is loaded again.
-  const handleRepoAction = async (action, repoId) => {
+  const handleRepoAction = async (action, repoId, isAdd = false) => {
     if (busyRepoId !== null) return;
     setBusyRepoId(repoId);
     setRepoActionError(null);
+    setRepoNotice(null);
     try {
-      await action(repoId);
+      const body = await action(repoId);
+      setRepoNotice(isAdd ? addNoticeText(body?.started) : null);
       setReloadKey((n) => n + 1);
     } catch (err) {
       if (err?.status === 401) {
@@ -785,10 +789,11 @@ export function Security({
           {activeTab === 'repositories' && (
             <ReposTab
               repos={repos}
-              onAdd={(repoId) => handleRepoAction(addAdminRepo, repoId)}
+              onAdd={(repoId) => handleRepoAction(addAdminRepo, repoId, true)}
               onRemove={(repoId) => handleRepoAction(removeAdminRepo, repoId)}
               busyRepoId={busyRepoId}
               actionError={repoActionError}
+              notice={repoNotice}
             />
           )}
 

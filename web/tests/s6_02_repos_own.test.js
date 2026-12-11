@@ -71,6 +71,30 @@ describe('S6-02: Repositories tab', () => {
     assert.ok(html.includes('Connect GitHub') && html.includes('http://x/api/github/connect'));
   });
 
+  it('add notice and last sync texts', async () => {
+    const mod = (await runnerImport('./src/pages/security/Repositories.jsx')).module;
+    assert.ok(mod.addNoticeText(true).startsWith('Added. Collaborators are being read'));
+    assert.ok(mod.addNoticeText(false).includes('A sync is already running'));
+    assert.ok(mod.addNoticeText(undefined).includes('A sync is already running'));
+    assert.equal(mod.lastSyncText(null), 'Last sync: never');
+    const base = { started_at: '2026-12-01T09:00:00+00:00', finished_at: '2026-12-01T09:01:00+00:00' };
+    assert.ok(mod.lastSyncText({ ...base, result: 'ok' }).endsWith(' · OK'));
+    assert.ok(mod.lastSyncText({ ...base, result: 'error', error_kind: 'SECRET_KIND' }).endsWith(' · Error'));
+    assert.ok(!mod.lastSyncText({ ...base, result: 'error', error_kind: 'SECRET_KIND' }).includes('SECRET_KIND'));
+    assert.ok(mod.lastSyncText({ ...base, result: 'skipped' }).endsWith(' · Skipped'));
+    const running = mod.lastSyncText({ started_at: base.started_at, finished_at: null, result: null });
+    assert.ok(running.startsWith('Last sync: ') && running.endsWith(' · Running') && !running.includes('—'));
+  });
+
+  it('notice has role status; last sync only when configured', () => {
+    const data = { configured: true, blocked_count: 0, last_sync: null, repos: [REPO()] };
+    const html = render({ repos: ok(data), notice: 'Added. hello' });
+    assert.ok(/role="status"[^>]*>Added\. hello/.test(html));
+    assert.ok(html.includes('Last sync: never'));
+    assert.equal(render({ repos: ok(data) }).includes('role="status"'), false);
+    assert.equal(render({ repos: ok({ ...data, configured: false }) }).includes('Last sync'), false);
+  });
+
   it('connect helpers and the route', () => {
     assert.equal(api.getConnectUrl('github', 'http://x/'), 'http://x/api/github/connect');
     assert.equal(api.getGithubConnectUrl('http://x'), 'http://x/api/github/connect');
