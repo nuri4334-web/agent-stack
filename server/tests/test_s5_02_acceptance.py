@@ -495,7 +495,7 @@ def test_k12_summary_counts_a_known_event_series(client_as):
     assert r.status_code == 200
     assert r.json() == {
         "questions": 9, "answered": 2, "refused": 2, "needs_target": 1,
-        "masked": 6, "suspicious": 1, "alarms": 1, "errors": 4,
+        "masked": 6, "suspicious": 1, "alarms": 1, "errors": 4, "possible_misses": 0,  # S6-18: new field
     }
     wide = admin.get("/api/admin/summary?hours=48").json()
     assert wide["questions"] == 10 and wide["answered"] == 3 and wide["masked"] == 11 and wide["alarms"] == 2

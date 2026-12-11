@@ -154,10 +154,16 @@ def fake_detector():
     rule decision and the score is 0.0. The detector itself is not replaced (only its model loader), so the real
     flow (normalize, empty text, too long text) stays as in production. A test that sets its own injection._loader
     (the detector's own tests) still overrides this.
+
+    S6-18: this fake model scores every text 0.0, so here RULE_MIN_SCORE is 0.0 and a rule hit alone stays suspicious,
+    as before S6-18. The S6-18 tests set the real value themselves (with a fake model that scores attacks high).
     """
     injection._reset_for_tests()
     injection._loader = _NoModelClassifier
+    saved = (injection.RULE_MIN_SCORE, dict(injection.SOURCE_THRESHOLDS))
+    injection.configure(0.0, saved[1])
     yield
+    injection.configure(*saved)
     injection._reset_for_tests()
 
 

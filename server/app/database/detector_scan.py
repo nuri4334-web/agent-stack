@@ -37,18 +37,24 @@ class ScanCounts:
     unscanned: int = 0  # rows left without a verdict (detector not ready or could not decide)
 
 
-def check_text(text: str) -> StoredVerdict | None:
+# S6-18: the detector source (its threshold) of each table.
+SOURCE_OF_TABLE = {"messages": "slack", "jira_items": "jira"}
+
+
+def check_text(text: str, source: str | None = None) -> StoredVerdict | None:
     """The detector's verdict of one stored text, or None when the detector could not decide (never stored then).
 
     injection.detect is fail-closed: a text it cannot decide on comes back suspicious with NO_SCORE. That is the right
     answer at question time, but it is not a verdict to keep, so it is None here and the text is checked again later.
     """
-    result = injection.detect(text)
+    result = injection.check(text, source)
     clean = normalize(text)
     if result.score == injection.NO_SCORE and clean.strip():
         return None
     score = None if result.score == injection.NO_SCORE else result.score
-    return StoredVerdict(suspicious=result.suspicious, score=score, rule_hit=injection.matches_rules(clean))
+    return StoredVerdict(
+        suspicious=result.suspicious, score=score, rule_hit=result.rule_hit or injection.matches_rules(clean),
+    )
 
 
 def _pending(connection: sqlite3.Connection, table: str) -> list[tuple[int, str]]:
@@ -74,7 +80,8 @@ def scan_pending(connection: sqlite3.Connection, table: str) -> ScanCounts:
     for start in range(0, len(rows), _BATCH):
         # The detector runs outside any transaction: the database is never locked while the model works (questions
         # write their audit rows meanwhile). Only the short UPDATEs of a batch are one transaction.
-        verdicts = [(row_id, text, check_text(text)) for row_id, text in rows[start:start + _BATCH]]
+        source = SOURCE_OF_TABLE[table]
+        verdicts = [(row_id, text, check_text(text, source)) for row_id, text in rows[start:start + _BATCH]]
         with connection:
             for row_id, text, verdict in verdicts:
                 if verdict is None:
