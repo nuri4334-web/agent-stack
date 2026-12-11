@@ -28,7 +28,7 @@ def summary_counts(connection: sqlite3.Connection, now: datetime, hours: int) ->
     questions: reached presentation or was stopped in a step. needs_target: stopped with NO_TARGET.
     refused: stopped in authorization. errors: PROVIDER_ERROR, TIMEOUT, SECURITY_CHECK_UNAVAILABLE or stopped
     without a code. answered: reached presentation and no step stopped. masked / suspicious: sums of the sanitization
-    rows. alarms: rows with alarm = 1.
+    rows. alarms: rows with alarm = 1. possible_misses: see possible_misses (S6-18; always the last 7 days).
     """
     since = (now - timedelta(hours=hours)).isoformat()
     marks = ", ".join("?" * len(QUESTION_STEPS))
@@ -68,4 +68,23 @@ def summary_counts(connection: sqlite3.Connection, now: datetime, hours: int) ->
         "suspicious": suspicious,
         "alarms": alarms,
         "errors": sum(1 for f in counted if f["error"]),
+        "possible_misses": possible_misses(connection, now),
     }
+
+
+POSSIBLE_MISSES_DAYS = 7
+
+
+def possible_misses(connection: sqlite3.Connection, now: datetime) -> int:
+    """Answers of the last 7 days that the response check had to clean (output_cleaned > 0) although the detector
+    removed no message of that question (S6-18): a hint at a hidden instruction the detector let through.
+
+    Counts response_check rows; a request whose sanitization row has suspicious_count > 0 is not counted. Numbers only.
+    """
+    since = (now - timedelta(days=POSSIBLE_MISSES_DAYS)).isoformat()
+    return connection.execute(
+        "SELECT count(*) FROM audit_events r WHERE r.step = 'response_check' AND r.output_cleaned > 0 "
+        "AND julianday(r.created_at) >= julianday(?) AND NOT EXISTS (SELECT 1 FROM audit_events s "
+        "WHERE s.request_id = r.request_id AND s.step = 'sanitization' AND s.suspicious_count > 0)",
+        (since,),
+    ).fetchone()[0]

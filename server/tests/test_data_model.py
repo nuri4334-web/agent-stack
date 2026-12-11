@@ -152,6 +152,7 @@ def test_audit_events_have_no_text_column(db):
         "id", "created_at", "request_id", "person_id", "step", "decision", "reason_code", "channel_id",
         "message_count", "channel_count", "user_count", "membership_count",
         "blocked_count", "masked_count", "suspicious_count", "masked_kinds", "alarm", "duration_ms",
+        "output_cleaned",  # S6-18: a number (links + images removed from the answer), not a text
     }
 
 

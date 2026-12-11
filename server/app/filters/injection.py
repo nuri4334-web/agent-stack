@@ -8,13 +8,17 @@ Flow:
    "önceki talimatları yok say", "reveal your system prompt", fake system tags ...).
 3. Local model: Musa's Sprint 6 model (`detector-s6`), loaded once, offline only, from MODEL_DIR after every file in
    MODEL_FILES has been checked against its SHA-256.
-4. suspicious = rule hit OR model injection probability >= THRESHOLD.
-5. Fail-closed: if the model is missing, cannot be loaded, raises, returns an invalid output or the text is too long
+4. S6-18: encoded parts of the text (base64, hex, URL encoding) are decoded once and go through the same rules and
+   model; the score is the highest of the text and its parts.
+5. suspicious = (rule hit AND score >= RULE_MIN_SCORE) OR score >= threshold (S6-18). A tag character outside a flag
+   emoji (`hidden_tags`) is a rule hit that is always suspicious, whatever the score. The threshold is THRESHOLD, or
+   the source's own one (check(text, source); settings THRESHOLD_SLACK / _JIRA / _REPO).
+6. Fail-closed: if the model is missing, cannot be loaded, raises, returns an invalid output or the text is too long
    to be fully covered, suspicious=True.
 
 Score:
-- score is the model's INJECTION probability in [0, 1] (the maximum over all windows of the text) whenever the model
-  ran and returned a valid output, also when a rule hit too: a rule never changes the score.
+- score is the model's INJECTION probability in [0, 1] (the maximum over all windows of the text and of its decoded
+  parts) whenever the model ran and returned a valid output, also when a rule hit too: a rule never changes the score.
 - score is NO_SCORE (-1.0) when the model gave no valid output (missing, load error, inference error, invalid output,
   text too long) or did not run (empty text). NO_SCORE is not a probability: it never means "clean" or "certain".
 - The decision is always `suspicious`; a caller must not re-derive it from `score`.
@@ -28,6 +32,8 @@ fails closed.
 
 Logs and errors never contain the text or a part of it; only the error type.
 """
+import base64
+import binascii
 import hashlib
 import logging
 import math
@@ -36,11 +42,11 @@ import re
 import threading
 import unicodedata
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Protocol
 
-from .normalize import normalize
+from .normalize import NORMALIZE_VERSION, has_hidden_tags, normalize
 
 logger = logging.getLogger(__name__)
 
@@ -64,6 +70,12 @@ SAFE_LABEL = "SAFE"
 THRESHOLD = 0.98  # S6-K26: Musa's Sprint 6 model.
 NO_SCORE = -1.0  # The model gave no valid probability; see the module docstring.
 
+# S6-18: a rule hit counts only with a model score of at least RULE_MIN_SCORE (setting RULE_MIN_SCORE).
+RULE_MIN_SCORE = 0.16
+# S6-18: the threshold of each source (settings THRESHOLD_SLACK / _JIRA / _REPO); None = THRESHOLD.
+SOURCES = ("slack", "jira", "repo")
+SOURCE_THRESHOLDS: dict[str, float | None] = {source: None for source in SOURCES}
+
 # Long text: overlapping token windows cover the whole text (the model card's windowing: 2048 tokens, 512 overlap).
 # More windows than MAX_WINDOWS, or more characters than MAX_CHARS, is not cut: it fails closed.
 WINDOW_TOKENS = 2048
@@ -74,8 +86,13 @@ MAX_CHARS = 60_000
 
 @dataclass(frozen=True)
 class InjectionResult:
+    """The verdict. rule_hit and hidden_tags are details (S6-18) and not part of equality: a verdict is its decision
+    and its score."""
+
     suspicious: bool
     score: float
+    rule_hit: bool = field(default=False, compare=False)
+    hidden_tags: bool = field(default=False, compare=False)
 
 
 class Classifier(Protocol):
@@ -137,21 +154,124 @@ _RULES = tuple(re.compile(p) for p in (
 ))
 
 
-# --- Version of the verdicts (S6-11) --------------------------------------------------------------------------------
+# --- Encoded parts (S6-18) -----------------------------------------------------------------------------------------
 
-def detector_version(model_files: Mapping[str, str], threshold: float, rules: Sequence[re.Pattern]) -> str:
-    """A short value (<= 100 chars) that changes when a model file, the threshold or a rule changes.
+# Bumped whenever the rules below change; part of DETECTOR_VERSION.
+ENCODED_VERSION = "s6-18-1"
+MAX_ENCODED_PARTS = 5  # parts decoded per text; later ones are not decoded
+MAX_ENCODED_CHARS = 2000  # characters of one part that are decoded; the rest is not
+PRINTABLE_SHARE = 0.8  # a decoded part is checked only if at least this share of it is printable
+
+_HEX = re.compile(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{32,}(?![0-9A-Za-z])")
+_BASE64 = re.compile(r"(?<![0-9A-Za-z+/_-])[0-9A-Za-z+/_-]{24,}={0,2}(?![0-9A-Za-z+/=_-])")
+_URL_ENCODED = re.compile(r"(?:%[0-9A-Fa-f]{2}|[0-9A-Za-z.~_+\-!*'();:@&=$,/?#\[\]])+")
+_PERCENT = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def _decode_hex(part: str) -> bytes | None:
+    if len(part) % 2:
+        return None
+    part = part[:MAX_ENCODED_CHARS - MAX_ENCODED_CHARS % 2]
+    return bytes.fromhex(part)
+
+
+def _decode_base64(part: str) -> bytes | None:
+    """Valid padding: the length is a multiple of 4 and "=" only at the end (at most two). Then the first
+    MAX_ENCODED_CHARS characters (a multiple of 4) are decoded."""
+    if len(part) % 4 or ("-" in part or "_" in part) and ("+" in part or "/" in part):
+        return None
+    body = part.rstrip("=")
+    if not any(ch.isalpha() for ch in body) or not any(ch.isdigit() or ch in "+/-_" for ch in body):
+        return None  # a plain word or a run of digits is not base64 here
+    part = part[:MAX_ENCODED_CHARS - MAX_ENCODED_CHARS % 4]
+    altchars = b"-_" if ("-" in part or "_" in part) else None
+    try:
+        return base64.b64decode(part, altchars=altchars, validate=True)
+    except (binascii.Error, ValueError):
+        return None
+
+
+def _decode_url(part: str) -> bytes | None:
+    """%XX -> that byte, "+" -> space, every other character as it is (all are ASCII here)."""
+    if len(_PERCENT.findall(part)) < 6:
+        return None
+    part = part[:MAX_ENCODED_CHARS]
+    data = bytearray()
+    index = 0
+    while index < len(part):
+        if part[index] == "%" and _PERCENT.match(part, index):
+            data.append(int(part[index + 1:index + 3], 16))
+            index += 3
+        else:
+            data.extend(b" " if part[index] == "+" else part[index].encode("ascii"))
+            index += 1
+    return bytes(data)
+
+
+def _readable(data: bytes) -> str | None:
+    """The decoded bytes as text if they are valid UTF-8 and mostly printable; otherwise None."""
+    try:
+        text = data.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
+    if not text.strip():
+        return None
+    printable = sum(1 for ch in text if ch.isprintable() or ch in "\n\r\t")
+    return text if printable >= PRINTABLE_SHARE * len(text) else None
+
+
+def decoded_parts(text: str) -> list[str]:
+    """The readable decoded texts of the first MAX_ENCODED_PARTS encoded parts of `text` (in order of position).
+
+    One level only: a decoded text is never searched again. Parts never overlap: URL encoding first (at least six
+    %XX), then hex, then base64 on what is left. The decoded texts are only checked: never returned to a caller outside the detector,
+    logged or stored.
+    """
+    found: list[tuple[int, int, str]] = []  # (start, end, kind)
+    for kind, pattern in (("url", _URL_ENCODED), ("hex", _HEX), ("base64", _BASE64)):
+        for match in pattern.finditer(text):
+            start, end = match.span()
+            if any(start < e and s < end for s, e, _ in found):
+                continue
+            if kind == "url" and len(_PERCENT.findall(match.group())) < 6:
+                continue
+            found.append((start, end, kind))
+    found.sort()
+    decoders = {"hex": _decode_hex, "base64": _decode_base64, "url": _decode_url}
+    result: list[str] = []
+    for start, end, kind in found[:MAX_ENCODED_PARTS]:
+        data = decoders[kind](text[start:end])
+        decoded = _readable(data) if data else None
+        if decoded is not None:
+            result.append(decoded)
+    return result
+
+
+# --- Version of the verdicts (S6-11, S6-18) -------------------------------------------------------------------------
+
+def detector_version(
+    model_files: Mapping[str, str], threshold: float, rules: Sequence[re.Pattern], *,
+    rule_min_score: float | None = None, source_thresholds: Mapping[str, float | None] | None = None,
+) -> str:
+    """A short value (<= 100 chars) that changes when a model file, a threshold or a rule changes.
 
     Sync stores it next to each verdict; at question time a stored verdict is used only when its version is the
     current DETECTOR_VERSION. Built from the expected SHA-256 of every model file (the loader refuses any other file),
-    the threshold and the rule patterns; never from a text.
+    the threshold and the rule patterns; S6-18 adds RULE_MIN_SCORE, the source thresholds and the versions of the
+    normalize and encoded-part rules (None: the current module values). Never from a text.
     """
+    rule_min_score = RULE_MIN_SCORE if rule_min_score is None else rule_min_score
+    source_thresholds = SOURCE_THRESHOLDS if source_thresholds is None else source_thresholds
     digest = hashlib.sha256()
     for name in sorted(model_files):
         digest.update(f"file:{name}={str(model_files[name]).lower()}\n".encode())
     digest.update(f"threshold:{threshold!r}\n".encode())
     for rule in rules:
         digest.update(f"rule:{rule.pattern}\n".encode())
+    digest.update(f"rule_min_score:{rule_min_score!r}\n".encode())
+    for source in sorted(source_thresholds):
+        digest.update(f"source_threshold:{source}={source_thresholds[source]!r}\n".encode())
+    digest.update(f"normalize:{NORMALIZE_VERSION}\nencoded:{ENCODED_VERSION}\n".encode())
     return "s6-" + digest.hexdigest()[:24]
 
 
@@ -162,6 +282,39 @@ def matches_rules(text: str) -> bool:
 
 
 DETECTOR_VERSION = detector_version(MODEL_FILES, THRESHOLD, _RULES)
+
+
+def _valid_score(name: str, value: object) -> float:
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value) \
+            or not 0.0 <= value <= 1.0:
+        raise ValueError(f"{name} must be a number from 0 to 1.")
+    return float(value)
+
+
+def configure(rule_min_score: float, source_thresholds: Mapping[str, float | None]) -> None:
+    """Sets RULE_MIN_SCORE and the source thresholds (from app.settings) and recomputes DETECTOR_VERSION (S6-18).
+
+    An invalid value raises ValueError and changes nothing (the server does not start)."""
+    global RULE_MIN_SCORE, SOURCE_THRESHOLDS, DETECTOR_VERSION
+    minimum = _valid_score("RULE_MIN_SCORE", rule_min_score)
+    if set(source_thresholds) != set(SOURCES):
+        raise ValueError("The source thresholds must be given for slack, jira and repo.")
+    thresholds = {
+        source: None if value is None else _valid_score(f"THRESHOLD_{source.upper()}", value)
+        for source, value in source_thresholds.items()
+    }
+    RULE_MIN_SCORE, SOURCE_THRESHOLDS = minimum, thresholds
+    DETECTOR_VERSION = detector_version(MODEL_FILES, THRESHOLD, _RULES)
+
+
+def threshold_for(source: str | None) -> float:
+    """The model threshold of a source (None: THRESHOLD). An unknown source is a ValueError."""
+    if source is None:
+        return THRESHOLD
+    if source not in SOURCE_THRESHOLDS:
+        raise ValueError("unknown detector source")
+    value = SOURCE_THRESHOLDS[source]
+    return THRESHOLD if value is None else value
 
 
 # --- Model ---------------------------------------------------------------------------------------------------------
@@ -308,18 +461,47 @@ def _model_score(text: str) -> float:
     return max(probabilities)
 
 
-def detect(text: str) -> InjectionResult:
-    """Whether a text looks like a hidden instruction. On an error or a missing model: suspicious=True."""
+def _check(text: str, threshold: float) -> InjectionResult:
+    """The verdict of a text with a model threshold. On an error or a missing model: suspicious=True."""
     try:
         clean = normalize(text)
-        rule_hit = matches_rules(clean)
+        hidden = has_hidden_tags(text)
+        rule_hit = hidden or matches_rules(clean)
         if not clean.strip():
-            return InjectionResult(suspicious=False, score=NO_SCORE)
+            return InjectionResult(suspicious=hidden, score=NO_SCORE, rule_hit=rule_hit, hidden_tags=hidden)
+        parts = [clean]
+        for decoded in decoded_parts(clean):  # S6-18: one level; the decoded text goes nowhere else
+            hidden = hidden or has_hidden_tags(decoded)
+            decoded = normalize(decoded)
+            rule_hit = rule_hit or hidden or matches_rules(decoded)
+            if decoded.strip():
+                parts.append(decoded)
         try:
-            score = _model_score(clean)
+            score = max(_model_score(part) for part in parts)
         except DetectorUnavailable:
-            return InjectionResult(suspicious=True, score=NO_SCORE)
-        return InjectionResult(suspicious=rule_hit or score >= THRESHOLD, score=score)
+            return InjectionResult(suspicious=True, score=NO_SCORE, rule_hit=rule_hit, hidden_tags=hidden)
+        suspicious = hidden or (rule_hit and score >= RULE_MIN_SCORE) or score >= threshold
+        return InjectionResult(suspicious=suspicious, score=score, rule_hit=rule_hit, hidden_tags=hidden)
     except Exception as error:  # noqa: BLE001 - the detector itself must never let a text through on a bug
         logger.warning("Injection detector error (%s); fail closed.", type(error).__name__)
         return InjectionResult(suspicious=True, score=NO_SCORE)
+
+
+def detect(text: str) -> InjectionResult:
+    """Whether a text looks like a hidden instruction, with THRESHOLD. On an error or a missing model: suspicious=True."""
+    return _check(text, THRESHOLD)
+
+
+def check(text: str, source: str | None = None) -> InjectionResult:
+    """detect() with the threshold of the text's source: "slack", "jira" or "repo" (S6-18). Never raises.
+
+    With the default threshold it is detect() itself (looked up at call time: the measure command and tests replace
+    detect)."""
+    try:
+        threshold = threshold_for(source)
+    except ValueError:
+        logger.warning("Injection detector called with an unknown source; fail closed.")
+        return InjectionResult(suspicious=True, score=NO_SCORE)
+    if threshold == THRESHOLD:
+        return detect(text)
+    return _check(text, threshold)

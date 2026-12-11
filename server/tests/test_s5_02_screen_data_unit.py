@@ -55,7 +55,7 @@ def test_summary_counts_known_sequence(db):
     _event(db, "aa09", "presentation", minutes_ago=60 * 30)  # outside 24 hours
     counts = summary_counts(db, NOW, 24)
     assert counts == {"questions": 6, "answered": 1, "refused": 1, "needs_target": 1, "masked": 3,
-                      "suspicious": 2, "alarms": 1, "errors": 2}
+                      "suspicious": 2, "alarms": 1, "errors": 2, "possible_misses": 0}  # S6-18: new field
     assert summary_counts(db, NOW, 48)["questions"] == 7
 
 

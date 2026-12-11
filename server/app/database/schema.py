@@ -17,6 +17,8 @@ S6-01 (schema 12): the GitHub tables (github_users, github_repos, github_collabo
 repo_map_updates) and the assistant tables (assistant_notifications, assistant_seen); the audit steps 'github_sync',
 'repo_map' and 'assistant'. File text is stored only masked (clean_text); never a raw text column.
 S6-02 (schema 13): 'github' is a valid oauth_states.provider and sync_runs.source.
+S6-18 (schema 14): audit_events.output_cleaned: links + images the response check removed from the answer (only on
+the response_check row; a number, never a text).
 Details: docs/data-model.md
 """
 import sqlite3
@@ -25,7 +27,7 @@ from pathlib import Path
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 13
+SCHEMA_VERSION = 14
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -151,7 +153,10 @@ CREATE TABLE IF NOT EXISTS audit_events (
     alarm             INTEGER NOT NULL DEFAULT 0 CHECK (
                           alarm IN (0, 1) AND (alarm = 0 OR step = 'sanitization')
                       ),
-    duration_ms       REAL NOT NULL CHECK (duration_ms >= 0)
+    duration_ms       REAL NOT NULL CHECK (duration_ms >= 0),
+    output_cleaned    INTEGER NOT NULL DEFAULT 0 CHECK (
+                          output_cleaned >= 0 AND (output_cleaned = 0 OR step = 'response_check')
+                      )
 ) STRICT;
 CREATE INDEX IF NOT EXISTS audit_events_request ON audit_events (request_id);
 

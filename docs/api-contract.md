@@ -39,6 +39,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | `slack_dm` executor (direct message) and the `slack_post` command and executor (post to a channel; `CHANNEL_NOT_ALLOWED`, `NOT_CHANNEL_MEMBER` at approval) (9l) | **S6-17** |
 | `answer` links: a link that appears in a source message sent to the AI stays (as plain text; an allowed markdown link becomes its URL); a new link (also a sub-path, a prefix, an added query or a similar host of a source link) and every image are removed as before; a link of a removed (suspicious) message or of the question is not allowed; a link carrying a placeholder (`PERSON_1` …) or `[REDACTED]` is removed | **S6-13** |
 | Settings, schema 12, GitHub client (no endpoint yet): the GitHub and assistant settings, the GitHub and assistant tables, the audit steps `github_sync`, `repo_map`, `assistant` (9m); nothing a user can see changes | **S6-01** |
+| Detector hardening (9n): more invisible characters removed, tag characters outside a flag emoji always suspicious, encoded parts (base64, hex, URL encoding) decoded once and checked, a rule hit counts only with `score >= RULE_MIN_SCORE`, a threshold per source; `possible_misses` in `GET /api/admin/summary`; schema 14 (`audit_events.output_cleaned`) | **S6-18** |
 | Repository access and Connect GitHub (9m C1, C3, C4): `repo:<name>` targets and the access rule, `GET /api/github/repos`, `/folders`, `GET /api/github/connect`, `/callback`, `github_linked`, `GET /api/admin/repos`, `/add`, `/remove`, the GitHub sync step, the new `no_access` / `needs_target` sentences, reason codes `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, errors `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`; schema 13 | **S6-02** |
 | The detector uses Musa's Sprint 6 model (`detector-s6`) at threshold `0.98`; `GET /api/admin/detector` shows `"threshold": 0.98`; the detector version changes, so every stored verdict is re-scanned by the next sync | **S6-08** |
 
@@ -484,7 +485,9 @@ All errors keep the v5 format `{"error": {"code", "message"}}`. Admin endpoints:
 
 **In effect from:** S5-02.
 
-`GET /api/admin/summary?hours=24` (admin; `hours` 1–168, default 24) → `200 {"questions","answered","refused","needs_target","masked","suspicious","alarms","errors"}`, counted from `audit_events`; counts only.
+`GET /api/admin/summary?hours=24` (admin; `hours` 1–168, default 24) → `200 {"questions","answered","refused","needs_target","masked","suspicious","alarms","errors","possible_misses"}`, counted from `audit_events`; counts only.
+
+`possible_misses` (v7, S6-18): always the **last 7 days** (not `hours`): the `response_check` rows with `output_cleaned > 0` whose request removed no suspicious message (its `sanitization` row has `suspicious_count = 0`). An answer that had to be cleaned although the detector let every message through hints at a hidden instruction the detector missed. A number only; no message or answer text.
 
 ## 9h. Security screen data (v6, S5-02; the detector endpoint S5-13)
 
@@ -732,6 +735,35 @@ The paths and changes for which no suggestion is made and approval refuses.
 `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA` (S6-02, gateway codes, section 11),
 `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED` (S6-02, HTTP errors, section 10), and the codes of C4 (map) and C6.
 
+## 9n. Detector hardening (v7, S6-18)
+
+**In effect from:** S6-18.
+
+- Setting `RULE_MIN_SCORE` (default `0.16`, float 0–1; invalid → the server does not start). A rule hit counts only with
+  `score >= RULE_MIN_SCORE`; a `hidden_tags` hit (tag characters outside a flag emoji) always counts.
+- Settings `THRESHOLD_SLACK`, `THRESHOLD_JIRA`, `THRESHOLD_REPO` (float 0–1; empty → the current threshold; invalid → no start).
+  `injection.check(text, source)` with `source` in `slack` / `jira` / `repo` uses that threshold.
+- `normalize` also removes U+2066–2069, U+FE00–FE0F, U+E0100–E01EF, U+E0000–E007F.
+- Audit (ask events): `output_cleaned` (int, links + images removed from the answer). Admin summary: `possible_misses` (int, last 7 days).
+
+**How the detector decides (S6-18).** `injection.check(text, source)` (and `injection.detect(text)`, the same with the
+default threshold) first normalizes the text: zero-width characters, direction marks and isolates, variation selectors
+and tag characters are removed; a subdivision flag emoji (U+1F3F4, 3–6 tag letters or digits, U+E007F) is kept whole.
+A tag character anywhere else is invisible ASCII smuggling: the message is a rule hit (`hidden_tags`) and suspicious
+whatever the score. Then encoded parts are looked for — URL encoding (at least six `%XX`), hex (at least 32 characters,
+even length) and base64 (at least 24 characters, valid padding) — at most 5 per message and at most 2000 characters of
+each. A part that decodes to valid UTF-8 that is at least 80 % printable goes through the same rules and model, one
+level only (a decoded text is never decoded again); the decoded text is never stored, logged or sent anywhere. The score
+is the highest of the text and its parts.
+
+The decision is `suspicious = hidden_tags OR (rule_hit AND score >= RULE_MIN_SCORE) OR score >= threshold`, where the
+threshold is `THRESHOLD_SLACK` / `THRESHOLD_JIRA` / `THRESHOLD_REPO` for that source, or the detector's `THRESHOLD` when
+the setting is empty. So an innocent message that only looks like an instruction (a key-rotation runbook, an IT
+maintenance notice) is no longer held back on a rule alone: it reaches the AI (inside its S6-12 box) and keeps
+`detector_rule_hit = 1`. `DETECTOR_VERSION` includes `RULE_MIN_SCORE`, the source thresholds and the versions of the
+normalize and encoded-part rules, so a change makes the next sync check every stored verdict again (S6-11). If the model
+does not work the detector is still fail-closed (suspicious, no score).
+
 ## 10. Errors — every error has the same format
 
 ```json
@@ -821,5 +853,8 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
   rule, `github_linked`, Connect GitHub, `GET /api/github/repos` and `/folders`, the admin repository list / add /
   remove, the GitHub sync step, the new `no_access` and `needs_target` sentences, `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`,
   and the four gateway reason codes of section 11.
+  S6-18: detector hardening (9n): `RULE_MIN_SCORE`, `THRESHOLD_SLACK` / `_JIRA` / `_REPO`, `injection.check(text,
+  source)`, more invisible characters, encoded parts, schema 14 (`audit_events.output_cleaned`) and `possible_misses`
+  in the admin summary (9g).
   S6-01: settings, schema 12 and the read-only GitHub client (no endpoint yet; section 9m has the headings that
   S6-02 … S6-08 fill).

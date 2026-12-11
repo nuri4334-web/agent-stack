@@ -10,6 +10,7 @@ from .rules import kind_counts
 COUNT_COLUMNS = frozenset({
     "message_count", "channel_count", "user_count", "membership_count",
     "blocked_count", "masked_count", "suspicious_count",
+    "output_cleaned",  # S6-18: links + images removed from the answer (response_check row only)
 })
 
 # The fields of the admin event list (API contract 9), in the order of the query in list_events.
