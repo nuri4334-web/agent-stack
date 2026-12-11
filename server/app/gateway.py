@@ -61,14 +61,16 @@ class DetectorVerdict:
     rule_hit: bool
 
 
-def _detector_says_suspicious(text: str) -> DetectorVerdict:
-    """The hidden instruction check of the sanitization step (S4-02). injection.detect never raises and is
+def _detector_says_suspicious(text: str, source: str | None = None) -> DetectorVerdict:
+    """The hidden instruction check of the sanitization step (S4-02). injection.check never raises and is
     fail-closed: a message it cannot decide on is suspicious. Read at call time, so a test can replace the detector.
-    S5-13: the score and the rule hit come along, for the detector records (numbers only)."""
-    result = injection.detect(text)
+    S5-13: the score and the rule hit come along, for the detector records (numbers only).
+    S6-18: the message's source chooses the threshold (THRESHOLD_SLACK / THRESHOLD_JIRA)."""
+    result = injection.check(text, source)
     score = result.score if result.score != injection.NO_SCORE else None
     return DetectorVerdict(
-        suspicious=result.suspicious, score=score, rule_hit=injection.matches_rules(normalize(text)),
+        suspicious=result.suspicious, score=score,
+        rule_hit=result.rule_hit or injection.matches_rules(normalize(text)),
     )
 
 
@@ -155,6 +157,7 @@ class RequestContext:
     model_used: str = ""
     input_tokens: int = 0
     output_tokens: int = 0
+    output_cleaned: int = 0  # S6-18: links + images the response check removed (a number only)
     security: SecuritySummary = field(default_factory=SecuritySummary)
     answer_masked_kinds: dict[str, int] = field(default_factory=dict)  # answer's second scan (response_check row only)
     step_durations_ms: dict[str, float] = field(default_factory=dict)
@@ -354,7 +357,10 @@ def sanitization(c: RequestContext) -> None:
             verdict = DetectorVerdict(suspicious=stored.suspicious, score=stored.score, rule_hit=stored.rule_hit)
         else:
             try:
-                verdict = _verdict(SUSPICIOUS_CHECK(message.text))
+                check = SUSPICIOUS_CHECK  # a replaced check (tests) gets only the text
+                answer = (check(message.text, message.source) if check is _detector_says_suspicious
+                          else check(message.text))
+                verdict = _verdict(answer)
             except Exception as error:
                 # A detector that fails is never "not suspicious": nothing can be checked, so nothing is sent.
                 c.reason_code = "SECURITY_CHECK_UNAVAILABLE"
@@ -607,6 +613,7 @@ def response_check(c: RequestContext) -> None:
     )
     c.model_answer = cleaned.text
     c.security.blocked += cleaned.links_removed + cleaned.images_removed
+    c.output_cleaned = cleaned.links_removed + cleaned.images_removed  # S6-18: the audit row's output_cleaned
     c.answer_masked_kinds = dict(cleaned.secrets)
 
 
@@ -647,6 +654,7 @@ def _write_step_event(c: RequestContext, step: str, duration_ms: float) -> None:
         extra["suspicious_count"] = c.security.suspicious
     elif step == "response_check":
         extra["blocked_count"] = c.security.blocked
+        extra["output_cleaned"] = c.output_cleaned
         extra["masked_count"] = sum(c.answer_masked_kinds.values())
         extra["masked_kinds"] = c.answer_masked_kinds
     try:

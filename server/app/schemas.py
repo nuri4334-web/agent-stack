@@ -272,6 +272,7 @@ class SummaryResponse(BaseModel):  # GET /api/admin/summary (S5-02); counts only
     suspicious: int
     alarms: int
     errors: int
+    possible_misses: int  # S6-18: cleaned answers with no removed message, last 7 days
 
 
 class JiraProjectItem(BaseModel):

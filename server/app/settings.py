@@ -74,7 +74,9 @@ def invalid_github_repo_ids(values: Iterable[str]) -> list[str]:
     return result
 
 
-def parse_float_setting(name: str, value: str | None, default: float, minimum: float, maximum: float) -> float:
+def parse_float_setting(
+    name: str, value: str | None, default: float | None, minimum: float, maximum: float,
+) -> float | None:
     """A plain decimal number from minimum to maximum. Empty gives the default; anything else invalid stops the program.
 
     Only digits with an optional dot are accepted (no sign, no exponent, no nan or inf). The error never has the value.
@@ -188,3 +190,17 @@ if ASSISTANT_JIRA_PROJECT and not re.fullmatch(r"[0-9]+", ASSISTANT_JIRA_PROJECT
 def github_configured() -> bool:
     """True only when a GitHub token is set (read at call time, so tests can change the module value)."""
     return bool(GITHUB_TOKEN)
+
+
+# --- Sprint 6 (S6-18): detector hardening ---
+# A rule hit counts only with a model score of at least RULE_MIN_SCORE (0-1). Each source may have its own model
+# threshold (0-1; empty: the detector's THRESHOLD). An invalid value stops the server at start. The detector gets the
+# values here (filter files never read the settings); they are part of its DETECTOR_VERSION.
+RULE_MIN_SCORE = parse_float_setting("RULE_MIN_SCORE", os.getenv("RULE_MIN_SCORE"), 0.16, 0.0, 1.0)
+THRESHOLD_SLACK = parse_float_setting("THRESHOLD_SLACK", os.getenv("THRESHOLD_SLACK"), None, 0.0, 1.0)
+THRESHOLD_JIRA = parse_float_setting("THRESHOLD_JIRA", os.getenv("THRESHOLD_JIRA"), None, 0.0, 1.0)
+THRESHOLD_REPO = parse_float_setting("THRESHOLD_REPO", os.getenv("THRESHOLD_REPO"), None, 0.0, 1.0)
+
+from .filters import injection as _injection  # noqa: E402
+
+_injection.configure(RULE_MIN_SCORE, {"slack": THRESHOLD_SLACK, "jira": THRESHOLD_JIRA, "repo": THRESHOLD_REPO})

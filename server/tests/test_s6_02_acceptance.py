@@ -314,7 +314,8 @@ def plain_client():
 
 # The tables and their column counts at schema 12: schema 13 adds no table and no column.
 SCHEMA_12_COLUMNS = {
-    "actions": 14, "ai_calls": 9, "assistant_notifications": 7, "assistant_seen": 3, "audit_events": 18,
+    # S6-18 (schema 14) adds audit_events.output_cleaned: 18 -> 19.
+    "actions": 14, "ai_calls": 9, "assistant_notifications": 7, "assistant_seen": 3, "audit_events": 19,
     "channel_memberships": 3, "channels": 4, "detector_measurements": 8, "detector_scores": 8,
     "github_collaborators": 3, "github_files": 9, "github_repos": 9, "github_users": 2, "invitations": 7,
     "jira_items": 13, "jira_project_access": 3, "jira_projects": 4, "jira_users": 3, "linked_accounts": 6,
@@ -324,8 +325,8 @@ SCHEMA_12_COLUMNS = {
 
 
 def test_schema_version_is_13_and_the_database_carries_it():
-    assert SCHEMA_VERSION == 13
-    assert rows("PRAGMA user_version") == [(13,)]
+    assert SCHEMA_VERSION == 14  # S6-18 made it 14 (01-ORTAK-KURALLAR §3)
+    assert rows("PRAGMA user_version") == [(14,)]
 
 
 def test_schema_adds_no_table_and_no_column():

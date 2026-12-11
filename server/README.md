@@ -473,6 +473,11 @@ Other settings (all in `.env.example`; an invalid value stops the server at star
 `REPO_MAP_DAILY_UPDATES`, `ASSISTANT_DAILY_SUGGESTIONS`, `ASSISTANT_SUGGESTION_TTL_HOURS`, `ASSISTANT_GRAY_MIN`,
 `ASSISTANT_JIRA_PROJECT`.
 
+Detector settings (S6-18, also in `.env.example`; an invalid value stops the server at start): `RULE_MIN_SCORE` (default
+`0.16`: an explicit rule makes a message suspicious only with a model score of at least this), `THRESHOLD_SLACK`,
+`THRESHOLD_JIRA`, `THRESHOLD_REPO` (empty: the detector's threshold). Changing one changes `DETECTOR_VERSION`, so the
+next sync checks the stored messages again.
+
 The client is `server/app/github_connector/client.py` (`HttpxGitHubClient`); tests use `tests/fake_github.py` and never
 reach the real GitHub. The token is sent only in the `Authorization` header; error answers are never read.
 
