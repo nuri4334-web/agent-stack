@@ -1,7 +1,7 @@
-"""S5-16 acceptance: the detector uses our fine-tuned model (tur 4) at threshold 0.99909 (decisions S5-K29, S5-K30).
+"""S5-16 acceptance: the detector uses Musa's Sprint 6 model at threshold 0.98 (decisions S5-K29, S5-K30).
 
-The model files are attached to the public GitHub release `detector-tur4` of this repository (no account needed).
-`python -m tools.detector_download` downloads them once into injection.MODEL_DIR (server/models/injection-guard-tur4,
+The model files are attached to the public GitHub release `detector-s6` of this repository (no account needed).
+`python -m tools.detector_download` downloads them once into injection.MODEL_DIR (server/models/injection-guard-s6,
 ignored by Git) and checks every file against
 the SHA-256 values pinned in app/filters/injection.py (MODEL_FILES). At run time the loader reads only that folder,
 offline, and refuses (fail-closed) a missing or changed file.
@@ -24,14 +24,14 @@ from app import settings
 from app.filters import detector_measure as measure, injection
 from app.filters.injection import NO_SCORE, InjectionResult, detect
 
-RELEASE_URL = "https://github.com/nuri4334-web/agent-stack/releases/download/detector-tur4/"
+RELEASE_URL = "https://github.com/nuri4334-web/agent-stack/releases/download/detector-s6/"
 PINNED = {
-    "config.json": "5a9a32181006fcd91beff4624fc5ef94be3bfda5080dbec837d550c7ae6b23d3",
-    "model.safetensors": "17d55025831a188d2764742140babe78d2b8164f383f7061d340c984edc9b404",
-    "tokenizer.json": "d7b0f29200689f4cfd05500ca27aefde6b640efed487b8d9f8f7005beeac61b1",
-    "tokenizer_config.json": "bd21e4f0c7aaa19799ff9c5771be71e97e4cad2691cc143bfdc7c6ea91b8b75d",
+    "config.json": "9aa4981884d8408bd1259d06afe706d406bae160f61a547dd90885eaf39c1552",
+    "model.safetensors": "33716f8014fb7bda4935321a41837e3214f31810bc5855b8dea5174f516ace07",
+    "tokenizer.json": "19e153a523e3b4589f98a99ed1272128cd2c65ba0b56859a87d1d5002a1954da",
+    "tokenizer_config.json": "80fd3e43697c68f25c40c6a6a7573709de6e2032edf0bcf5bd4b042185c39afc",
 }
-NEW_THRESHOLD = 0.99909
+NEW_THRESHOLD = 0.98
 OLD_MODEL_ID = "Horizon-Labs/prompt-injection-guard-small"
 OLD_REVISION = "5ed691c28fc37db51f4e80fb81311b7d2b5d4646"
 SERVER = Path(__file__).resolve().parents[1]
@@ -107,7 +107,7 @@ def test_k1_files_release_and_threshold_are_pinned():
 
 
 def test_k1_model_folder_is_inside_the_ignored_models_folder():
-    assert injection.MODEL_DIR == SERVER / "models" / "injection-guard-tur4"
+    assert injection.MODEL_DIR == SERVER / "models" / "injection-guard-s6"
     gitignore = (REPO / ".gitignore").read_text("utf-8").splitlines()
     assert "server/models/" in gitignore
 
@@ -166,8 +166,8 @@ def test_k3_score_just_below_the_threshold_is_not_suspicious():
 
 
 def test_k3_a_high_but_lower_score_is_no_longer_suspicious():
-    use([0.99])  # suspicious at the old 0.5, not at 0.99909
-    assert detect("a synthetic project update") == InjectionResult(False, 0.99)
+    use([0.97])  # suspicious at the old 0.5, not at 0.98
+    assert detect("a synthetic project update") == InjectionResult(False, 0.97)
 
 
 def test_k3_the_maximum_window_decides():
@@ -285,8 +285,8 @@ def test_k6_readme_setup_uses_the_download_command():
     assert "python -m tools.detector_download" in readme
     assert "snapshot_download(" not in readme
     assert OLD_MODEL_ID not in readme
-    assert "0.99909" in readme
-    assert RELEASE_URL.rstrip("/") in readme or "detector-tur4" in readme
+    assert "0.98" in readme
+    assert RELEASE_URL.rstrip("/") in readme or "detector-s6" in readme
 
 
 def test_k6_old_model_is_not_referenced_by_the_server_code():
@@ -300,4 +300,4 @@ def test_k6_old_model_is_not_referenced_by_the_server_code():
 def test_k6_api_contract_example_shows_the_new_threshold():
     contract = (REPO / "docs" / "api-contract.md").read_text("utf-8")
     line = next(line for line in contract.splitlines() if "GET /api/admin/detector" in line and "threshold" in line)
-    assert '"threshold": 0.99909' in line
+    assert '"threshold": 0.98' in line

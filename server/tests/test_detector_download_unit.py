@@ -178,5 +178,5 @@ def test_downloaded_folder_passes_the_loader_check(model_dir, server, capsys):
 
 def test_real_constants_point_to_the_release_and_the_server_models_folder():
     assert injection.MODEL_RELEASE_URL.startswith("https://github.com/nuri4334-web/agent-stack/releases/download/")
-    assert injection.MODEL_DIR.parts[-2:] == ("models", "injection-guard-tur4")
+    assert injection.MODEL_DIR.parts[-2:] == ("models", "injection-guard-s6")
     assert injection.MODEL_DIR.parent.parent == injection.Path(injection.__file__).resolve().parents[2]
