@@ -14,6 +14,8 @@ GATEWAY_REASON_CODES = frozenset({
     "NO_SLACK_DATA", "NO_MESSAGES", "SECURITY_CHECK_UNAVAILABLE", "PROVIDER_ERROR", "TIMEOUT",
     # v6 (S5-01): the Jira side and the question without a target. Only PROJECT_NOT_ALLOWED is produced in S5-01.
     "NO_TARGET", "NO_JIRA_ACCOUNT", "PROJECT_NOT_ALLOWED", "NOT_PROJECT_MEMBER", "NO_JIRA_DATA",
+    # v7 (S6-02): the GitHub side.
+    "NO_GITHUB_ACCOUNT", "REPO_NOT_ALLOWED", "NOT_REPO_COLLABORATOR", "NO_GITHUB_DATA",
 })
 
 # Only these steps handle messages; the count of every other step is 0.

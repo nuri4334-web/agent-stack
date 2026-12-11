@@ -16,6 +16,7 @@ detector_rule_hit, detector_version); numbers only, never a text.
 S6-01 (schema 12): the GitHub tables (github_users, github_repos, github_collaborators, github_files, repo_map,
 repo_map_updates) and the assistant tables (assistant_notifications, assistant_seen); the audit steps 'github_sync',
 'repo_map' and 'assistant'. File text is stored only masked (clean_text); never a raw text column.
+S6-02 (schema 13): 'github' is a valid oauth_states.provider and sync_runs.source.
 Details: docs/data-model.md
 """
 import sqlite3
@@ -24,7 +25,7 @@ from pathlib import Path
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 12
+SCHEMA_VERSION = 13
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -214,7 +215,7 @@ CREATE INDEX IF NOT EXISTS invitations_person ON invitations (person_id);
 CREATE TABLE IF NOT EXISTS oauth_states (
     id          INTEGER PRIMARY KEY,
     person_id   INTEGER NOT NULL REFERENCES people (id),
-    provider    TEXT NOT NULL CHECK (provider IN ('slack', 'jira')),
+    provider    TEXT NOT NULL CHECK (provider IN ('slack', 'jira', 'github')),
     state_hash  TEXT NOT NULL UNIQUE,
     created_at  TEXT NOT NULL,
     expires_at  TEXT NOT NULL,
@@ -264,7 +265,7 @@ CREATE INDEX IF NOT EXISTS jira_items_project_sent_at ON jira_items (project_id,
 
 CREATE TABLE IF NOT EXISTS sync_runs (
     id            INTEGER PRIMARY KEY,
-    source        TEXT NOT NULL CHECK (source IN ('slack', 'jira')),
+    source        TEXT NOT NULL CHECK (source IN ('slack', 'jira', 'github')),
     trigger       TEXT NOT NULL CHECK (trigger IN ('auto', 'admin', 'command')),
     started_at    TEXT NOT NULL,
     finished_at   TEXT,

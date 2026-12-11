@@ -20,6 +20,7 @@ from .actions.commands import Command, parse_command
 from .audit.event_limit import UnauthenticatedEventLimiter, unauthenticated_event_limiter
 from .audit.log import AuditWriteError, write_ai_call, write_event
 from .audit.rules import add_counts, gateway_event, screen_masked
+from .data_selection.github import decide_github_access, repo_names_in_question
 from .data_selection.jira import decide_jira_access, jira_people_names, jira_targets_in_question, select_jira_items
 from .data_selection.rules import (
     MESSAGE_LIMIT, channel_words_in_question, channels_in_question, decide_access, named_channel_id,
@@ -83,9 +84,10 @@ def _verdict(answer: "bool | DetectorVerdict") -> DetectorVerdict:
 # The hidden instruction check of the sanitization step; it gets the message text as stored in the database.
 SUSPICIOUS_CHECK: Callable[[str], "bool | DetectorVerdict"] = _detector_says_suspicious
 
-NO_ACCESS_ANSWER = "There is no channel or project you can ask about with this name."
+NO_ACCESS_ANSWER = "There is no channel, project or repository you can ask about with this name."
 NO_MESSAGES_ANSWER = "No messages were found for this question."
-NEEDS_TARGET_ANSWER = "Which channel or project? Pick one with # or @."  # S5-04 produces this status; S5-01 only wires it
+NEEDS_TARGET_ANSWER = "Which channel, project or repository? Pick one with #, @ or repo:."  # S5-04 produces this status
+NO_FILES_ANSWER = "No files were found for this question."  # S6-02: a repo-only question (files come with S6-04)
 
 DEFAULT_SYSTEM_INSTRUCTION = (
     "You are a secure assistant that summarizes internal Slack messages. "
@@ -133,6 +135,8 @@ class RequestContext:
     readable_channel_ids: tuple[str, ...] | None = None  # None: no authorization decision, so nothing is read
     # Jira project ids (not keys) of the authorization decision; None: no decision, so no Jira item is read.
     readable_jira_project_ids: tuple[str, ...] | None = None
+    # S6-02: GitHub repository ids of the authorization decision; None: no decision, so no file is read.
+    readable_repo_ids: tuple[str, ...] | None = None
     # Message texts, placeholders and (after presentation) real values: never in repr (S3-12).
     selected_messages: list[SourceMessage] = field(default_factory=list, repr=False)  # masked by the sanitization step
     sources: list[SourceMessage] = field(default_factory=list, repr=False)  # the messages really sent to the AI
@@ -181,9 +185,11 @@ def _names_a_slack_channel(c: RequestContext) -> bool:
     )
 
 
-def _jira_only_question(c: RequestContext) -> bool:
-    """The question names only Jira projects ("@KEY") and no Slack channel: the Slack rules do not run at all (S5-01)."""
-    return bool(jira_targets_in_question(c.question)) and not _names_a_slack_channel(c)
+def _no_slack_target_question(c: RequestContext) -> bool:
+    """The question names a Jira project ("@KEY") or a repository ("repo:") and no Slack channel: the Slack rules do
+    not run at all (S5-01, S6-02)."""
+    named = bool(jira_targets_in_question(c.question)) or bool(repo_names_in_question(c.question))
+    return named and not _names_a_slack_channel(c)
 
 
 # --- 2. Authorization (S2-05): only allowed channels the person's Slack account is a member of; the role plays no part.
@@ -192,7 +198,7 @@ def _jira_only_question(c: RequestContext) -> bool:
 # looked at), then the Jira decision; the first refusal gives the reason.
 # If not authorized: c.status = "no_access", c.reason_code = the code, c.stopped = True -> the AI is never called.
 def authorization(c: RequestContext) -> None:
-    if _jira_only_question(c):
+    if _no_slack_target_question(c):
         c.readable_channel_ids = ()  # a decision: no Slack channel is read for this question
     else:
         _slack_authorization(c)
@@ -206,6 +212,14 @@ def authorization(c: RequestContext) -> None:
         c.stopped = True
         return
     c.readable_jira_project_ids = jira_decision.channel_ids  # Jira project ids, see decide_jira_access
+    github_account_id = c.person.github_account_id if c.person else None
+    github_decision = decide_github_access(c.connection, c.question, github_account_id)
+    if github_decision.reason_code:
+        c.status = "no_access"
+        c.reason_code = github_decision.reason_code
+        c.stopped = True
+        return
+    c.readable_repo_ids = github_decision.channel_ids  # GitHub repository ids, see decide_github_access
 
 
 def _slack_authorization(c: RequestContext) -> None:
@@ -231,13 +245,21 @@ def data_selection(c: RequestContext) -> None:
         c.status = "no_access"
         c.stopped = True
         return
-    if not _names_a_slack_channel(c) and not jira_targets_in_question(c.question):
-        # S5-04: no "#channel", no "name kanalı", no "@KEY": the question is not answered from "all channels" any more.
+    no_slack = not _names_a_slack_channel(c)
+    has_jira = bool(jira_targets_in_question(c.question))
+    has_repo = bool(repo_names_in_question(c.question))
+    if no_slack and not has_jira and not has_repo:
+        # S5-04: no "#channel", no "name kanalı", no "@KEY", no "repo:": the question is not answered from "all channels".
         c.status = "needs_target"
         c.reason_code = "NO_TARGET"
         c.stopped = True
         return
-    if _jira_only_question(c):
+    if no_slack and not has_jira:
+        # S6-02: only repositories are named. Placeholder until S6-04 selects files: no AI call, status ok.
+        c.reason_code = "NO_GITHUB_DATA"
+        c.stopped = True
+        return
+    if no_slack:
         _select_jira(c, [])
         return
     selection = select_messages(
@@ -716,6 +738,8 @@ def handle_question(
         answer = NO_ACCESS_ANSWER
     elif c.status == "needs_target":
         answer = NEEDS_TARGET_ANSWER
+    elif c.reason_code == "NO_GITHUB_DATA":
+        answer = NO_FILES_ANSWER
     elif not c.selected_messages:
         answer = NO_MESSAGES_ANSWER
     else:
