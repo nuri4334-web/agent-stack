@@ -13,6 +13,9 @@ TABLES = {
     "invitations", "oauth_states", "jira_projects", "jira_users", "jira_project_access", "jira_items",
     "sync_runs", "detector_scores", "detector_measurements",
     "actions",  # schema 10 (S6-15)
+    # schema 12 (S6-01)
+    "github_users", "github_repos", "github_collaborators", "github_files", "repo_map", "repo_map_updates",
+    "assistant_notifications", "assistant_seen",
 }
 TOKEN_HASH = "ab" * 32
 TIME = "2026-10-22T14:05:00+03:00"

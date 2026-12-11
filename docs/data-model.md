@@ -4,7 +4,7 @@ The server's SQLite tables. Sprint 1 · S1-03; accounts and sessions: Sprint 2 �
 
 - The database is opened with Python's own `sqlite3` module; there is no extra package, ORM or migration tool.
 - The file location is the `DATABASE_PATH` setting in `.env` (a relative path is resolved from the repo root). Tests use an in-memory (`:memory:`) database or a seeded database in a temporary folder; they never touch the real file.
-- The schema version is kept in `PRAGMA user_version`; the current version is **11** (S6-11: the detector verdict columns of `messages` and `jira_items`; version 10, S6-15: the `actions` table and the audit step `action`; S6-16: `jira_items.assignee_id`; version 9, S5-01: the Sprint 5 tables `invitations`, `oauth_states`, `jira_projects`, `jira_users`, `jira_project_access`, `jira_items`, `sync_runs`, `detector_scores`, `detector_measurements`, and the columns `source` and `author_name` of `suspicious_messages`; version 8, S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
+- The schema version is kept in `PRAGMA user_version`; the current version is **12** (S6-01: the GitHub tables `github_users`, `github_repos`, `github_collaborators`, `github_files`, `repo_map`, `repo_map_updates`, the assistant tables `assistant_notifications`, `assistant_seen` and the audit steps `github_sync`, `repo_map`, `assistant`; version 11, S6-11: the detector verdict columns of `messages` and `jira_items`; version 10, S6-15: the `actions` table and the audit step `action`; S6-16: `jira_items.assignee_id`; version 9, S5-01: the Sprint 5 tables `invitations`, `oauth_states`, `jira_projects`, `jira_users`, `jira_project_access`, `jira_items`, `sync_runs`, `detector_scores`, `detector_measurements`, and the columns `source` and `author_name` of `suspicious_messages`; version 8, S4-02: the `suspicious_messages` table; version 7, S3-14: the `masked_texts` table; version 6, S3-08: `audit_events.masked_kinds` and `audit_events.alarm`; version 5, S3-05: `messages.secret_counts`; version 4, S2-02: accounts in `people`, the `sessions` table, `login`/`logout` steps; version 3, MIG-B: channel status `blocked`, no name rule in the table). If the database version is higher than the code's, the tables are not created and an error is raised. If it is lower (and not 0), an error is raised too: delete the database file and load the seed again (no migration code).
 - All tables are `STRICT` (a value of the wrong type is rejected; at least SQLite 3.38.0 is needed: 3.37 for `STRICT`, 3.38 for the built-in JSON functions of the `secret_counts` check).
 - Time fields are ISO 8601 text (e.g. `2026-10-22T14:05:00+03:00`). The database does not fill in the time itself; the writing code always gives the time.
 - There is no cascading delete (`ON DELETE CASCADE`).
@@ -126,7 +126,7 @@ Decisions of the gateway steps and of Slack sync runs. There is no message text,
 | `created_at` | Time of the event. |
 | `request_id` | The request id (lower case hex characters, at most 64); for Slack sync it is the id of that run. |
 | `person_id` | The person who made the request (`people.id`); empty (NULL) if identity could not be found or for Slack sync. |
-| `step` | One of the 7 gateway steps (`identity` … `presentation`), `slack_sync`, `login`, `logout` or (schema 10, S6-15) `action`. |
+| `step` | One of the 7 gateway steps (`identity` … `presentation`), `slack_sync`, `login`, `logout`, (schema 10, S6-15) `action` or (schema 12, S6-01) `github_sync`, `repo_map`, `assistant`. |
 | `decision` | `passed` / `stopped` for a gateway step, `login` and `logout`; `ok` / `error` for Slack sync; `ok` / `stopped` / `error` for `action` (S6-15). |
 | `reason_code` | Fixed code of the decision (only upper case letters, digits and `_`, at most 40 characters; e.g. `NOT_CHANNEL_MEMBER`); can be empty. |
 | `channel_id` | The channel the event is about (`channels.slack_id`); e.g. a channel that could not be fetched; can be empty. |
@@ -364,6 +364,26 @@ stored.
 
 Index `actions_approver_status` on (`approver_id`, `status`). Every approve / cancel writes one `audit_events` row with
 `step = action`, `request_id` = the action id, a decision and a reason code; never a title, text or payload.
+
+## 22. GitHub tables (schema 12, S6-01; written by S6-02 and later cards)
+
+Only the tables exist in S6-01; no code writes them yet. All are `STRICT`. Ids are non-empty digits (GitHub repository and user ids; an empty id is refused);
+a repository is decided only by its **id**, never by `full_name` or `name`. File text is stored only as `clean_text`
+(secrets already `[REDACTED]`); there is no raw text column.
+
+| Table | Fields |
+|---|---|
+| `github_users` | `github_id` (primary key, non-empty digits), `login`. |
+| `github_repos` | `repo_id` (primary key, non-empty digits), `full_name` (display only), `name` (lower case, after the `/`), `status` (`allowed` / `excluded` / `blocked`), `default_branch`, `head_sha`, `map_status` (`none` / `building` / `ready` / `error`, default `none`), `map_updated_at`, `added_by` (`people.id`). |
+| `github_collaborators` | `repo_id`, `github_id`, `permission` (`read` / `triage` / `write` / `maintain` / `admin`); primary key (`repo_id`, `github_id`). |
+| `github_files` | `repo_id`, `path`, `blob_sha`, `size`, `skipped` (`secret_file` / `binary` / `too_large` or NULL), `clean_text` (NULL when skipped), `secret_counts` (JSON text, default `{}`), `is_suspicious` (0, 1 or NULL), `last_author_id`; primary key (`repo_id`, `path`). |
+| `repo_map` | `repo_id`, `path` (`''` = overview line, `dir/` = folder, else a file), `line` (1-300 characters), `edited_by` (`people.id`; not NULL = written by the admin), `file_changed` (0/1), `updated_at`; primary key (`repo_id`, `path`). |
+| `repo_map_updates` | `id`, `repo_id`, `created_at`, `trigger` (`added` / `auto` / `rebuild`), `files_new`, `files_changed`, `files_deleted`, `result` (`ok` / `error` / `limit`), `ai_calls`. |
+| `assistant_notifications` | `id`, `person_id`, `kind` (`task_assigned` / `mentioned`), `source` (`slack` / `jira`), `ref`, `created_at`, `dismissed` (0/1); unique (`person_id`, `kind`, `ref`). |
+| `assistant_seen` | `ref`, `person_id`, `created_at`; primary key (`ref`, `person_id`): a suggestion for a trigger message is made once per person. |
+
+`linked_accounts.source` already allows `github`. The `audit_events.step` check also allows `github_sync`, `repo_map` and
+`assistant` (the old values are kept).
 
 ## Accounts (S2-02)
 

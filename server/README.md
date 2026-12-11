@@ -11,6 +11,7 @@ Python (FastAPI) server. All logic is here; the frontend has no keys.
 | `schemas.py` | The API contract in code: request and response formats. | Nuri |
 | `settings.py` | Reads settings from the `.env` file. | Nuri |
 | `slack_connector/` | Fetching channels, users, memberships and messages from Slack. | Nuri |
+| `github_connector/` | GitHub: the read-only client (S6-01); sync, map and the pull request executor come with later cards. | Nuri |
 | `ai/` | AI connection: Gemini and fake provider. | Boran |
 | `filters/` | Secret and name masking, hidden instruction detection. | Musa |
 | `audit/` | The decision and duration of every step; contains no message text. | Nuri |
@@ -408,6 +409,34 @@ How it works:
 ```powershell
 .venv/Scripts/python -m app.accounts link-jira --username ali --account-id <atlassian-account-id>
 ```
+
+## GitHub setup (S6-01)
+
+Agent Stack reads GitHub with a fine-grained token of a dedicated machine account. Nothing is written to GitHub in S6-01
+(the client has read methods only). Empty `GITHUB_TOKEN` = GitHub is off: no repository is ever readable. Three steps
+outside the code, done by the team lead before the GitHub cards:
+
+1. **Organization and demo repositories.** Create a free GitHub organization (for example `acme-shop-demo`) with three
+   **private** repositories (`acme-payments`, `acme-infra`, `acme-hr-tools`) and put the demo files in them.
+2. **Machine account.** Create a new free GitHub account for the bot (its own e-mail address), for example
+   `agentstack-bot`. Make it a member of the organization and add it to `acme-payments` and `acme-infra` with
+   **Write** permission.
+3. **Token.** Signed in as the bot: **Settings -> Developer settings -> Fine-grained tokens -> Generate new token.**
+   Resource owner = the organization; Repository access = **Only select repositories** (the two repositories above);
+   Permissions: **Contents: Read and write**, **Pull requests: Read and write**, **Metadata: Read** (added
+   automatically; it is enough to list collaborators and read one person's permission). Do **not** give the
+   Administration permission. The token must live longer than the showcase (at least 30 days). If the organization
+   asks for approval of fine-grained tokens, approve it in the organization settings. Put the token in `.env` only:
+   `GITHUB_TOKEN=...` and `GITHUB_ORG=<organization name>`.
+
+Other settings (all in `.env.example`; an invalid value stops the server at start and the message never shows the value):
+`BLOCKED_GITHUB_REPOS` (repository **ids**, digits only; always wins), `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`,
+`GITHUB_REDIRECT_URI`, `REPO_FILE_MAX_BYTES`, `REPO_QUESTION_MAX_FILES`, `REPO_QUESTION_MAX_LINES`,
+`REPO_MAP_DAILY_UPDATES`, `ASSISTANT_DAILY_SUGGESTIONS`, `ASSISTANT_SUGGESTION_TTL_HOURS`, `ASSISTANT_GRAY_MIN`,
+`ASSISTANT_JIRA_PROJECT`.
+
+The client is `server/app/github_connector/client.py` (`HttpxGitHubClient`); tests use `tests/fake_github.py` and never
+reach the real GitHub. The token is sent only in the `Authorization` header; error answers are never read.
 
 ## Sign-in and local development
 

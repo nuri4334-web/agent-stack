@@ -13,6 +13,9 @@ payload (the text that will be sent) is kept only while the decision is open. Au
 S6-16 adds jira_items.assignee_id (who an issue is assigned to; NULL for comments and unknown people).
 S6-11 (schema 11): messages and jira_items keep the detector's verdict of sync time (is_suspicious, detector_score,
 detector_rule_hit, detector_version); numbers only, never a text.
+S6-01 (schema 12): the GitHub tables (github_users, github_repos, github_collaborators, github_files, repo_map,
+repo_map_updates) and the assistant tables (assistant_notifications, assistant_seen); the audit steps 'github_sync',
+'repo_map' and 'assistant'. File text is stored only masked (clean_text); never a raw text column.
 Details: docs/data-model.md
 """
 import sqlite3
@@ -21,7 +24,7 @@ from pathlib import Path
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 11
+SCHEMA_VERSION = 12
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -125,7 +128,8 @@ CREATE TABLE IF NOT EXISTS audit_events (
     step              TEXT NOT NULL CHECK (step IN (
                           'identity', 'authorization', 'data_selection', 'sanitization',
                           'ask_ai', 'response_check', 'presentation',
-                          'slack_sync', 'login', 'logout', 'action')),
+                          'slack_sync', 'login', 'logout', 'action',
+                          'github_sync', 'repo_map', 'assistant')),
     decision          TEXT NOT NULL CHECK (decision IN ('passed', 'stopped', 'ok', 'error')),
     reason_code       TEXT CHECK (
                           reason_code IS NULL OR (
@@ -312,7 +316,83 @@ CREATE TABLE IF NOT EXISTS actions (
                                                       AND error_code NOT GLOB '*[^A-Z0-9_]*'))
 ) STRICT;
 CREATE INDEX IF NOT EXISTS actions_approver_status ON actions (approver_id, status);
+
+CREATE TABLE IF NOT EXISTS github_users (
+    github_id  TEXT PRIMARY KEY CHECK (github_id <> '' AND github_id NOT GLOB '*[^0-9]*'),
+    login      TEXT NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS github_repos (
+    repo_id         TEXT PRIMARY KEY CHECK (repo_id <> '' AND repo_id NOT GLOB '*[^0-9]*'),
+    full_name       TEXT NOT NULL,
+    name            TEXT NOT NULL,
+    status          TEXT NOT NULL CHECK (status IN ('allowed', 'excluded', 'blocked')),
+    default_branch  TEXT,
+    head_sha        TEXT,
+    map_status      TEXT NOT NULL DEFAULT 'none' CHECK (map_status IN ('none', 'building', 'ready', 'error')),
+    map_updated_at  TEXT,
+    added_by        INTEGER REFERENCES people (id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS github_collaborators (
+    repo_id     TEXT NOT NULL REFERENCES github_repos (repo_id),
+    github_id   TEXT NOT NULL REFERENCES github_users (github_id),
+    permission  TEXT NOT NULL CHECK (permission IN ('read', 'triage', 'write', 'maintain', 'admin')),
+    PRIMARY KEY (repo_id, github_id)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS github_files (
+    repo_id         TEXT NOT NULL REFERENCES github_repos (repo_id),
+    path            TEXT NOT NULL,
+    blob_sha        TEXT NOT NULL,
+    size            INTEGER NOT NULL,
+    skipped         TEXT CHECK (skipped IS NULL OR skipped IN ('secret_file', 'binary', 'too_large')),
+    clean_text      TEXT,
+    secret_counts   TEXT NOT NULL DEFAULT '{}',
+    is_suspicious   INTEGER CHECK (is_suspicious IS NULL OR is_suspicious IN (0, 1)),
+    last_author_id  TEXT,
+    PRIMARY KEY (repo_id, path)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS repo_map (
+    repo_id         TEXT NOT NULL REFERENCES github_repos (repo_id),
+    path            TEXT NOT NULL,
+    line            TEXT NOT NULL CHECK (length(line) BETWEEN 1 AND 300),
+    edited_by       INTEGER REFERENCES people (id),
+    file_changed    INTEGER NOT NULL DEFAULT 0 CHECK (file_changed IN (0, 1)),
+    updated_at      TEXT NOT NULL,
+    PRIMARY KEY (repo_id, path)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS repo_map_updates (
+    id          INTEGER PRIMARY KEY,
+    repo_id     TEXT NOT NULL REFERENCES github_repos (repo_id),
+    created_at  TEXT NOT NULL,
+    trigger     TEXT NOT NULL CHECK (trigger IN ('added', 'auto', 'rebuild')),
+    files_new   INTEGER NOT NULL, files_changed INTEGER NOT NULL, files_deleted INTEGER NOT NULL,
+    result      TEXT NOT NULL CHECK (result IN ('ok', 'error', 'limit')),
+    ai_calls    INTEGER NOT NULL
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS assistant_notifications (
+    id          INTEGER PRIMARY KEY,
+    person_id   INTEGER NOT NULL REFERENCES people (id),
+    kind        TEXT NOT NULL CHECK (kind IN ('task_assigned', 'mentioned')),
+    source      TEXT NOT NULL CHECK (source IN ('slack', 'jira')),
+    ref         TEXT NOT NULL,
+    created_at  TEXT NOT NULL,
+    dismissed   INTEGER NOT NULL DEFAULT 0 CHECK (dismissed IN (0, 1)),
+    UNIQUE (person_id, kind, ref)
+) STRICT;
+
+CREATE TABLE IF NOT EXISTS assistant_seen (
+    ref         TEXT NOT NULL,
+    person_id   INTEGER NOT NULL REFERENCES people (id),
+    created_at  TEXT NOT NULL,
+    PRIMARY KEY (ref, person_id)
+) STRICT;
 """
+
 
 
 def connect(path: str | Path = settings.DATABASE_PATH) -> sqlite3.Connection:
