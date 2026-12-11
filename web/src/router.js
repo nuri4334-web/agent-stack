@@ -15,9 +15,9 @@ export const SECURITY_SECTIONS = [
   'masked',
   'detector',
   'channels',
+  'repositories',
   'people',
   'sync',
-  'repositories',
 ];
 
 function safeDecode(segment) {
