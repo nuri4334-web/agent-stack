@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState } from 'react';
 import {
   activateAdminPerson,
+  addAdminRepo,
   createAdminInvite,
   deactivateAdminPerson,
   getAdminAiCalls,
@@ -9,10 +10,12 @@ import {
   getAdminFlagged,
   getAdminMaskedTexts,
   getAdminPeople,
+  getAdminRepos,
   getAdminRequestDetail,
   getAdminSessions,
   getAdminSources,
   getAdminSummary,
+  removeAdminRepo,
   triggerAdminSync,
 } from '../api';
 import {
@@ -22,6 +25,7 @@ import {
   FlaggedTab,
   OverviewTab,
   PeopleTab,
+  ReposTab,
   RequestDetail,
   ResourceState,
   StoppedRequestsTab,
@@ -406,6 +410,8 @@ export function Security({
   const [reloadKey, setReloadKey] = useState(0);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncError, setSyncError] = useState(null);
+  const [busyRepoId, setBusyRepoId] = useState(null);
+  const [repoActionError, setRepoActionError] = useState(null);
 
   const [eventsState, setEventsState] = useState({
     key: null,
@@ -516,6 +522,7 @@ export function Security({
   const summary = useAdminResource(() => getAdminSummary(24), resourceOptions);
   const aiCalls = useAdminResource(() => getAdminAiCalls(100), resourceOptions);
   const sources = useAdminResource(getAdminSources, resourceOptions);
+  const repos = useAdminResource(getAdminRepos, resourceOptions);
   const people = useAdminResource(getAdminPeople, resourceOptions);
   const sessions = useAdminResource(getAdminSessions, resourceOptions);
   const detector = useAdminResource(getAdminDetector, resourceOptions);
@@ -591,6 +598,28 @@ export function Security({
       });
     } finally {
       setSyncBusy(false);
+    }
+  };
+
+  // Add / Remove of a repository (S6-02): one at a time, then the list is loaded again.
+  const handleRepoAction = async (action, repoId) => {
+    if (busyRepoId !== null) return;
+    setBusyRepoId(repoId);
+    setRepoActionError(null);
+    try {
+      await action(repoId);
+      setReloadKey((n) => n + 1);
+    } catch (err) {
+      if (err?.status === 401) {
+        onSessionLost?.();
+        return;
+      }
+      setRepoActionError({
+        code: err?.code || 'SERVER_ERROR',
+        message: err?.message || 'Could not change this repository.',
+      });
+    } finally {
+      setBusyRepoId(null);
     }
   };
 
@@ -752,6 +781,16 @@ export function Security({
           )}
 
           {activeTab === 'channels' && <ChannelsTab sources={sources} />}
+
+          {activeTab === 'repositories' && (
+            <ReposTab
+              repos={repos}
+              onAdd={(repoId) => handleRepoAction(addAdminRepo, repoId)}
+              onRemove={(repoId) => handleRepoAction(removeAdminRepo, repoId)}
+              busyRepoId={busyRepoId}
+              actionError={repoActionError}
+            />
+          )}
 
           {activeTab === 'people' && (
             <PeopleTab

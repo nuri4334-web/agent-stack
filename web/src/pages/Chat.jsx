@@ -45,7 +45,7 @@ import {
   tokenizeQuestionTargets,
 } from '../targets';
 
-const NEEDS_TARGET_DEFAULT = 'Which channel or project? Pick one with # or @.';
+const NEEDS_TARGET_DEFAULT = 'Which channel, project or repository? Pick one with #, @ or repo:.';
 
 /** Renders an answer, security alerts, 7-step safety track, sources, and summary badges. */
 export function ChatAnswerView({

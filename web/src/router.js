@@ -17,6 +17,7 @@ export const SECURITY_SECTIONS = [
   'channels',
   'people',
   'sync',
+  'repositories',
 ];
 
 function safeDecode(segment) {

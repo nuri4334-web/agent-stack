@@ -17,6 +17,7 @@ const DEFAULT_SECTIONS = [
     title: 'Access',
     items: [
       { id: 'channels', label: 'Channels & projects', icon: 'hash' },
+      { id: 'repositories', label: 'Repositories', icon: 'link' },
       { id: 'people', label: 'People & sessions', icon: 'users' },
       { id: 'sync', label: 'Sync', icon: 'refresh' },
     ],

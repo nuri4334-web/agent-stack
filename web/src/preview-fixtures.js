@@ -109,7 +109,7 @@ export const ANSWERS = {
     data: {
       request_id: '9a1b2c3d4e5f',
       status: 'no_access',
-      answer: 'There is no channel or project you can ask about with this name.',
+      answer: 'There is no channel, project or repository you can ask about with this name.',
       sources: [],
       security: { blocked: 0, masked: 0, suspicious: 0, alarm: false },
     },
@@ -139,7 +139,7 @@ export const ANSWERS = {
     data: {
       request_id: '8c9d0e1f2a3b',
       status: 'needs_target',
-      answer: 'Which channel or project? Pick one with # or @.',
+      answer: 'Which channel, project or repository? Pick one with #, @ or repo:.',
       sources: [],
       removed_messages: [],
       security: { blocked: 0, masked: 0, suspicious: 0, alarm: false },
