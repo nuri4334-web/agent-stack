@@ -20,8 +20,8 @@ def db():
 
 
 def test_version_and_tables(db):
-    assert schema.SCHEMA_VERSION == 12
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 12
+    assert schema.SCHEMA_VERSION == 13
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 13
     names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert set(NEW_TABLES) <= names
     assert {"actions", "jira_items", "people", "audit_events"} <= names

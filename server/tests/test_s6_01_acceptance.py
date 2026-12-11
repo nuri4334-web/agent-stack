@@ -903,8 +903,8 @@ def _refused(db, table, row):
 
 
 def test_k4_schema_version_is_12_and_stored_in_the_database(db):
-    assert SCHEMA_VERSION == 12
-    assert db.execute("PRAGMA user_version").fetchone()[0] == 12
+    assert SCHEMA_VERSION == 13
+    assert db.execute("PRAGMA user_version").fetchone()[0] == 13
 
 
 def test_k4_the_eight_new_tables_exist_with_exactly_the_documented_columns_and_are_strict(db):
@@ -929,7 +929,7 @@ def test_k4_creating_the_tables_twice_is_safe_and_a_fresh_database_gets_version_
     connection = connect(path)
     create_tables(connection)
     create_tables(connection)
-    assert connection.execute("PRAGMA user_version").fetchone()[0] == 12
+    assert connection.execute("PRAGMA user_version").fetchone()[0] == 13
     connection.close()
 
 

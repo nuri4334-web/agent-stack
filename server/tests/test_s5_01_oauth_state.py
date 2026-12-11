@@ -73,7 +73,7 @@ def test_unknown_or_malformed_state_is_false(db, bad):
 def test_wrong_arguments_are_errors(db):
     db, ali, _ = db
     with pytest.raises(ValueError):
-        new_state(db, ali, "github", NOW)
+        new_state(db, ali, "teams", NOW)
     with pytest.raises(ValueError):
         new_state(db, ali, "slack", datetime(2026, 11, 28, 12, 0))
     with pytest.raises(ValueError):

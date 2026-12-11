@@ -90,7 +90,7 @@ def test_oauth_state_provider_and_unique_hash(db):
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("INSERT INTO oauth_states (person_id, provider, state_hash, created_at, expires_at) VALUES (?, ?, ?, ?, ?)", row)
     with pytest.raises(sqlite3.IntegrityError):
-        db.execute("INSERT INTO oauth_states (person_id, provider, state_hash, created_at, expires_at) VALUES (?, 'github', 'x', 't', 't')", (person,))
+        db.execute("INSERT INTO oauth_states (person_id, provider, state_hash, created_at, expires_at) VALUES (?, 'teams', 'x', 't', 't')", (person,))
 
 
 def test_invitation_token_hash_is_unique(db):
@@ -102,7 +102,7 @@ def test_invitation_token_hash_is_unique(db):
 
 
 @pytest.mark.parametrize("sql", [
-    "INSERT INTO sync_runs (source, trigger, started_at) VALUES ('github', 'auto', 't')",
+    "INSERT INTO sync_runs (source, trigger, started_at) VALUES ('teams', 'auto', 't')",
     "INSERT INTO sync_runs (source, trigger, started_at) VALUES ('jira', 'cron', 't')",
     "INSERT INTO sync_runs (source, trigger, started_at, result) VALUES ('jira', 'auto', 't', 'done')",
     "INSERT INTO detector_scores (request_id, created_at, source, channel_name, score, rule_hit, removed) VALUES ('a', 't', 'slack', 'dev', 1.5, 0, 0)",
