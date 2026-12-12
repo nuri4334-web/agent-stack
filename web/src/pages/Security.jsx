@@ -10,12 +10,15 @@ import {
   getAdminFlagged,
   getAdminMaskedTexts,
   getAdminPeople,
+  getAdminRepoMap,
   getAdminRepos,
   getAdminRequestDetail,
   getAdminSessions,
   getAdminSources,
   getAdminSummary,
+  rebuildAdminRepoMap,
   removeAdminRepo,
+  saveAdminRepoMapLine,
   triggerAdminSync,
 } from '../api';
 import {
@@ -60,6 +63,7 @@ import {
   stepLabel,
 } from '../explain';
 import { addNoticeText } from './security/Repositories';
+import { RepoMapView } from './security/RepoMap';
 import { useAdminResource } from '../useMotion';
 
 const DECISION_TITLES = {
@@ -414,6 +418,14 @@ export function Security({
   const [busyRepoId, setBusyRepoId] = useState(null);
   const [repoActionError, setRepoActionError] = useState(null);
   const [repoNotice, setRepoNotice] = useState(null);
+  // The repo map of one repository (S6-03): replaces the repository list while open.
+  const [openMapRepoId, setOpenMapRepoId] = useState(null);
+  const [mapReloadKey, setMapReloadKey] = useState(0);
+  const [editingPath, setEditingPath] = useState(null);
+  const [savingPath, setSavingPath] = useState(null);
+  const [mapSaveError, setMapSaveError] = useState(null);
+  const [rebuildBusy, setRebuildBusy] = useState(false);
+  const [mapNotice, setMapNotice] = useState(null);
 
   const [eventsState, setEventsState] = useState({
     key: null,
@@ -530,6 +542,13 @@ export function Security({
   const detector = useAdminResource(getAdminDetector, resourceOptions);
   const flagged = useAdminResource(() => getAdminFlagged('all', 100), resourceOptions);
 
+  const repoMap = useAdminResource(() => getAdminRepoMap(openMapRepoId), {
+    enabled: isAdmin && activeTab === 'repositories' && openMapRepoId !== null,
+    reloadKey: `${reloadKey}:${openMapRepoId}:${mapReloadKey}`,
+    onUnauthorized: onSessionLost,
+    resetOnKeyChange: false,
+  });
+
   const requestDetail = useAdminResource(() => getAdminRequestDetail(requestId), {
     enabled: isAdmin && activeTab === 'request' && Boolean(requestId),
     reloadKey: `${reloadKey}:${requestId || ''}`,
@@ -624,6 +643,58 @@ export function Security({
       });
     } finally {
       setBusyRepoId(null);
+    }
+  };
+
+  const closeRepoMap = () => {
+    setOpenMapRepoId(null);
+    setEditingPath(null);
+    setMapSaveError(null);
+    setMapNotice(null);
+  };
+
+  const handleSaveMapLine = async (path, text) => {
+    if (savingPath !== null || openMapRepoId === null) return;
+    setSavingPath(path);
+    setMapSaveError(null);
+    try {
+      await saveAdminRepoMapLine(openMapRepoId, path, text);
+      setEditingPath(null);
+      setMapReloadKey((n) => n + 1);
+    } catch (err) {
+      if (err?.status === 401) {
+        onSessionLost?.();
+        return;
+      }
+      setMapSaveError({
+        code: err?.code || 'SERVER_ERROR',
+        message: err?.message || 'Could not save this line.',
+      });
+    } finally {
+      setSavingPath(null);
+    }
+  };
+
+  const handleRebuildMap = async () => {
+    if (rebuildBusy || openMapRepoId === null) return;
+    setRebuildBusy(true);
+    setMapNotice(null);
+    try {
+      const body = await rebuildAdminRepoMap(openMapRepoId);
+      setMapNotice(
+        body?.started === true
+          ? 'Rebuild started.'
+          : 'A sync is running. Try Rebuild again in a minute.',
+      );
+      setMapReloadKey((n) => n + 1);
+    } catch (err) {
+      if (err?.status === 401) {
+        onSessionLost?.();
+        return;
+      }
+      setMapNotice(err?.message || 'Could not start the rebuild.');
+    } finally {
+      setRebuildBusy(false);
     }
   };
 
@@ -786,11 +857,43 @@ export function Security({
 
           {activeTab === 'channels' && <ChannelsTab sources={sources} />}
 
-          {activeTab === 'repositories' && (
+          {activeTab === 'repositories' && openMapRepoId !== null && (
+            <RepoMapView
+              repo={
+                (repos.data?.repos || []).find((r) => r.repo_id === openMapRepoId) || {
+                  repo_id: openMapRepoId,
+                  full_name: 'Repository',
+                }
+              }
+              map={repoMap}
+              onBack={closeRepoMap}
+              onRebuild={handleRebuildMap}
+              onEdit={(path) => {
+                setEditingPath(path);
+                setMapSaveError(null);
+              }}
+              onCancelEdit={() => {
+                setEditingPath(null);
+                setMapSaveError(null);
+              }}
+              onSave={handleSaveMapLine}
+              editingPath={editingPath}
+              savingPath={savingPath}
+              rebuildBusy={rebuildBusy}
+              saveError={mapSaveError}
+              notice={mapNotice}
+            />
+          )}
+
+          {activeTab === 'repositories' && openMapRepoId === null && (
             <ReposTab
               repos={repos}
               onAdd={(repoId) => handleRepoAction(addAdminRepo, repoId, true)}
               onRemove={(repoId) => handleRepoAction(removeAdminRepo, repoId)}
+              onOpenMap={(repoId) => {
+                setMapNotice(null);
+                setOpenMapRepoId(repoId);
+              }}
               busyRepoId={busyRepoId}
               actionError={repoActionError}
               notice={repoNotice}
