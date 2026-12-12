@@ -44,6 +44,7 @@ import {
   normalizeProjectList,
   resolveTargetPickerKey,
   tokenizeQuestionTargets,
+  uniqueTargetSources,
 } from '../targets';
 
 const NEEDS_TARGET_DEFAULT = 'Which channel, project or repository? Pick one with #, @ or repo:.';
@@ -281,6 +282,15 @@ function buildInitialSourceState(sources, initialProps) {
       map[src.trigger] = { items: Array.isArray(preloaded) ? preloaded : [], loaded: true };
     }
   }
+  // Preloaded lists of a contextual source (keyed by its cacheKey, e.g. `/:{"repo":"payments"}`).
+  const preloadedTargets = initialProps?.initialTargets;
+  if (preloadedTargets && typeof preloadedTargets === 'object') {
+    for (const [key, list] of Object.entries(preloadedTargets)) {
+      if (!(key in map) && Array.isArray(list)) {
+        map[key] = { items: list, loaded: true };
+      }
+    }
+  }
   return map;
 }
 
@@ -330,6 +340,7 @@ export function Chat({
   const questionInputRef = useRef(null);
   const cursorPosRef = useRef(startCursor);
   const pendingSelectionRef = useRef(null);
+  const contextRequestsRef = useRef(new Set());
 
   const isAdmin = currentUser?.role === 'admin';
   const triggersKey = Array.isArray(sources)
@@ -369,8 +380,12 @@ export function Chat({
 
     async function loadTargets() {
       await Promise.all(
-        sources.map(async (src) => {
+        uniqueTargetSources(sources).map(async (src) => {
           if (!src || typeof src.trigger !== 'string' || typeof src.load !== 'function') {
+            return;
+          }
+          // Contextual sources (e.g. `/`) load on first need for their cacheKey, see below.
+          if (typeof src.contextOf === 'function') {
             return;
           }
           const preloaded = resolveInitialItemsForTrigger(src.trigger, {
@@ -435,11 +450,45 @@ export function Chat({
     ? normalizePeopleList(sourceState['+']?.items ?? [])
     : [];
 
-  const activeQuery = getActiveTargetQuery(question, cursorPos, sources);
+  const activeQuery = getActiveTargetQuery(question, cursorPos, sources, sourceState);
   const activeSource = activeQuery?.source || null;
-  const activeEntry = activeSource ? sourceState[activeSource.trigger] : null;
+  const activeKey = activeQuery?.cacheKey || null;
+  const activeEntry = activeKey ? sourceState[activeKey] : null;
   const activeListLoaded = Boolean(activeEntry?.loaded);
   const activeRawItems = currentUser && activeListLoaded ? activeEntry.items : [];
+
+  // A contextual source (e.g. `/` folders of `repo:<name>`) loads the first time its cacheKey is needed.
+  // No repeated request while loading or after a failure in the same session.
+  const activeContext = activeQuery?.context || null;
+  useEffect(() => {
+    const requests = contextRequestsRef.current;
+    return () => requests.clear();
+  }, [currentUser]);
+  useEffect(() => {
+    if (!currentUser || !activeSource || !activeContext || !activeKey) return undefined;
+    if (typeof activeSource.load !== 'function') return undefined;
+    if (sourceState[activeKey] || contextRequestsRef.current.has(activeKey)) return undefined;
+    contextRequestsRef.current.add(activeKey);
+    // Not cancelled when the person keeps typing: the answer is kept for this key.
+    (async () => {
+      try {
+        const list = await activeSource.load(activeContext);
+        setSourceState((prev) => ({
+          ...prev,
+          [activeKey]: { items: Array.isArray(list) ? list : [], loaded: true },
+        }));
+      } catch (err) {
+        if (err?.status === 401) {
+          onSessionLost?.();
+          return;
+        }
+        // Any failure (404 included): the list does not open for this key, no error text.
+        setSourceState((prev) => ({ ...prev, [activeKey]: { items: [], loaded: false } }));
+      }
+    })();
+    return undefined;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentUser, activeKey, activeSource, onSessionLost]);
 
   const allActiveItems =
     activeSource && activeListLoaded ? activeSource.filter(activeRawItems, '') : [];
@@ -460,12 +509,13 @@ export function Chat({
   const safeHighlightedIndex =
     filteredTargets.length > 0 ? Math.min(highlightedIndex, filteredTargets.length - 1) : 0;
 
-  const questionSegments = tokenizeQuestionTargets(
-    question,
-    effectiveChannels,
-    effectiveProjects,
-    effectivePeople,
-  );
+  const effectiveRepos = currentUser ? (sourceState['repo:']?.items ?? []) : [];
+  const questionSegments = tokenizeQuestionTargets(question, {
+    channels: effectiveChannels,
+    projects: effectiveProjects,
+    people: effectivePeople,
+    repos: effectiveRepos,
+  });
   const hasUnknownTarget = questionSegments.some((s) => s.color === 'red');
 
   const handleQuestionChange = (e) => {
@@ -482,13 +532,14 @@ export function Chat({
 
   const handleSelectTarget = (value) => {
     const currentCursor = cursorPosRef.current || question.length;
-    const active = getActiveTargetQuery(question, currentCursor, sources);
+    const active = getActiveTargetQuery(question, currentCursor, sources, sourceState);
     if (!active) return;
     const { text: nextValue, cursor: nextCursor } = completeTargetSelection(
       question,
       value,
       currentCursor,
       sources,
+      sourceState,
     );
     cursorPosRef.current = nextCursor;
     pendingSelectionRef.current = nextCursor;
@@ -676,7 +727,7 @@ export function Chat({
               className={`text-input ${
                 questionSegments.some((s) => s.color) ? 'has-channel-tokens' : ''
               }`}
-              placeholder="Type your question… (e.g. #dev or @DEV)"
+              placeholder="Type your question… (e.g. #dev, @DEV or repo:payments)"
               value={question}
               onChange={handleQuestionChange}
               onKeyDown={handleQuestionKeyDown}
