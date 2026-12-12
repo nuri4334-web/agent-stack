@@ -963,3 +963,71 @@ def admin_remove_repo(
     if failure == github_admin.NOT_FOUND:
         return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
     return Response(status_code=204)
+
+
+# --- S6-03 repo map ---
+from .repo_map import admin as repo_map_admin  # noqa: E402  (imported here so each card keeps to its own block)
+
+_MAP_LINE_NOT_FOUND = "There is no such map line."
+
+
+async def read_map_line_body(request: Request) -> repo_map_admin.MapLineRequest:
+    return await _read_json_body(request, repo_map_admin.MapLineRequest)
+
+
+@app.get("/api/admin/repos/{repo_id}/map", responses={**_ERRORS, 404: {"model": ErrorResponse}})
+def admin_repo_map(repo_id: str, admin: SignedInPerson = Depends(current_admin)):
+    with _database() as connection:
+        body = repo_map_admin.get_map(connection, repo_id)
+    if body == repo_map_admin.NOT_FOUND:
+        return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
+    return body
+
+
+@app.put(
+    "/api/admin/repos/{repo_id}/map", status_code=204, response_class=Response,
+    responses={**_ERRORS, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse},
+               422: {"model": ErrorResponse}},
+    openapi_extra={"requestBody": {
+        "required": True, "content": {"application/json": {"schema": repo_map_admin.MapLineRequest.model_json_schema()}},
+    }},
+)
+def admin_put_repo_map_line(
+    repo_id: str,
+    admin: SignedInPerson = Depends(current_admin),  # first: session and role before the body
+    body: repo_map_admin.MapLineRequest = Depends(read_map_line_body),
+):
+    with _database() as connection:
+        failure = repo_map_admin.put_line(connection, repo_id, body.path, body.line, admin.id, _utc_now())
+    if failure is None:
+        return Response(status_code=204)
+    if failure == repo_map_admin.NOT_FOUND:
+        return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
+    if failure == repo_map_admin.REPO_BLOCKED:
+        return error_response(409, "REPO_BLOCKED", "This repository is blocked on the server.")
+    if failure == repo_map_admin.NO_SUCH_LINE:
+        return error_response(404, "NOT_FOUND", _MAP_LINE_NOT_FOUND)
+    if failure == repo_map_admin.MAP_LINE_REFUSED:
+        return error_response(422, "MAP_LINE_REFUSED", "This line was refused by the security check.")
+    return error_response(422, "INVALID_REQUEST", "Invalid request format. See the API contract.")
+
+
+@app.post(
+    "/api/admin/repos/{repo_id}/rebuild", status_code=202,
+    responses={**_ERRORS, 404: {"model": ErrorResponse}, 409: {"model": ErrorResponse},
+               422: {"model": ErrorResponse}, 503: {"model": ErrorResponse}},
+)
+def admin_rebuild_repo_map(
+    repo_id: str,
+    admin: SignedInPerson = Depends(current_admin),  # first: session and role before the body
+    _: None = Depends(read_json_post),
+):
+    with _database() as connection:
+        failure = repo_map_admin.check_rebuild(connection, repo_id)
+    if failure == repo_map_admin.NOT_FOUND:
+        return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
+    if failure == repo_map_admin.REPO_BLOCKED:
+        return error_response(409, "REPO_BLOCKED", "This repository is blocked on the server.")
+    if failure == repo_map_admin.GITHUB_NOT_CONFIGURED:
+        return error_response(503, "GITHUB_NOT_CONFIGURED", "GitHub is not set up on the server.")
+    return JSONResponse(status_code=202, content={"started": sync_scheduler.start_repo_rebuild(repo_id, admin.id)})

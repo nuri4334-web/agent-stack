@@ -392,7 +392,10 @@ def test_mixed_channel_and_repo(ready, client_as):
 def test_list_and_folders(ready, client_as):
     ali = client_as("ali")
     assert ali.get("/api/github/repos").json() == {"repos": [{"name": "payments"}]}
-    assert ali.get("/api/github/repos/payments/folders").json() == {"folders": []}
+    # S6-03 (approved change): the sync reads the files, so the folders are no longer empty (assets/ holds only a
+    # binary file, which is skipped).
+    assert ali.get("/api/github/repos/payments/folders").json() == {
+        "folders": ["src/", "src/payments/", "src/refunds/", "tests/"]}
     assert ali.get("/api/github/repos/PAYMENTS/folders").status_code == 200
     bodies = {ali.get(f"/api/github/repos/{n}/folders").text for n in ("infra", "nope", "hr-tools", "a%2Fb")}
     assert len(bodies) == 1 and "There is no such repository." in bodies.pop()
@@ -400,10 +403,11 @@ def test_list_and_folders(ready, client_as):
     connection = db()
     with connection:
         connection.execute("INSERT INTO github_files (repo_id, path, blob_sha, size, skipped, clean_text) "
-                           "VALUES ('5001', 'src/refunds/service.py', 'a', 1, NULL, 'x'), "
+                           "VALUES ('5001', 'lib/extra/x.py', 'a', 1, NULL, 'x'), "
                            "('5001', 'secret/x.py', 'b', 1, 'secret_file', NULL)")
     connection.close()
-    assert ali.get("/api/github/repos/payments/folders").json() == {"folders": ["src/", "src/refunds/"]}
+    assert ali.get("/api/github/repos/payments/folders").json() == {
+        "folders": ["lib/", "lib/extra/", "src/", "src/payments/", "src/refunds/", "tests/"]}
     ali.cookies.clear()
     assert ali.get("/api/github/repos").status_code == 401
 

@@ -1245,7 +1245,8 @@ def test_k2_a_collaborator_change_reaches_the_answer_after_the_sync(client_as, m
     run_sync(gh_client())
     assert last_event(ask(ali, "repo:payments nedir?")["request_id"])[2] == "NOT_REPO_COLLABORATOR"
     assert ask(deniz, "repo:payments nedir?")["status"] == "ok"
-    assert sent_to_ai == []
+    # S6-03 (approved change): the sync now writes the repo map with the AI; no question text reaches it.
+    assert not [data for data in sent_to_ai if data.startswith("User question:")]
 
 
 def test_k2_a_failed_collaborator_call_deletes_that_repos_rows_and_only_that_repo(client_as, monkeypatch, sent_to_ai):
@@ -1589,7 +1590,8 @@ def test_k7_after_add_a_collaborator_can_ask_and_after_remove_nobody_can(client_
     assert admin.post(f"/api/admin/repos/{PAYMENTS}/remove", json={}).status_code == 204
     assert last_event(ask(ali, "repo:payments nedir?")["request_id"])[2] == "REPO_NOT_ALLOWED"
     assert ali.get("/api/github/repos").json() == {"repos": []}
-    assert sent_to_ai == []
+    # S6-03 (approved change): the sync now writes the repo map with the AI; no question text reaches it.
+    assert not [data for data in sent_to_ai if data.startswith("User question:")]
 
 
 def test_k7_add_when_a_sync_is_running_still_adds_and_says_started_false(client_as, monkeypatch):

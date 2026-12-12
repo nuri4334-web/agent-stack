@@ -41,6 +41,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Settings, schema 12, GitHub client (no endpoint yet): the GitHub and assistant settings, the GitHub and assistant tables, the audit steps `github_sync`, `repo_map`, `assistant` (9m); nothing a user can see changes | **S6-01** |
 | Detector hardening (9n): more invisible characters removed, tag characters outside a flag emoji always suspicious, encoded parts (base64, hex, URL encoding) decoded once and checked, a rule hit counts only with `score >= RULE_MIN_SCORE`, a threshold per source; `possible_misses` in `GET /api/admin/summary`; schema 14 (`audit_events.output_cleaned`) | **S6-18** |
 | Repository access and Connect GitHub (9m C1, C3, C4): `repo:<name>` targets and the access rule, `GET /api/github/repos`, `/folders`, `GET /api/github/connect`, `/callback`, `github_linked`, `GET /api/admin/repos`, `/add`, `/remove`, the GitHub sync step, the new `no_access` / `needs_target` sentences, reason codes `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, errors `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`; schema 13 | **S6-02** |
+| Repository files and the repo map (9m C2 start, C4 map): files read in the GitHub sync (`secret_file`, `binary`, `too_large` never read), an AI-written map (a line per file, folder and the repository), automatic updates with a daily limit, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, error `MAP_LINE_REFUSED`, audit step `repo_map`; no schema change | **S6-03** |
 | The detector uses Musa's Sprint 6 model (`detector-s6`) at threshold `0.98`; `GET /api/admin/detector` shows `"threshold": 0.98`; the detector version changes, so every stored verdict is re-scanned by the next sync | **S6-08** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
@@ -687,9 +688,11 @@ answer `503 GITHUB_NOT_CONFIGURED`.
   the readable files; empty until S6-03 reads files). A repository the person may not ask about, an unknown one, or GitHub
   being off → `404 NOT_FOUND`, `"There is no such repository."` (one body for all).
 
-### C2. Repository question (filled by S6-03)
-`POST /api/ask` with a `repo:` target: file selection, masking, detector, `sources[]` items with `source: "github"`,
-`path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`.
+### C2. Repository question (file reading by S6-03; selection by S6-04)
+S6-03 reads and stores the files (`github_files`: masked text, never raw) and the repo map; `GET /api/github/repos/{name}/folders`
+now lists the directory prefixes of the readable files. A repo question still answers as in C1 until S6-04: `POST /api/ask` with a
+`repo:` target will get file selection, masking, detector, `sources[]` items with `source: "github"`, `path`, `start_line`,
+`end_line` and `removed_messages` items with `source: "github"`.
 
 ### C3. Connect GitHub (S6-02)
 Same shape as section 9f with `{provider}` = `github`: `GET /api/github/connect` (session; `503 CONNECT_NOT_CONFIGURED`
@@ -715,7 +718,35 @@ All admin only (`401` / `403`); the POSTs need `Content-Type: application/json` 
   `409 REPO_BLOCKED`; GitHub not set up → `503 GITHUB_NOT_CONFIGURED`.
 - `POST /api/admin/repos/{repo_id}/remove` → `204`: status `excluded` (a blocked row stays blocked); the collaborators,
   files and map lines are deleted. Unknown id → `404 NOT_FOUND`.
-- Filled by S6-03: `GET` and `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, `MAP_LINE_REFUSED`.
+- **Repo map (S6-03).** An unknown id (not digits, or not in `github_repos`) is `404 NOT_FOUND` ("There is no such
+  repository.") for all three endpoints; a repository that is not `allowed` is `404` for `PUT` and `rebuild`.
+  - `GET /api/admin/repos/{repo_id}/map` → `200 {"map_status": "none|building|ready|error", "map_updated_at": <time|null>,
+    "lines": [{"path","line","edited","file_changed","updated_at"}], "updates": [{"id","created_at","trigger",
+    "files_new","files_changed","files_deleted","result","ai_calls"}]}`. `lines` are sorted by `path`; `''` is the
+    repository overview line, `src/refunds/` a folder, anything else a file. `updates` are the newest 20 (`trigger` is
+    `added`, `auto` or `rebuild`; `result` is `ok`, `error` or `limit`). A blocked repository answers `200` with empty
+    `lines`. Database only: never calls GitHub or the AI.
+  - `PUT /api/admin/repos/{repo_id}/map`, JSON `{"path": str, "line": str}` (an extra key or a wrong type →
+    `422 INVALID_REQUEST`). Order: unknown → `404`; blocked → `409 REPO_BLOCKED`; not allowed → `404`; no line with that
+    path → `404 NOT_FOUND` ("There is no such map line."); empty or over 300 characters → `422 INVALID_REQUEST`; a line
+    that the secret filter would change, or the detector flags → `422 MAP_LINE_REFUSED` ("This line was refused by the
+    security check."; nothing is written) → else `204`: `edited_by` is the admin, `file_changed` 0. An edited line is
+    never overwritten by an automatic update; if its file changes, `file_changed` becomes 1; if its file is deleted, the
+    line is deleted.
+  - `POST /api/admin/repos/{repo_id}/rebuild` (JSON content type) → `202 {"started": true}`, or `{"started": false}` when a
+    sync is running (try again later). Rewrites every line from the stored files, edited ones included; never calls
+    GitHub, not limited by the daily limit. Blocked → `409 REPO_BLOCKED`; GitHub not set up → `503 GITHUB_NOT_CONFIGURED`.
+  - **How the map is built.** After the collaborators, the sync reads the tree of the default branch of each allowed
+    repository whose head changed. Files named `.env*`, `*.pem`, `*.key`, `id_rsa*`, `secrets*` (`secret_file`), binary
+    files (`binary`: by extension, a NUL byte or invalid UTF-8) and files over `REPO_FILE_MAX_BYTES` (`too_large`) are
+    never read. The text is stored only with secrets masked. A file the detector flags is never sent to the AI; its line
+    is `(withheld by the security check)`. Every AI line is cleaned (links and images removed, secrets masked), checked by
+    the detector and cut to 300 characters. The first build and a change touching more than half of the files write every
+    line; other changes write only the new and changed files (one summary call for new folders). At most
+    `REPO_MAP_DAILY_UPDATES` automatic updates per repository per UTC day; beyond it one `limit` row is written and the
+    changes are picked up the next day. An error writes nothing (`map_status` `error`; the next sync tries again).
+    Audit rows (`repo_map`) hold only counts and codes (`AI_ERROR`, `GITHUB_ERROR`, `ERROR`, `DAILY_LIMIT`,
+    `MAP_LINE_REFUSED`), never a path or a line.
 - The GitHub sync (every `SYNC_INTERVAL_MINUTES`, after Slack and Jira): lists the organization's repositories (a new one
   is `excluded`, one on `BLOCKED_GITHUB_REPOS` is `blocked`), then reads the collaborators of the `allowed` ones. If the
   collaborators of a repository cannot be read, its collaborator rows are deleted until a sync succeeds. It writes a
@@ -733,7 +764,7 @@ The paths and changes for which no suggestion is made and approval refuses.
 
 ### C8. Reason codes (filled by the cards above)
 `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA` (S6-02, gateway codes, section 11),
-`REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED` (S6-02, HTTP errors, section 10), and the codes of C4 (map) and C6.
+`REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED` (S6-02, HTTP errors, section 10), `MAP_LINE_REFUSED` (S6-03, HTTP error, section 10) and the codes of C6.
 
 ## 9n. Detector hardening (v7, S6-18)
 
@@ -792,6 +823,9 @@ Errors added in v7 (section 9l, S6-15): `404 NOT_FOUND` (an unknown action or an
 Errors added in v7 (section 9m, S6-02): `409 REPO_BLOCKED` ("This repository is blocked on the server."),
 `503 GITHUB_NOT_CONFIGURED` ("GitHub is not set up on the server."), `404 NOT_FOUND` ("There is no such repository.").
 
+Errors added in v7 (section 9m, S6-03): `422 MAP_LINE_REFUSED` ("This line was refused by the security check."), and `404 NOT_FOUND`
+("There is no such map line.").
+
 401 means "sign in"; 403 means "you are signed in, but you may not do this". "No access to a channel" is not an error: it is `200` with `status: "no_access"`.
 
 The frontend may show the `error.message` text to the user; messages never contain keys, passwords, request content, technical details or whether a user name exists.
@@ -821,6 +855,10 @@ The frontend may show the `error.message` text to the user; messages never conta
 | `REPO_NOT_ALLOWED` | authorization | (v7, S6-02) The repository does not exist, is not `allowed`, is blocked, or GitHub is off. |
 | `NOT_REPO_COLLABORATOR` | authorization | (v7, S6-02) The person's GitHub account is not a collaborator of the repository. |
 | `NO_GITHUB_DATA` | data_selection | (v7, S6-02) The question names only repositories; no file is selected yet (S6-04). The answer is "No files were found for this question.". |
+
+**Repo map (v7, S6-03).** The audit step `repo_map` (one row per update, rebuild and admin edit; counts only) uses
+`decision` `ok` / `error` / `stopped` and the `reason_code` values `AI_ERROR`, `GITHUB_ERROR`, `ERROR`, `DAILY_LIMIT`
+(a limit row: the update did not run) and `MAP_LINE_REFUSED` (an admin line was refused).
 
 **Action codes (v7, section 9l).** They are card `warnings`, the `error_code` of an action and the `reason_code` of
 `action` audit rows; the gateway steps above never give them:
@@ -856,5 +894,8 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
   S6-18: detector hardening (9n): `RULE_MIN_SCORE`, `THRESHOLD_SLACK` / `_JIRA` / `_REPO`, `injection.check(text,
   source)`, more invisible characters, encoded parts, schema 14 (`audit_events.output_cleaned`) and `possible_misses`
   in the admin summary (9g).
+  S6-03: repository files and the repo map (9m C4): the files step of the GitHub sync, the AI-written map and its
+  automatic updates, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`,
+  `MAP_LINE_REFUSED`, the audit step `repo_map` (no schema change).
   S6-01: settings, schema 12 and the read-only GitHub client (no endpoint yet; section 9m has the headings that
   S6-02 … S6-08 fill).

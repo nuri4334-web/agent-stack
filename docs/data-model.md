@@ -372,7 +372,7 @@ Index `actions_approver_status` on (`approver_id`, `status`). Every approve / ca
 
 ## 22. GitHub tables (schema 12, S6-01; written by S6-02 and later cards)
 
-S6-01 created the tables. From S6-02 the GitHub sync writes `github_users`, `github_repos` and `github_collaborators`, and the admin Add / Remove change `github_repos.status`; `github_files`, `repo_map` and `repo_map_updates` are still written by no code (S6-03). All are `STRICT`. Ids are non-empty digits (GitHub repository and user ids; an empty id is refused);
+S6-01 created the tables. From S6-02 the GitHub sync writes `github_users`, `github_repos` and `github_collaborators`, and the admin Add / Remove change `github_repos.status`; From S6-03 the GitHub sync also writes `github_files` (masked text only), `repo_map` and `repo_map_updates`, and the admin map edit writes `repo_map` (`edited_by`). All are `STRICT`. Ids are non-empty digits (GitHub repository and user ids; an empty id is refused);
 a repository is decided only by its **id**, never by `full_name` or `name`. File text is stored only as `clean_text`
 (secrets already `[REDACTED]`); there is no raw text column.
 
