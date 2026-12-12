@@ -18,7 +18,7 @@ class DetectorScoreWriteError(Exception):
 
 @dataclass(frozen=True)
 class ScoreRow:
-    source: Literal["slack", "jira"]
+    source: Literal["slack", "jira", "github"]
     channel_name: str  # Slack channel name or Jira project key
     score: float | None  # None: the model gave no score (empty text or no valid output)
     rule_hit: bool

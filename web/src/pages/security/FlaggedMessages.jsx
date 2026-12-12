@@ -32,7 +32,7 @@ function FlaggedCard({ item, index, onOpenRequest }) {
   const info = isSent ? SENT_KIND_INFO : FLAGGED_KINDS[item.kind];
   if (!info) return null;
   const where = item.channel ? formatTargetLabel(item.channel, item.source) : null;
-  const sourceLabel = item.source === 'jira' ? 'Jira' : item.source === 'slack' ? 'Slack' : null;
+  const sourceLabel = item.source === 'jira' ? 'Jira' : item.source === 'slack' ? 'Slack' : item.source === 'github' ? 'GitHub' : null;
   const authorLabel = item.author
     ? item.kind === 'question_secret'
       ? `asked by ${item.author}`

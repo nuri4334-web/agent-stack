@@ -73,7 +73,7 @@ function DetectorScoresList({ items, threshold = 0.5 }) {
         const verdict = detectorVerdict(item);
         const hasScore = typeof item?.score === 'number' && Number.isFinite(item.score);
         const target = formatTargetLabel(item?.channel, item?.source) || '—';
-        const sourceLabel = item?.source === 'jira' ? 'Jira' : item?.source === 'slack' ? 'Slack' : null;
+        const sourceLabel = item?.source === 'jira' ? 'Jira' : item?.source === 'slack' ? 'Slack' : item?.source === 'github' ? 'GitHub' : null;
         return (
           <li key={`${item?.created_at || ''}-${item?.channel || ''}-${i}`} className="score-row" style={{ '--i': i }}>
             <span className="score-target">
