@@ -11,6 +11,7 @@ export const SECURITY_SECTIONS = [
   'stopped',
   'flagged',
   'activity',
+  'actions',
   'ai',
   'masked',
   'detector',

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { askQuestion } from '../api';
 import Icon from '../Icon';
+import ActionCard from '../components/ActionCard';
 import Badge from '../components/Badge';
 import Banner from '../components/Banner';
 import Button from '../components/Button';
@@ -55,11 +56,17 @@ export function ChatAnswerView({
   channels = [],
   projects = [],
   onPickTarget,
+  onApproveAction,
+  onCancelAction,
+  onSessionLost,
 }) {
   if (!answerData) return null;
 
   const isNoAccess = answerData.status === 'no_access';
   const isNeedsTarget = answerData.status === 'needs_target';
+  const isActionProposed =
+    answerData.status === 'action_proposed' &&
+    Boolean(answerData.action && typeof answerData.action === 'object');
   const sources = Array.isArray(answerData.sources) ? answerData.sources : [];
   const security = normalizeSecuritySummary(answerData.security);
   const suspiciousWarning = getSuspiciousWarning(security);
@@ -150,6 +157,21 @@ export function ChatAnswerView({
             </div>
           )}
         </Banner>
+      ) : isActionProposed ? (
+        <div className="action-proposed-wrap" data-testid="action-proposed-wrap">
+          {typeof answerData.answer === 'string' && answerData.answer.trim() && (
+            <p className="action-proposed-note">
+              <MaskedText text={answerData.answer} />
+            </p>
+          )}
+          <ActionCard
+            action={answerData.action}
+            variant="chat"
+            onApprove={onApproveAction}
+            onCancel={onCancelAction}
+            onSessionLost={onSessionLost}
+          />
+        </div>
       ) : (
         <div className="answer-bubble">
           <span className="answer-avatar" aria-hidden="true">
@@ -640,6 +662,7 @@ export function Chat({
             channels={effectiveChannels}
             projects={effectiveProjects}
             onPickTarget={handlePickTargetChip}
+            onSessionLost={onSessionLost}
           />
         )}
 

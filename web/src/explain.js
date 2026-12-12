@@ -61,6 +61,11 @@ const STEP_INFO = {
     detail:
       'Slack channels, members and messages are copied to the database; keys are masked on the way in.',
   },
+  action: {
+    label: 'Action',
+    detail:
+      'An approved action is checked again against permissions and settings, then executed on the server.',
+  },
 };
 
 export function stepLabel(step) {
@@ -191,6 +196,54 @@ const REASONS = {
   NO_JIRA_DATA: {
     short: 'No Jira data',
     detail: 'The database has no Jira data yet. Jira sync has to run first.',
+  },
+  UNKNOWN_PERSON: {
+    short: 'Unknown person',
+    detail: 'The named person does not exist or is inactive.',
+  },
+  ASSIGNEE_NOT_LINKED: {
+    short: 'Assignee has no linked Jira account',
+    detail: 'The chosen assignee has not connected their Jira account yet.',
+  },
+  ASSIGNEE_NO_ACCESS: {
+    short: 'Assignee cannot see the project',
+    detail: 'The chosen assignee does not have permission to browse this Jira project.',
+  },
+  RECIPIENT_NOT_LINKED: {
+    short: 'Recipient has no linked Slack account',
+    detail: 'The chosen recipient has not connected their Slack account yet.',
+  },
+  'SECRET_IN_ACTION': {
+    short: 'Secret found in action text',
+    detail: 'The proposed action text contained a secret, so approval was disabled.',
+  },
+  NO_TITLE: {
+    short: 'Missing or invalid text',
+    detail: 'The task title or message text was empty or exceeded the allowed length.',
+  },
+  NO_EXECUTOR: {
+    short: 'Action type not enabled',
+    detail: 'No executor is available for this action kind yet; nothing was sent.',
+  },
+  TARGET_ERROR: {
+    short: 'Target service error',
+    detail: 'Slack, Jira, or GitHub returned an error or could not be reached; nothing was changed.',
+  },
+  ISSUE_TYPE_MISSING: {
+    short: 'Task issue type missing',
+    detail: 'The Jira project does not have the configured task issue type.',
+  },
+  ACTION_NOT_PENDING: {
+    short: 'Action no longer pending',
+    detail: 'The action was already approved, cancelled, or finished.',
+  },
+  ACTION_EXPIRED: {
+    short: 'Action expired',
+    detail: 'The approval window passed before the action was approved.',
+  },
+  ACTION_STALE: {
+    short: 'Action check changed',
+    detail: 'Permissions or data changed after the action card was prepared; nothing was sent.',
   },
 };
 
@@ -504,6 +557,9 @@ export function sourcesNote(answerData) {
   if (answerData.status === 'needs_target') {
     return 'No channel or project was picked, so no message was read.';
   }
+  if (answerData.status === 'action_proposed') {
+    return 'An action card was prepared for your approval, so no message was sent to the AI.';
+  }
   const suspicious = toCount(answerData.security?.suspicious);
   if (!wasAiCalled(answerData)) {
     return suspicious > 0
@@ -571,6 +627,32 @@ export function buildSecurityChecks(answerData) {
         tone: 'muted',
         label: 'Other steps',
         text: 'Did not run: pick a channel or project first, so nothing was sent to the AI.',
+      },
+    ];
+  }
+
+  if (answerData.status === 'action_proposed') {
+    return [
+      identity,
+      {
+        id: 'authorization',
+        tone: 'success',
+        label: 'What you can see',
+        text: 'Your account permissions and target access were checked before preparing the card.',
+      },
+      {
+        id: 'masking',
+        tone: alarm ? 'danger' : masked > 0 ? 'neutral' : 'success',
+        label: 'Secrets',
+        text: alarm
+          ? 'A secret was detected in the action text (ALARM); approval is blocked until you remove it.'
+          : 'The action text was scanned for secrets before preparing the card.',
+      },
+      {
+        id: 'ai',
+        tone: 'muted',
+        label: 'The AI',
+        text: 'Not called: nothing happens until you approve the card.',
       },
     ];
   }
@@ -712,7 +794,7 @@ const ERRORS = {
     title: 'Invite link unavailable',
     detail: 'This invite link is not valid. Ask your admin for a new one.',
   },
-  WEAK_PASSWORD: {
+  'WEAK_PASSWORD': {
     title: 'Choose a stronger password',
     detail: 'Use at least 12 characters. Your invite link is still valid.',
   },
@@ -743,6 +825,22 @@ const ERRORS = {
   NOT_FOUND: {
     title: 'Not found',
     detail: 'The requested item does not exist or is no longer available.',
+  },
+  ACTION_NOT_PENDING: {
+    title: 'Action is no longer pending',
+    detail: 'This action has already been handled.',
+  },
+  ACTION_EXPIRED: {
+    title: 'This request expired',
+    detail: 'The approval window has passed. Nothing was changed.',
+  },
+  ACTION_STALE: {
+    title: 'Something changed since this was prepared',
+    detail: 'A permission or setting changed before approval, so nothing was done.',
+  },
+  TARGET_ERROR: {
+    title: 'The action could not be completed',
+    detail: 'The target service returned an error. Nothing was changed.',
   },
 };
 
@@ -996,6 +1094,19 @@ export function buildAnswerJourney(answerData) {
       ...skipped(GATEWAY_STEPS.slice(3)),
     ];
   }
+  if (answerData.status === 'action_proposed') {
+    const sanitizeNote = alarm ? 'Secret in action' : masked > 0 ? `${masked} hidden` : '';
+    const sanitizeState = alarm ? 'alert' : masked > 0 ? 'note' : 'done';
+    return [
+      item('identity', 'done'),
+      item('authorization', 'done'),
+      item('data_selection', 'skipped'),
+      item('sanitization', sanitizeState, sanitizeNote),
+      item('ask_ai', 'skipped'),
+      item('response_check', 'skipped'),
+      item('presentation', 'done'),
+    ];
+  }
   if (!wasAiCalled(answerData)) {
     return suspicious > 0
       ? [
@@ -1035,7 +1146,12 @@ export function buildAnswerJourney(answerData) {
  * (ALARM, suspicious messages and no access have their own boxes).
  */
 export function buildVerdict(answerData) {
-  if (!answerData || answerData.status === 'no_access' || answerData.status === 'needs_target') {
+  if (
+    !answerData ||
+    answerData.status === 'no_access' ||
+    answerData.status === 'needs_target' ||
+    answerData.status === 'action_proposed'
+  ) {
     return null;
   }
   const security = answerData.security || {};

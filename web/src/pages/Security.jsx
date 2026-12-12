@@ -4,6 +4,7 @@ import {
   addAdminRepo,
   createAdminInvite,
   deactivateAdminPerson,
+  getAdminActions,
   getAdminAiCalls,
   getAdminDetector,
   getAdminEvents,
@@ -22,6 +23,7 @@ import {
   triggerAdminSync,
 } from '../api';
 import {
+  ActionsTab,
   AiUsageTab,
   ChannelsTab,
   DetectorTab,
@@ -541,6 +543,7 @@ export function Security({
   const sessions = useAdminResource(getAdminSessions, resourceOptions);
   const detector = useAdminResource(getAdminDetector, resourceOptions);
   const flagged = useAdminResource(() => getAdminFlagged('all', 100), resourceOptions);
+  const adminActions = useAdminResource(() => getAdminActions(100), resourceOptions);
 
   const repoMap = useAdminResource(() => getAdminRepoMap(openMapRepoId), {
     enabled: isAdmin && activeTab === 'repositories' && openMapRepoId !== null,
@@ -711,6 +714,10 @@ export function Security({
   const adminCounts = {
     stopped: stoppedCount || undefined,
     activity: events.length ? groupEventsByRequestId(events).length : undefined,
+    actions:
+      adminActions.status === 'ok' && adminActions.data.length > 0
+        ? adminActions.data.length
+        : undefined,
     ai:
       aiCalls.status === 'ok'
         ? (aiCalls.data?.totals?.calls ?? aiCalls.data?.calls?.length ?? undefined)
@@ -846,6 +853,8 @@ export function Security({
           {activeTab === 'ai' && (
             <AiUsageTab resource={aiCalls} events={events} onOpenRequest={handleOpenRequest} />
           )}
+
+          {activeTab === 'actions' && <ActionsTab actions={adminActions} />}
 
           {activeTab === 'detector' && (
             <DetectorTab
