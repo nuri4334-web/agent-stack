@@ -182,6 +182,20 @@ export function stepsFromResponse(response, error = null) {
     ];
   }
 
+  if (res.status === 'action_proposed') {
+    const actionSanitizeNote = alarm ? 'Secret in action' : masked > 0 ? `${masked} hidden` : '';
+    const actionSanitizeState = alarm ? 'alert' : masked > 0 ? 'note' : 'done';
+    return [
+      makeStep('identity', 'done'),
+      makeStep('authorization', 'done'),
+      makeStep('data_selection', 'skipped'),
+      makeStep('sanitization', actionSanitizeState, actionSanitizeNote),
+      makeStep('ask_ai', 'skipped'),
+      makeStep('response_check', 'skipped'),
+      makeStep('presentation', 'done'),
+    ];
+  }
+
   if (!didCallAi(res, sources)) {
     if (suspicious > 0) {
       const sanitizeNotes = [

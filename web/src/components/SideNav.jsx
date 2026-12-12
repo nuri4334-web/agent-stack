@@ -8,6 +8,7 @@ const DEFAULT_SECTIONS = [
       { id: 'overview', label: 'Overview', icon: 'shield' },
       { id: 'stopped', label: 'Stopped requests', icon: 'x' },
       { id: 'activity', label: 'Activity log', icon: 'clock' },
+      { id: 'actions', label: 'Actions', icon: 'shieldCheck' },
       { id: 'ai', label: 'AI calls & tokens', icon: 'sparkle' },
       { id: 'flagged', label: 'Flagged messages', icon: 'alert' },
       { id: 'detector', label: 'Detector', icon: 'radar' },

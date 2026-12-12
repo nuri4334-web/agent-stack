@@ -2,12 +2,13 @@ export const API_URL =
   (import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:8000';
 
 export class ApiError extends Error {
-  constructor(status, code, message, retryAfterSeconds = null) {
+  constructor(status, code, message, retryAfterSeconds = null, reason = null) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.code = code;
     this.retryAfterSeconds = retryAfterSeconds;
+    this.reason = reason;
   }
 }
 
@@ -743,4 +744,181 @@ export async function removeAdminRepo(repoId) {
     body: {},
     allowNotFound: true,
   });
+}
+
+// ---- Actions endpoints (API contract v7, section 9l / C4-C7) -----------------------------
+
+/** Lists the signed-in person's actions (GET /api/actions?status=pending|all, v7 9l / C4). */
+export async function getActions(status = 'pending') {
+  const mode = status === 'all' ? 'all' : 'pending';
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/actions?status=${encodeURIComponent(mode)}`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        'Received an invalid response from the server.',
+      );
+    }
+  }
+
+  if (!response.ok) {
+    const defaultCode = response.status === 401 ? 'UNAUTHENTICATED' : 'SERVER_ERROR';
+    const defaultMessage =
+      response.status === 401 ? 'Please sign in.' : 'Could not load actions.';
+    throw new ApiError(
+      response.status,
+      data?.error?.code || defaultCode,
+      data?.error?.message || defaultMessage,
+    );
+  }
+
+  return Array.isArray(data?.actions) ? data.actions : [];
+}
+
+/**
+ * Approves an action (POST /api/actions/{id}/approve, v7 9l / C5).
+ * Contract C5 requires a strictly empty body (any byte, even `{}`, returns 422).
+ */
+export async function approveAction(actionId) {
+  const cleanId = typeof actionId === 'string' ? actionId.trim() : '';
+  if (!cleanId) {
+    throw new ApiError(404, 'NOT_FOUND', 'This action is not available.');
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/actions/${encodeURIComponent(cleanId)}/approve`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        'Received an invalid response from the server.',
+      );
+    }
+  }
+
+  if (!response.ok) {
+    const fallbackCode =
+      response.status === 401
+        ? 'UNAUTHENTICATED'
+        : response.status === 404
+          ? 'NOT_FOUND'
+          : response.status === 409
+            ? 'ACTION_STALE'
+            : response.status === 410
+              ? 'ACTION_EXPIRED'
+              : response.status === 502
+                ? 'TARGET_ERROR'
+                : 'SERVER_ERROR';
+    const code = data?.error?.code || fallbackCode;
+    const message = data?.error?.message || 'The action could not be completed.';
+    const reason =
+      typeof data?.error?.reason === 'string' && data.error.reason
+        ? data.error.reason
+        : typeof data?.reason === 'string' && data.reason
+          ? data.reason
+          : null;
+    throw new ApiError(response.status, code, message, null, reason);
+  }
+
+  return data;
+}
+
+/**
+ * Cancels, snoozes, or dismisses an open action (POST /api/actions/{id}/cancel, v7 9l / C6).
+ * `reason` must be `'cancel' | 'not_now' | 'dismiss'`. Returns null on 204.
+ */
+export async function cancelAction(actionId, reason = 'cancel') {
+  const cleanId = typeof actionId === 'string' ? actionId.trim() : '';
+  if (!cleanId) {
+    throw new ApiError(404, 'NOT_FOUND', 'This action is not available.');
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/actions/${encodeURIComponent(cleanId)}/cancel`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ reason }),
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  if (response.status === 204 || response.ok) {
+    return null;
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    // Non-JSON error response; fall back below.
+  }
+
+  const fallbackCode =
+    response.status === 401
+      ? 'UNAUTHENTICATED'
+      : response.status === 404
+        ? 'NOT_FOUND'
+        : response.status === 409
+          ? 'ACTION_NOT_PENDING'
+          : response.status === 410
+            ? 'ACTION_EXPIRED'
+            : 'SERVER_ERROR';
+  throw new ApiError(
+    response.status,
+    data?.error?.code || fallbackCode,
+    data?.error?.message || 'Could not cancel this action.',
+  );
+}
+
+/**
+ * Admin actions log (GET /api/admin/actions?limit=100, v7 9l / C7).
+ * Keeps strictly the C7 metadata fields — never payload, title, text, diff, or result URLs.
+ */
+export async function getAdminActions(limit = 100) {
+  const data = await adminRequest(`/api/admin/actions?limit=${encodeURIComponent(limit)}`);
+  const rows = Array.isArray(data?.actions) ? data.actions : [];
+  return rows
+    .filter((row) => row && typeof row === 'object')
+    .map((row) => ({
+      id: typeof row.id === 'string' ? row.id : '',
+      created_at: typeof row.created_at === 'string' ? row.created_at : null,
+      kind: typeof row.kind === 'string' ? row.kind : '',
+      origin: typeof row.origin === 'string' ? row.origin : '',
+      requested_by: typeof row.requested_by === 'string' ? row.requested_by : null,
+      approver: typeof row.approver === 'string' ? row.approver : null,
+      status: typeof row.status === 'string' ? row.status : '',
+      decided_at: typeof row.decided_at === 'string' ? row.decided_at : null,
+      result_ref: typeof row.result_ref === 'string' ? row.result_ref : null,
+      error_code: typeof row.error_code === 'string' ? row.error_code : null,
+    }));
 }
