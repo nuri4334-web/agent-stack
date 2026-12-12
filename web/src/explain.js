@@ -338,7 +338,7 @@ export function removedMessagesOf(answerData) {
     .filter((m) => m && typeof m.channel === 'string' && typeof m.author === 'string')
     .map((m, idx) => ({
       key: `${m.channel}:${m.time || ''}:${idx}`,
-      source: m.source === 'jira' ? 'jira' : 'slack',
+      source: m.source === 'jira' || m.source === 'github' ? m.source : 'slack',
       channel: m.channel,
       author: m.author,
       time: typeof m.time === 'string' ? m.time : null,
@@ -391,8 +391,10 @@ export function normalizeFlagged(items) {
       const source =
         it.source === 'jira'
           ? 'jira'
-          : it.source === 'slack'
-            ? 'slack'
+          : it.source === 'github'
+            ? 'github'
+            : it.source === 'slack'
+              ? 'slack'
             : it.source === null && it.kind === 'question_secret'
               ? null
               : 'slack';
@@ -1239,10 +1241,11 @@ export function isJiraTargetKey(target) {
   return typeof target === 'string' && /^[A-Z][A-Z0-9]{1,9}$/.test(target);
 }
 
-/** Formats a Slack channel (#name) or Jira project key (KEY) for display. */
+/** Formats a Slack channel (#name), a Jira project key (KEY) or a GitHub repository (repo:name) for display. */
 export function formatTargetLabel(target, source = null) {
   if (!target || typeof target !== 'string') return '';
   if (source === 'jira' || (!source && isJiraTargetKey(target))) return target;
+  if (source === 'github') return target.startsWith('repo:') ? target : `repo:${target}`;
   return target.startsWith('#') ? target : `#${target}`;
 }
 

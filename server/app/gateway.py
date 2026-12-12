@@ -20,7 +20,7 @@ from .actions.commands import Command, parse_command
 from .audit.event_limit import UnauthenticatedEventLimiter, unauthenticated_event_limiter
 from .audit.log import AuditWriteError, write_ai_call, write_event
 from .audit.rules import add_counts, gateway_event, screen_masked
-from .data_selection.github import decide_github_access, repo_names_in_question
+from .data_selection.github import decide_github_access, repo_names_in_question, select_repo_files
 from .data_selection.jira import decide_jira_access, jira_people_names, jira_targets_in_question, select_jira_items
 from .data_selection.rules import (
     MESSAGE_LIMIT, channel_words_in_question, channels_in_question, decide_access, named_channel_id,
@@ -89,7 +89,7 @@ SUSPICIOUS_CHECK: Callable[[str], "bool | DetectorVerdict"] = _detector_says_sus
 NO_ACCESS_ANSWER = "There is no channel, project or repository you can ask about with this name."
 NO_MESSAGES_ANSWER = "No messages were found for this question."
 NEEDS_TARGET_ANSWER = "Which channel, project or repository? Pick one with #, @ or repo:."  # S5-04 produces this status
-NO_FILES_ANSWER = "No files were found for this question."  # S6-02: a repo-only question (files come with S6-04)
+NO_FILES_ANSWER = "No files were found for this question."  # S6-02/S6-04: a repo-only question with no file to send
 
 DEFAULT_SYSTEM_INSTRUCTION = (
     "You are a secure assistant that summarizes internal Slack messages. "
@@ -118,6 +118,11 @@ FRAME_TAG_ATTEMPTS = 10
 _FRAME_LINE = re.compile(r"^[ \t]*<<</?msg-[a-z0-9]+>>>[ \t]*\r?\n?", re.MULTILINE)
 
 
+def detector_source(source: str) -> str:
+    """The detector's name for a message source: a repository file is "repo" (S6-04), the others stay as they are."""
+    return "repo" if source == "github" else source
+
+
 def _utc_now() -> datetime:
     return datetime.now(timezone.utc)
 
@@ -141,6 +146,8 @@ class RequestContext:
     readable_repo_ids: tuple[str, ...] | None = None
     # Message texts, placeholders and (after presentation) real values: never in repr (S3-12).
     selected_messages: list[SourceMessage] = field(default_factory=list, repr=False)  # masked by the sanitization step
+    # S6-04: the repository map lines of a repo question ("<path or '/'>: <line>"); masked by the sanitization step.
+    map_context: list[str] = field(default_factory=list, repr=False)
     sources: list[SourceMessage] = field(default_factory=list, repr=False)  # the messages really sent to the AI
     # Where and from whom the removed (suspicious) messages came; no text (set by the sanitization step).
     removed_messages: list[RemovedMessage] = field(default_factory=list, repr=False)
@@ -258,9 +265,13 @@ def data_selection(c: RequestContext) -> None:
         c.stopped = True
         return
     if no_slack and not has_jira:
-        # S6-02: only repositories are named. Placeholder until S6-04 selects files: no AI call, status ok.
-        c.reason_code = "NO_GITHUB_DATA"
-        c.stopped = True
+        # S6-04: only repositories are named: the files of the question (no file: no AI call, status ok).
+        files = _select_repo_files(c)
+        if not files:
+            c.reason_code = "NO_GITHUB_DATA"
+            c.stopped = True
+            return
+        c.selected_messages = files
         return
     if no_slack:
         _select_jira(c, [])
@@ -289,6 +300,26 @@ def data_selection(c: RequestContext) -> None:
         _select_jira(c, selection.messages)
 
 
+def _select_repo_files(c: RequestContext) -> list[SourceMessage]:
+    """S6-04: the file excerpts of the repositories the question names and the decision allows.
+
+    Without a repository decision (None) or without "repo:" nothing is read. The limits are read at call time. Files
+    whose stored verdict is suspicious (or missing) get a stored "suspicious" verdict, so the detector is not called
+    for them and the sanitization step removes them.
+    """
+    if not c.readable_repo_ids or not repo_names_in_question(c.question):
+        return []
+    selection = select_repo_files(
+        c.connection, c.question, c.readable_repo_ids,
+        max_files=settings.REPO_QUESTION_MAX_FILES, max_lines=settings.REPO_QUESTION_MAX_LINES,
+    )
+    c.map_context = list(selection.map_context)
+    c.stored_verdicts = c.stored_verdicts | {
+        item_id: StoredVerdict(suspicious=True, score=None, rule_hit=False) for item_id in selection.flagged_ids
+    }
+    return list(selection.files)
+
+
 def _select_jira(c: RequestContext, slack_messages: list[SourceMessage]) -> None:
     """Adds the Jira items to the Slack messages (S5-01): at most MESSAGE_LIMIT in total, the newest, oldest first.
 
@@ -312,11 +343,12 @@ def _select_jira(c: RequestContext, slack_messages: list[SourceMessage]) -> None
         c.stored_verdicts = c.stored_verdicts | {
             item_id: verdict for item_id, verdict in jira.stored_verdicts.items() if item_id in kept_ids
         }
-    if not messages:
+    files = _select_repo_files(c)  # S6-04: a mixed question: the files have their own limits
+    if not messages and not files:
         c.reason_code = "NO_MESSAGES"
         c.stopped = True
         return
-    c.selected_messages = messages
+    c.selected_messages = messages + files
 
 
 # --- 4. Sanitization (S3-08, S4-02): the question and the selected messages are masked before the AI.
@@ -358,7 +390,7 @@ def sanitization(c: RequestContext) -> None:
         else:
             try:
                 check = SUSPICIOUS_CHECK  # a replaced check (tests) gets only the text
-                answer = (check(message.text, message.source) if check is _detector_says_suspicious
+                answer = (check(message.text, detector_source(message.source)) if check is _detector_says_suspicious
                           else check(message.text))
                 verdict = _verdict(answer)
             except Exception as error:
@@ -371,16 +403,30 @@ def sanitization(c: RequestContext) -> None:
             removed=suspicious,
         ))
         if suspicious:
-            removed.append((masked_message, message.author))
+            # A removed repository file is listed with its path as the "author" (S6-04).
+            removed.append((masked_message, message.path or "" if message.source == "github" else message.author))
             removed_texts.append(_held_back_text(text_secrets.text))
         else:
             kept.append((masked_message, counts))
 
+    # S6-04: the repository map lines go to the AI too: the same masks (secrets, then names and personal data).
+    map_lines: list[str] = []
+    map_counts: list[dict[str, int]] = []
+    if any(message.source == "github" for message, _ in kept):
+        for line in c.map_context:
+            line_secrets = mask_secrets(line)
+            line_vault = c.vault.mask(line_secrets.text, people)
+            map_lines.append(line_vault.text)
+            map_counts += [line_secrets.counts, line_vault.counts]
+
     _write_suspicious_messages(c, removed)
     _write_detector_scores(c, scores)
-    masked_kinds =add_counts(question_secrets.counts, question_vault.counts, *(counts for _, counts in kept))
+    masked_kinds = add_counts(
+        question_secrets.counts, question_vault.counts, *(counts for _, counts in kept), *map_counts,
+    )
 
     c.question_for_ai = question_vault.text
+    c.map_context = map_lines
     c.selected_messages = [message for message, _ in kept]
     c.masked_kinds = masked_kinds
     c.security.masked = screen_masked(masked_kinds)
@@ -392,8 +438,15 @@ def sanitization(c: RequestContext) -> None:
     ]
     if not c.selected_messages:
         # Every selected message was removed: nothing is left for the AI (API contract 8: "No messages were found").
-        c.reason_code = "NO_MESSAGES"
+        # A repository question (files only) says "No files were found" instead (S6-04).
+        repo_only = bool(removed) and all(message.source == "github" for message, _ in removed)
+        c.reason_code = "NO_GITHUB_DATA" if repo_only and _repo_only_question(c) else "NO_MESSAGES"
         c.stopped = True
+
+
+def _repo_only_question(c: RequestContext) -> bool:
+    """The question names a repository and no Slack channel and no Jira project (S6-04)."""
+    return _no_slack_target_question(c) and not jira_targets_in_question(c.question)
 
 
 HELD_BACK_TEXT_LIMIT = 1000  # characters of a removed message's text shown to the asking person (S5-17)
@@ -455,16 +508,17 @@ def ask_ai(c: RequestContext) -> None:
     if c.question_for_ai is None:
         # Defense in depth: never fall back to the unmasked question.
         raise RuntimeError("Sanitization did not run.")
-    message_lines = [
-        f"[#{m.channel} | {m.author} | {m.time}]: {m.text}"
-        for m in c.selected_messages
-    ]
+    message_lines = [_message_line(m) for m in c.selected_messages]
     data_block = "(No messages)"
+    map_part = ""
     if message_lines:
         c.frame_tag = _frame_tag_for(c)
         data_block = frame_messages(message_lines, c.frame_tag)
-    data_text = f"User question: {c.question_for_ai}\n\nRelevant messages:\n{data_block}"
-    _write_masked_text(c, _stored_text(c, data_text, data_block))
+        if c.map_context:  # S6-04: the repository map is data too, in one box of its own
+            map_box = frame_messages(["\n".join(c.map_context)], c.frame_tag)
+            map_part = f"Repository map:\n{map_box}\n\n"
+    data_text = f"User question: {c.question_for_ai}\n\n{map_part}Relevant messages:\n{data_block}"
+    _write_masked_text(c, _stored_text(c, data_text, data_block, map_part))
 
     start = time.perf_counter()
     try:
@@ -493,6 +547,12 @@ def ask_ai(c: RequestContext) -> None:
     c.output_tokens = response.output_tokens
 
 
+def _message_line(m: SourceMessage) -> str:
+    if m.source == "github":  # S6-04: a file excerpt
+        return f"[repo:{m.channel} | {m.path} | lines {m.start_line}-{m.end_line}]:\n{m.text}"
+    return f"[#{m.channel} | {m.author} | {m.time}]: {m.text}"
+
+
 def _new_frame_tag() -> str:
     """A new box code: 64 random bits as 16 lower case hex characters; never derived from the request id."""
     return secrets.token_hex(8)
@@ -504,7 +564,8 @@ def _frame_tag_for(c: RequestContext) -> str:
     A clash is practically impossible; a new code is drawn then. After FRAME_TAG_ATTEMPTS clashes the request stops.
     """
     texts = [c.question_for_ai or ""]
-    texts += [part for m in c.selected_messages for part in (m.text, m.author, m.channel)]
+    texts += [part for m in c.selected_messages for part in (m.text, m.author, m.channel, m.path or "")]
+    texts += c.map_context
     for _ in range(FRAME_TAG_ATTEMPTS):
         tag = _new_frame_tag()  # read at call time, so a test can replace it
         if c.request_id not in tag and not any(tag in text for text in texts):
@@ -542,12 +603,12 @@ def _is_risky(c: RequestContext) -> bool:
     return c.security.suspicious > 0 or bool(c.security.alarm)
 
 
-def _stored_text(c: RequestContext, data_text: str, data_block: str) -> str:
+def _stored_text(c: RequestContext, data_text: str, data_block: str, map_part: str = "") -> str:
     """The text written to masked_texts: the AI's data text for a risky request, else the same text with the question
     replaced by the mark (the message block stays the same, as proof of what the AI saw)."""
     if _is_risky(c):
         return data_text
-    return f"User question: {NOT_STORED_MARK}\n\nRelevant messages:\n{data_block}"
+    return f"User question: {NOT_STORED_MARK}\n\n{map_part}Relevant messages:\n{data_block}"
 
 
 def _write_masked_text(c: RequestContext, masked_text: str) -> None:

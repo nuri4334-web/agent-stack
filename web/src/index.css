@@ -4984,3 +4984,24 @@ button.tile-interactive.tile-warn.tile-selected {
 .map-updates-title {
   margin: 20px 0 8px;
 }
+
+/* S6-04: a repository file excerpt in the sources list (plain text, no link) */
+.source-path {
+  margin-top: 6px;
+  font-size: 13px;
+  color: var(--text);
+  word-break: break-all;
+}
+
+.source-code {
+  margin: 4px 0 0;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background-color: var(--mist);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 13px;
+  white-space: pre-wrap;
+  word-break: break-word;
+  overflow-x: auto;
+}

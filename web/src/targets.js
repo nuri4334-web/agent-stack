@@ -766,11 +766,16 @@ export function tokenizeQuestionTargets(
  * Formats source badge metadata strictly from `item.source` (API contract v6, section 8).
  * Never guesses Jira vs Slack from `id` or `channel`.
  * - `source === 'jira'`: item key extracted from `jira:<project_id>:<item_key>` (fallback: `channel`).
+ * - `source === 'github'` (S6-04): `repo:<channel>`.
  * - anything else (`'slack'` or missing): `#<channel>`.
  */
 export function formatSourceMeta(item) {
   if (!item || typeof item !== 'object') {
     return { source: 'slack', badge: '', isJira: false };
+  }
+  if (item.source === 'github') {
+    const channel = typeof item.channel === 'string' ? item.channel : '';
+    return { source: 'github', badge: channel ? `repo:${channel}` : '', isJira: false };
   }
   const isJira = item.source === 'jira';
   if (isJira) {

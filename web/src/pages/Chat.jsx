@@ -173,7 +173,7 @@ export function ChatAnswerView({
                       <Icon name="eyeOff" size={15} />
                       <span className="removed-author">{m.author}</span>
                       <span className="removed-where">
-                        {m.source === 'jira' ? m.channel : `#${m.channel}`}
+                        {m.source === 'jira' ? m.channel : m.source === 'github' ? `repo:${m.channel}` : `#${m.channel}`}
                       </span>
                       <span className="removed-time">{formatLocalTime(m.time)}</span>
                       <span className="removed-tag">Not sent to the AI</span>
@@ -215,12 +215,21 @@ export function ChatAnswerView({
                     >
                       {meta.badge}
                     </span>
-                    <span className="strong">{s.author}</span>
+                    {meta.source !== 'github' && <span className="strong">{s.author}</span>}
                     <span className="muted">{formatLocalTime(s.time)}</span>
                   </div>
-                  <div className="source-text">
-                    <MaskedText text={s.text} />
-                  </div>
+                  {meta.source === 'github' ? (
+                    <div className="source-file" data-testid="source-github">
+                      <div className="source-path mono">
+                        {`${s.path ?? ''} · lines ${s.start_line}\u2013${s.end_line}`}
+                      </div>
+                      <pre className="source-code">{s.text}</pre>
+                    </div>
+                  ) : (
+                    <div className="source-text">
+                      <MaskedText text={s.text} />
+                    </div>
+                  )}
                 </li>
               );
             })}

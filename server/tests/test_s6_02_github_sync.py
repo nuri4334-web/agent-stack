@@ -345,7 +345,8 @@ def test_not_a_collaborator(ready, client_as, monkeypatch, sent_to_ai):
 
 
 def test_allowed_repo_only_question_answers_no_files(ready, client_as, sent_to_ai):
-    body = ask(client_as("ali"), "repo:payments /src/refunds what does it do?")
+    # S6-04 (approved change): files are read now, so the "no files" case is an unknown folder.
+    body = ask(client_as("ali"), "repo:payments /nope what does it do?")
     assert body["status"] == "ok" and body["answer"] == gateway.NO_FILES_ANSWER
     assert body["sources"] == [] and sent_to_ai == []
     assert query("SELECT reason_code, decision FROM audit_events WHERE step = 'data_selection' "
