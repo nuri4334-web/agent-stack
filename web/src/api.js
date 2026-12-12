@@ -1,4 +1,5 @@
-export const API_URL = import.meta.env.VITE_API_URL || 'http://localhost:8000';
+export const API_URL =
+  (import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:8000';
 
 export class ApiError extends Error {
   constructor(status, code, message, retryAfterSeconds = null) {
@@ -348,6 +349,59 @@ export async function getGithubRepoFolders(name) {
     'Could not load folders.',
   );
   return Array.isArray(data?.folders) ? data.folders : [];
+}
+
+/**
+ * Fetches active people handles for the `+` target picker (GET /api/people/handles, v7 section 9l / C1).
+ * Keeps only `{ username }` so extra fields can never reach the screen.
+ */
+export async function getPeopleHandles() {
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/people/handles`, {
+      method: 'GET',
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError(
+        response.status,
+        'INVALID_RESPONSE',
+        'Received an invalid response from the server.',
+      );
+    }
+  }
+
+  if (!response.ok) {
+    const defaultCode = response.status === 401 ? 'UNAUTHENTICATED' : 'SERVER_ERROR';
+    const defaultMessage =
+      response.status === 401 ? 'Please sign in.' : 'Could not load people.';
+    const code = data?.error?.code || defaultCode;
+    const message = data?.error?.message || defaultMessage;
+    throw new ApiError(response.status, code, message);
+  }
+
+  if (!Array.isArray(data?.people)) {
+    return [];
+  }
+  return data.people
+    .map((person) => {
+      const username =
+        typeof person === 'string'
+          ? person.trim()
+          : person && typeof person === 'object' && typeof person.username === 'string'
+            ? person.username.trim()
+            : '';
+      return username ? { username } : null;
+    })
+    .filter(Boolean);
 }
 
 /**

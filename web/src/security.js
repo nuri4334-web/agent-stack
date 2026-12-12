@@ -334,7 +334,9 @@ export function applyChannelSelection(text, channelName, cursorIndex = text?.len
   if (!active) {
     return text;
   }
-  return `${text.slice(0, active.start)}#${cleanedChannel} ${text.slice(active.end)}`;
+  const after = text.slice(active.end);
+  const space = after.startsWith(' ') ? '' : ' ';
+  return `${text.slice(0, active.start)}#${cleanedChannel}${space}${after}`;
 }
 
 /**

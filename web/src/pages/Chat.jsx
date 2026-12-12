@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { askQuestion, getChannels, getJiraProjects } from '../api';
+import { askQuestion } from '../api';
 import Icon from '../Icon';
 import Badge from '../components/Badge';
 import Banner from '../components/Banner';
@@ -16,7 +16,6 @@ import { getCurrentSearch } from '../router';
 import {
   SECRET_ALARM_WARNING,
   canSubmitQuestion,
-  filterChannels,
   getDisplayedQuestion,
   getSuspiciousWarning,
   normalizeChannelList,
@@ -36,12 +35,14 @@ import {
 import { stepsFromResponse } from '../steps';
 import {
   TARGET_PICKER_HINT,
+  TARGET_SOURCES,
   appendTargetChip,
-  applyTargetSelection,
-  filterProjects,
+  completeTargetSelection,
   formatSourceMeta,
   getActiveTargetQuery,
+  normalizePeopleList,
   normalizeProjectList,
+  resolveTargetPickerKey,
   tokenizeQuestionTargets,
 } from '../targets';
 
@@ -257,15 +258,52 @@ export function ChatAnswerView({
   );
 }
 
-/** Main chat page: Connect Slack/Jira cards, #/@ target picker, question input, safety checks, and answer. */
+function resolveInitialItemsForTrigger(
+  trigger,
+  { initialChannels, initialProjects, initialPeople, initialTargets },
+) {
+  if (initialTargets && typeof initialTargets === 'object' && trigger in initialTargets) {
+    return initialTargets[trigger];
+  }
+  if (trigger === '#') return initialChannels;
+  if (trigger === '@') return initialProjects;
+  if (trigger === '+') return initialPeople;
+  return null;
+}
+
+function buildInitialSourceState(sources, initialProps) {
+  const map = {};
+  if (!Array.isArray(sources)) return map;
+  for (const src of sources) {
+    if (!src || typeof src.trigger !== 'string') continue;
+    const preloaded = resolveInitialItemsForTrigger(src.trigger, initialProps);
+    if (preloaded !== null && preloaded !== undefined) {
+      map[src.trigger] = { items: Array.isArray(preloaded) ? preloaded : [], loaded: true };
+    }
+  }
+  return map;
+}
+
+/** Main chat page: Connect Slack/Jira cards, target picker (#/@/+), question input, safety checks, and answer. */
 export function Chat({
   currentUser = null,
   onSessionLost,
   initialSearch = null,
   initialChannels = null,
   initialProjects = null,
+  initialPeople = null,
+  initialTargets = null,
+  initialQuestion = '',
+  initialCursor = null,
+  sources = TARGET_SOURCES,
 }) {
-  const [question, setQuestion] = useState('');
+  const startQuestion = typeof initialQuestion === 'string' ? initialQuestion : '';
+  const startCursor =
+    typeof initialCursor === 'number' && !Number.isNaN(initialCursor)
+      ? initialCursor
+      : startQuestion.length;
+
+  const [question, setQuestion] = useState(startQuestion);
   const [sentQuestion, setSentQuestion] = useState('');
   const [typing, setTyping] = useState(false);
   const [answerData, setAnswerData] = useState(null);
@@ -275,24 +313,28 @@ export function Chat({
     () => parseConnectQuery(initialSearch ?? getCurrentSearch()).notice,
   );
 
-  const [channels, setChannels] = useState(() =>
-    initialChannels ? normalizeChannelList(initialChannels) : [],
+  const [sourceState, setSourceState] = useState(() =>
+    buildInitialSourceState(sources, {
+      initialChannels,
+      initialProjects,
+      initialPeople,
+      initialTargets,
+    }),
   );
-  const [channelsLoaded, setChannelsLoaded] = useState(() => Boolean(initialChannels));
-  const [projects, setProjects] = useState(() =>
-    initialProjects ? normalizeProjectList(initialProjects) : [],
-  );
-  const [projectsLoaded, setProjectsLoaded] = useState(() => Boolean(initialProjects));
 
-  const [cursorPos, setCursorPos] = useState(0);
+  const [cursorPos, setCursorPos] = useState(startCursor);
   const [pickerDismissed, setPickerDismissed] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
   const submittingRef = useRef(false);
   const questionInputRef = useRef(null);
-  const cursorPosRef = useRef(0);
+  const cursorPosRef = useRef(startCursor);
+  const pendingSelectionRef = useRef(null);
 
   const isAdmin = currentUser?.role === 'admin';
+  const triggersKey = Array.isArray(sources)
+    ? sources.map((s) => s?.trigger || '').join('\0')
+    : '';
 
   // Clean ?connected= / ?connect_error= from the address bar once read (History replaceState).
   useEffect(() => {
@@ -300,82 +342,117 @@ export function Chat({
     clearConnectParams(window);
   }, []);
 
-  // Fetch accessible Slack channels and Jira projects once when the user is signed in.
+  // Restore input caret position after replacing a target fragment with `<trigger><value> `.
   useEffect(() => {
-    if (!currentUser || (initialChannels && initialProjects)) return undefined;
+    if (pendingSelectionRef.current === null) return;
+    const nextCursor = pendingSelectionRef.current;
+    pendingSelectionRef.current = null;
+    const el = questionInputRef.current;
+    if (!el) return;
+    if (typeof el.setSelectionRange === 'function') {
+      try {
+        el.setSelectionRange(nextCursor, nextCursor);
+      } catch {
+        // Ignore environments that do not support setSelectionRange.
+      }
+    } else {
+      el.selectionStart = nextCursor;
+      el.selectionEnd = nextCursor;
+    }
+  }, [question, cursorPos]);
+
+  // Fetch every configured target source once when the user is signed in.
+  useEffect(() => {
+    if (!currentUser || !Array.isArray(sources)) return undefined;
     let cancelled = false;
+    let sessionLostSignaled = false;
 
     async function loadTargets() {
-      if (!initialChannels) {
-        try {
-          const list = await getChannels();
-          if (!cancelled) {
-            setChannels(normalizeChannelList(list));
-            setChannelsLoaded(true);
+      await Promise.all(
+        sources.map(async (src) => {
+          if (!src || typeof src.trigger !== 'string' || typeof src.load !== 'function') {
+            return;
           }
-        } catch (err) {
-          if (!cancelled) {
-            if (err?.status === 401) {
-              onSessionLost?.();
-              return;
+          const preloaded = resolveInitialItemsForTrigger(src.trigger, {
+            initialChannels,
+            initialProjects,
+            initialPeople,
+            initialTargets,
+          });
+          if (preloaded !== null && preloaded !== undefined) {
+            return;
+          }
+          try {
+            const list = await src.load();
+            if (!cancelled) {
+              setSourceState((prev) => ({
+                ...prev,
+                [src.trigger]: { items: Array.isArray(list) ? list : [], loaded: true },
+              }));
             }
-            setChannels([]);
-            setChannelsLoaded(false);
-          }
-        }
-      }
-
-      if (!initialProjects) {
-        try {
-          const list = await getJiraProjects();
-          if (!cancelled) {
-            setProjects(normalizeProjectList(list));
-            setProjectsLoaded(true);
-          }
-        } catch (err) {
-          if (!cancelled) {
-            if (err?.status === 401) {
-              onSessionLost?.();
-              return;
+          } catch (err) {
+            if (!cancelled) {
+              if (err?.status === 401) {
+                if (!sessionLostSignaled) {
+                  sessionLostSignaled = true;
+                  onSessionLost?.();
+                }
+                return;
+              }
+              const treatAsEmptyLoaded = err?.status === 404;
+              setSourceState((prev) => ({
+                ...prev,
+                [src.trigger]: { items: [], loaded: treatAsEmptyLoaded },
+              }));
             }
-            setProjects([]);
-            setProjectsLoaded(false);
           }
-        }
-      }
+        }),
+      );
     }
 
     loadTargets();
     return () => {
       cancelled = true;
     };
-  }, [currentUser, initialChannels, initialProjects, onSessionLost]);
+  }, [
+    currentUser,
+    initialChannels,
+    initialProjects,
+    initialPeople,
+    initialTargets,
+    onSessionLost,
+    sources,
+    triggersKey,
+  ]);
 
-  const effectiveChannels = currentUser ? channels : [];
-  const effectiveProjects = currentUser ? projects : [];
-  const activeQuery = getActiveTargetQuery(question, cursorPos);
-
-  const isJiraQuery = activeQuery?.kind === 'jira';
-  const filteredTargets = activeQuery
-    ? isJiraQuery
-      ? projectsLoaded
-        ? filterProjects(effectiveProjects, activeQuery.query)
-        : []
-      : channelsLoaded
-        ? filterChannels(effectiveChannels, activeQuery.query)
-        : []
+  const effectiveChannels = currentUser
+    ? normalizeChannelList(sourceState['#']?.items ?? [])
+    : [];
+  const effectiveProjects = currentUser
+    ? normalizeProjectList(sourceState['@']?.items ?? [])
+    : [];
+  const effectivePeople = currentUser
+    ? normalizePeopleList(sourceState['+']?.items ?? [])
     : [];
 
-  const activeListLoaded = activeQuery ? (isJiraQuery ? projectsLoaded : channelsLoaded) : false;
-  const activeHasAnyItems = activeQuery
-    ? isJiraQuery
-      ? effectiveProjects.length > 0
-      : effectiveChannels.length > 0
-    : false;
+  const activeQuery = getActiveTargetQuery(question, cursorPos, sources);
+  const activeSource = activeQuery?.source || null;
+  const activeEntry = activeSource ? sourceState[activeSource.trigger] : null;
+  const activeListLoaded = Boolean(activeEntry?.loaded);
+  const activeRawItems = currentUser && activeListLoaded ? activeEntry.items : [];
+
+  const allActiveItems =
+    activeSource && activeListLoaded ? activeSource.filter(activeRawItems, '') : [];
+  const filteredTargets =
+    activeSource && activeListLoaded
+      ? activeSource.filter(activeRawItems, activeQuery.query)
+      : [];
+  const activeHasAnyItems = allActiveItems.length > 0;
 
   const isPickerOpen = Boolean(
     currentUser &&
       activeQuery &&
+      activeSource &&
       activeListLoaded &&
       !pickerDismissed &&
       (filteredTargets.length > 0 || !activeHasAnyItems),
@@ -383,7 +460,12 @@ export function Chat({
   const safeHighlightedIndex =
     filteredTargets.length > 0 ? Math.min(highlightedIndex, filteredTargets.length - 1) : 0;
 
-  const questionSegments = tokenizeQuestionTargets(question, effectiveChannels, effectiveProjects);
+  const questionSegments = tokenizeQuestionTargets(
+    question,
+    effectiveChannels,
+    effectiveProjects,
+    effectivePeople,
+  );
   const hasUnknownTarget = questionSegments.some((s) => s.color === 'red');
 
   const handleQuestionChange = (e) => {
@@ -400,66 +482,60 @@ export function Chat({
 
   const handleSelectTarget = (value) => {
     const currentCursor = cursorPosRef.current || question.length;
-    const active = getActiveTargetQuery(question, currentCursor);
+    const active = getActiveTargetQuery(question, currentCursor, sources);
     if (!active) return;
-    const nextValue = applyTargetSelection(question, value, currentCursor);
-    const insertedLength =
-      active.kind === 'jira'
-        ? String(typeof value === 'string' ? value : value?.key || '')
-            .trim()
-            .replace(/^@+/, '').length
-        : String(typeof value === 'string' ? value : value?.name || '')
-            .trim()
-            .replace(/^#+/, '').length;
-    const nextCursor = active.start + insertedLength + 2;
+    const { text: nextValue, cursor: nextCursor } = completeTargetSelection(
+      question,
+      value,
+      currentCursor,
+      sources,
+    );
     cursorPosRef.current = nextCursor;
+    pendingSelectionRef.current = nextCursor;
     setQuestion(nextValue);
     setCursorPos(nextCursor);
     setPickerDismissed(false);
     setHighlightedIndex(0);
-    questionInputRef.current?.focus();
+    const el = questionInputRef.current;
+    el?.focus?.();
+    if (el && typeof el.setSelectionRange === 'function') {
+      try {
+        el.setSelectionRange(nextCursor, nextCursor);
+      } catch {
+        // Applied after render in useEffect.
+      }
+    }
   };
 
   const handlePickTargetChip = (kind, value) => {
     const nextValue = appendTargetChip(question, kind, value);
     const nextCursor = nextValue.length;
     cursorPosRef.current = nextCursor;
+    pendingSelectionRef.current = nextCursor;
     setQuestion(nextValue);
     setCursorPos(nextCursor);
     setPickerDismissed(true);
     setHighlightedIndex(0);
-    questionInputRef.current?.focus();
+    questionInputRef.current?.focus?.();
   };
 
   const handleQuestionKeyDown = (e) => {
-    if (!isPickerOpen) return;
+    const decision = resolveTargetPickerKey(e.key, {
+      open: isPickerOpen,
+      shiftKey: Boolean(e.shiftKey),
+      items: filteredTargets,
+      highlightedIndex: safeHighlightedIndex,
+      source: activeSource,
+    });
+    if (!decision.handled) return;
 
-    if (e.key === 'Escape') {
-      e.preventDefault();
+    e.preventDefault();
+    if (decision.action === 'close') {
       setPickerDismissed(true);
-      return;
-    }
-
-    if (filteredTargets.length === 0) return;
-
-    if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setHighlightedIndex((prev) => (prev + 1) % filteredTargets.length);
-      return;
-    }
-
-    if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setHighlightedIndex((prev) => (prev - 1 + filteredTargets.length) % filteredTargets.length);
-      return;
-    }
-
-    if (e.key === 'Enter') {
-      const selected = filteredTargets[safeHighlightedIndex];
-      if (selected) {
-        e.preventDefault();
-        handleSelectTarget(isJiraQuery ? selected.key : selected);
-      }
+    } else if (decision.action === 'move') {
+      setHighlightedIndex(decision.index);
+    } else if (decision.action === 'select') {
+      handleSelectTarget(decision.value);
     }
   };
 
@@ -583,6 +659,7 @@ export function Chat({
                     data-target-kind={seg.kind}
                     data-channel={seg.channel || undefined}
                     data-project={seg.project || undefined}
+                    data-person={seg.person || undefined}
                     data-color={seg.color}
                   >
                     {seg.text}
@@ -610,9 +687,10 @@ export function Chat({
 
             <TargetPicker
               open={isPickerOpen}
-              kind={activeQuery?.kind || 'slack'}
-              items={filteredTargets}
-              hasAnyItems={activeHasAnyItems}
+              source={activeSource}
+              sources={sources}
+              trigger={activeSource?.trigger || ''}
+              filteredItems={filteredTargets}
               highlightedIndex={safeHighlightedIndex}
               onSelect={handleSelectTarget}
             />
