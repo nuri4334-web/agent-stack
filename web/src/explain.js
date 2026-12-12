@@ -391,8 +391,10 @@ export function normalizeFlagged(items) {
       const source =
         it.source === 'jira'
           ? 'jira'
-          : it.source === 'slack'
-            ? 'slack'
+          : it.source === 'github'
+            ? 'github'
+            : it.source === 'slack'
+              ? 'slack'
             : it.source === null && it.kind === 'question_secret'
               ? null
               : 'slack';

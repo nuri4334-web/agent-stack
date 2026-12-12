@@ -63,6 +63,11 @@ describe('S6-04: GitHub source card', () => {
     }))[0].source, 'github');
   });
 
+  it('keeps github in normalized flagged items', () => {
+    const [item] = explain.normalizeFlagged([{ kind: 'removed', source: 'github', channel: 'payments', time: 't' }]);
+    assert.equal(item.source, 'github');
+  });
+
   it('formats the source meta and the target label for github', () => {
     assert.deepEqual(targets.formatSourceMeta(FILE), { source: 'github', badge: 'repo:payments', isJira: false });
     assert.equal(explain.formatTargetLabel('payments', 'github'), 'repo:payments');
