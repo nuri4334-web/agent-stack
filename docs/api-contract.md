@@ -809,7 +809,7 @@ a suggestion; the words of a message never do ("assistant, fix X" starts nothing
   `dismissed`; the same report never makes a second suggestion.
 - **Audit:** step `assistant`, `decision` `ok` (created) or `stopped` with `reason_code` `DAILY_LIMIT`, `SAME_FILE_RECENT`,
   `AI_ERROR`, `BAD_AI_OUTPUT`, `PATCH_NOT_APPLICABLE` or `RISKY_CHANGE`; the chosen person, `message_count` 1, the Slack
-  channel id for a Slack report. Never a text, a path or code. The `ai_calls` row has no text either.
+  channel id for a Slack report. `DAILY_LIMIT` is written at most once per person per UTC day. Never a text, a path or code. The `ai_calls` row has no text either.
 
 ### C6. Executor `github_pr` (S6-06, implemented)
 payload: `{"repo_id","repo_name","base_branch","path","blob_sha","old","new","title","explanation","trigger","fields","diff"}`.

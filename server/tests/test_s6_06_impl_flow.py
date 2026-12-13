@@ -352,3 +352,13 @@ def test_jira_trigger(monkeypatch):
     execute("UPDATE jira_items SET assignee_id = NULL, kind = 'comment'")
     execute("DELETE FROM assistant_seen")
     assert run(FakeAI(), monkeypatch).created == 0
+
+
+def test_daily_limit_row_once_per_person_per_day(monkeypatch):
+    write_world(monkeypatch)
+    monkeypatch.setattr(settings, "ASSISTANT_DAILY_SUGGESTIONS", 0)
+    fake_ai = FakeAI()
+    run(fake_ai, monkeypatch)
+    run(fake_ai, monkeypatch)
+    assert [a[2] for a in audit()] == ["DAILY_LIMIT"]
+    assert fake_ai.calls == [] and rows("SELECT 1 FROM assistant_seen") == []

@@ -499,6 +499,11 @@ class _Run:
         request_id = _new_request_id()
 
         def stop(code: str) -> None:
+            if code == DAILY_LIMIT and connection.execute(
+                "SELECT 1 FROM audit_events WHERE step = 'assistant' AND reason_code = ? AND person_id = ? "
+                "AND date(created_at) = ? LIMIT 1", (DAILY_LIMIT, person_id, now.date().isoformat()),
+            ).fetchone():
+                return  # one DAILY_LIMIT row per person per UTC day
             _audit(connection, self.now(), request_id, trigger, person_id, "stopped", code, started)
 
         if _daily_count(connection, person_id, now) >= settings.ASSISTANT_DAILY_SUGGESTIONS:
