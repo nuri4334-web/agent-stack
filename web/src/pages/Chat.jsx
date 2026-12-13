@@ -337,6 +337,7 @@ export function Chat({
   initialQuestion = '',
   initialCursor = null,
   sources = TARGET_SOURCES,
+  questionRequest = null,
 }) {
   const startQuestion = typeof initialQuestion === 'string' ? initialQuestion : '';
   const startCursor =
@@ -345,6 +346,8 @@ export function Chat({
       : startQuestion.length;
 
   const [question, setQuestion] = useState(startQuestion);
+  // S6-05: `questionRequest = { text, nonce }`: when the nonce changes the box holds `text` (never sent by itself).
+  const [handledNonce, setHandledNonce] = useState(null);
   const [sentQuestion, setSentQuestion] = useState('');
   const [typing, setTyping] = useState(false);
   const [answerData, setAnswerData] = useState(null);
@@ -367,11 +370,37 @@ export function Chat({
   const [pickerDismissed, setPickerDismissed] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
 
+  const requestNonce = questionRequest && typeof questionRequest === 'object' ? questionRequest.nonce : null;
+  if (requestNonce !== null && requestNonce !== undefined && requestNonce !== handledNonce) {
+    // A new request of the assistant robot: the box holds its text now (adjusted while rendering, no extra effect).
+    setHandledNonce(requestNonce);
+    if (typeof questionRequest.text === 'string') {
+      setQuestion(questionRequest.text);
+      setCursorPos(questionRequest.text.length);
+      setPickerDismissed(true);
+      setHighlightedIndex(0);
+    }
+  }
+
   const submittingRef = useRef(false);
   const questionInputRef = useRef(null);
   const cursorPosRef = useRef(startCursor);
   const pendingSelectionRef = useRef(null);
   const contextRequestsRef = useRef(new Set());
+
+  useEffect(() => {
+    if (requestNonce === null || requestNonce === undefined) return;
+    const el = questionInputRef.current;
+    if (!el) return;
+    el.focus?.();
+    const end = typeof el.value === 'string' ? el.value.length : 0;
+    cursorPosRef.current = end;
+    try {
+      el.setSelectionRange?.(end, end);
+    } catch {
+      // Not every input type supports a selection range.
+    }
+  }, [requestNonce]);
 
   const isAdmin = currentUser?.role === 'admin';
   const triggersKey = Array.isArray(sources)

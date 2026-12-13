@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentUser, logout } from './api';
+import Assistant from './components/Assistant';
 import Card from './components/Card';
 import Spinner from './components/Spinner';
 import TopBar from './components/TopBar';
@@ -26,10 +27,27 @@ export default function App() {
   const [loginNotice, setLoginNotice] = useState({ message: '', code: '' });
   const [route, setRoute] = useState(() => parseRoute(getCurrentPathname()));
 
+  // S6-05: a notification of the robot puts a ready question into the question box (it is never sent by itself).
+  const [questionRequest, setQuestionRequest] = useState(null);
+  const questionNonceRef = useRef(0);
+
   const navigate = useCallback((path) => {
     pushPath(path);
     setRoute(parseRoute(path));
+    setQuestionRequest(null);
   }, []);
+
+  const handleAskQuestion = useCallback(
+    (text) => {
+      if (typeof text !== 'string' || !text) return;
+      if (parseRoute(getCurrentPathname()).page !== 'chat') {
+        navigate(buildChatPath());
+      }
+      questionNonceRef.current += 1;
+      setQuestionRequest({ text, nonce: questionNonceRef.current });
+    },
+    [navigate],
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return undefined;
@@ -142,9 +160,21 @@ export default function App() {
             onSessionLost={handleSessionLost}
           />
         ) : (
-          <Chat currentUser={currentUser} onSessionLost={handleSessionLost} />
+          <Chat
+            currentUser={currentUser}
+            onSessionLost={handleSessionLost}
+            questionRequest={questionRequest}
+          />
         )}
       </main>
+
+      {currentUser && !isInvite && !checkingSession ? (
+        <Assistant
+          currentUser={currentUser}
+          onAskQuestion={handleAskQuestion}
+          onSessionLost={handleSessionLost}
+        />
+      ) : null}
     </div>
   );
 }
