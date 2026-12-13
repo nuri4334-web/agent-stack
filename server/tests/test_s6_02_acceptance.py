@@ -45,7 +45,7 @@ NEW_NO_ACCESS_ANSWER = "There is no channel, project or repository you can ask a
 NEW_NEEDS_TARGET_ANSWER = "Which channel, project or repository? Pick one with #, @ or repo:."
 NEW_NO_FILES_ANSWER = "No files were found for this question."
 NOT_FOUND_MESSAGE = "There is no such repository."
-ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
+ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0}
 
 ALI_GH, AYSE_GH, MERT_GH, DENIZ_GH, GUEST_GH = "7001", "7002", "7003", "7004", "7005"
 PAYMENTS, INFRA, HR_TOOLS, VAULT = "5001", "5002", "5003", "5004"
@@ -315,7 +315,7 @@ def plain_client():
 # The tables and their column counts at schema 12: schema 13 adds no table and no column.
 SCHEMA_12_COLUMNS = {
     # S6-18 (schema 14) adds audit_events.output_cleaned: 18 -> 19.
-    "actions": 14, "ai_calls": 9, "assistant_notifications": 7, "assistant_seen": 3, "audit_events": 19,
+    "actions": 14, "ai_calls": 9, "assistant_notifications": 7, "assistant_seen": 3, "audit_events": 20,  # S6-26: + caution_count
     "channel_memberships": 3, "channels": 4, "detector_measurements": 8, "detector_scores": 8,
     "github_collaborators": 3, "github_files": 9, "github_repos": 9, "github_users": 2, "invitations": 7,
     "jira_items": 13, "jira_project_access": 3, "jira_projects": 4, "jira_users": 3, "linked_accounts": 6,
@@ -325,8 +325,8 @@ SCHEMA_12_COLUMNS = {
 
 
 def test_schema_version_is_13_and_the_database_carries_it():
-    assert SCHEMA_VERSION == 15  # S6-18 made it 14, S6-04 15 (01-ORTAK-KURALLAR §3)
-    assert rows("PRAGMA user_version") == [(15,)]
+    assert SCHEMA_VERSION == 16  # S6-18 made it 14, S6-04 15, S6-26 16 (01-ORTAK-KURALLAR §3)
+    assert rows("PRAGMA user_version") == [(16,)]
 
 
 def test_schema_adds_no_table_and_no_column():

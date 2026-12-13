@@ -14,7 +14,7 @@ from tests import fake_jira
 ASK = "/api/ask"
 NO_ACCESS_ANSWER = "There is no channel, project or repository you can ask about with this name."
 NO_MESSAGES_ANSWER = "No messages were found for this question."
-ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
+ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0}
 
 
 def rows(sql: str, params=()) -> list[tuple]:

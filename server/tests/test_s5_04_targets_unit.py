@@ -141,7 +141,7 @@ def test_no_target_asks_which_one(client_as, sent_to_ai, question):
     body = _ask(client_as("ali"), question)
     assert body["status"] == "needs_target" and body["answer"] == NEEDS_TARGET_ANSWER
     assert body["sources"] == [] and body["removed_messages"] == []
-    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
+    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0}
     assert sent_to_ai == []
     assert _events(body["request_id"]) == [
         ("identity", "passed", None), ("authorization", "passed", None), ("data_selection", "stopped", "NO_TARGET"),

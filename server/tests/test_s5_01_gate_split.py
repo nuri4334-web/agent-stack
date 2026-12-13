@@ -123,7 +123,7 @@ def test_k4_a_channel_question_is_as_before_with_source_slack(client_as, sent_to
     assert body["status"] == "ok"
     assert len(body["sources"]) == 25
     assert {source["source"] for source in body["sources"]} == {"slack"}
-    assert body["security"] == {"blocked": 0, "masked": 7, "suspicious": 2, "alarm": False}
+    assert body["security"] == {"blocked": 0, "masked": 7, "suspicious": 2, "alarm": False, "caution": 0}
 
 
 def test_k4_a_question_with_named_channels_is_as_before(client_as, sent_to_ai):

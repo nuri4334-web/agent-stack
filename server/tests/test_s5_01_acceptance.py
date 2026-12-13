@@ -310,7 +310,7 @@ def test_k4_no_target_question_now_needs_target(client_as, sent_to_ai):
     assert body["status"] == "needs_target"
     assert body["answer"] == "Which channel, project or repository? Pick one with #, @ or repo:."
     assert body["sources"] == [] and body["removed_messages"] == []
-    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
+    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0}
     assert sent_to_ai == []
 
 
