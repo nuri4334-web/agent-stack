@@ -2,13 +2,118 @@
 // and extensible target picker sources (e.g. repo:, /).
 // Follows API contract v7 (sections 8, 9a, 9i, 9j, 9l / C1, C2, D), preserving all S4-11 & S5-06 rules.
 
-import { getChannels, getJiraProjects, getPeopleHandles } from './api.js';
+import {
+  getChannels,
+  getGithubRepoFolders,
+  getGithubRepos,
+  getJiraProjects,
+  getPeopleHandles,
+} from './api.js';
 import { filterChannels, getChannelTokenColor, normalizeChannelList } from './security.js';
 
-export const TARGET_PICKER_HINT = 'Pick a Slack channel with # or a Jira project with @.';
+export const TARGET_PICKER_HINT =
+  'Pick a Slack channel with #, a Jira project with @, a repository with repo: or a person with +.';
 export const EMPTY_CHANNELS_MESSAGE = 'No channels you can ask about yet';
 export const EMPTY_PROJECTS_MESSAGE = 'No projects you can ask about yet';
 export const EMPTY_PEOPLE_MESSAGE = 'No people found.';
+export const EMPTY_REPOS_MESSAGE =
+  'No repositories you can ask about. Use Connect GitHub on your profile first.';
+export const EMPTY_FOLDERS_MESSAGE = 'No folders found.';
+
+// Mirrors server/app/data_selection/github.py: `repo:<name>` not right after a letter or digit.
+const REPO_NAME_CHARS = /[A-Za-z0-9_.-]+/;
+const REPO_BEFORE_TOKEN = /(?<![A-Za-z0-9])repo:([A-Za-z0-9_.-]+)[ \t]+$/i;
+
+function extractRepoName(repo) {
+  if (typeof repo === 'string') {
+    return repo.trim().toLowerCase();
+  }
+  if (repo && typeof repo === 'object' && typeof repo.name === 'string') {
+    return repo.name.trim().toLowerCase();
+  }
+  return '';
+}
+
+function repoDisplayName(repo) {
+  if (typeof repo === 'string') return repo.trim();
+  if (repo && typeof repo === 'object' && typeof repo.name === 'string') return repo.name.trim();
+  return '';
+}
+
+/**
+ * Filters repositories (`['payments']` or `[{ name }]`) by the typed part, case-insensitively:
+ * names that start with it first, then names that contain it, each group in the given order.
+ */
+export function filterRepos(items, query = '') {
+  const list = Array.isArray(items) ? items.filter((item) => repoDisplayName(item)) : [];
+  const needle = (typeof query === 'string' ? query : '').trim().toLowerCase();
+  if (!needle) return list;
+  const starts = [];
+  const contains = [];
+  for (const item of list) {
+    const name = repoDisplayName(item).toLowerCase();
+    if (name.startsWith(needle)) starts.push(item);
+    else if (name.includes(needle)) contains.push(item);
+  }
+  return [...starts, ...contains];
+}
+
+/**
+ * Filters folder paths (`["src/", "src/refunds/"]`) by the typed part after `/`, case-insensitively:
+ * prefix match on the path first, then contains, each group in the given order.
+ */
+export function filterFolders(items, query = '') {
+  const list = Array.isArray(items)
+    ? items.filter((item) => typeof item === 'string' && item.length > 0)
+    : [];
+  const needle = (typeof query === 'string' ? query : '').trim().toLowerCase();
+  if (!needle) return list;
+  const starts = [];
+  const contains = [];
+  for (const item of list) {
+    const path = item.toLowerCase();
+    if (path.startsWith(needle)) starts.push(item);
+    else if (path.includes(needle)) contains.push(item);
+  }
+  return [...starts, ...contains];
+}
+
+/**
+ * Names written as `repo:<name>` in `text` (same rule as the server): not right after a letter or digit,
+ * `repo:` in any case, name of letters, digits, `_`, `.`, `-`, lower-cased, trailing `.` stripped.
+ * First-seen order, no repeats.
+ */
+export function repoNamesInText(text) {
+  if (typeof text !== 'string' || text.length === 0) return [];
+  const names = [];
+  const pattern = /(?<![A-Za-z0-9])repo:([A-Za-z0-9_.-]+)/gi;
+  let match = pattern.exec(text);
+  while (match) {
+    const name = match[1].toLowerCase().replace(/\.+$/, '');
+    if (name && !names.includes(name)) names.push(name);
+    match = pattern.exec(text);
+  }
+  return names;
+}
+
+/**
+ * Context of the `/` (folder) source: a `repo:<name>` token that ends right before the spaces or tabs
+ * before the token, whose name is in the loaded repository list. Returns `{ repo }` or `null`.
+ * Without a `sourceState` the list is not checked (pure text rule only).
+ */
+function folderContextOf(textBefore, sourceState) {
+  if (typeof textBefore !== 'string') return null;
+  const match = REPO_BEFORE_TOKEN.exec(textBefore);
+  if (!match) return null;
+  const name = match[1].toLowerCase().replace(/\.+$/, '');
+  if (!name) return null;
+  if (sourceState && typeof sourceState === 'object') {
+    const entry = sourceState['repo:'];
+    const items = Array.isArray(entry?.items) ? entry.items : [];
+    if (!entry?.loaded || !items.some((item) => extractRepoName(item) === name)) return null;
+  }
+  return { repo: name };
+}
 
 // API contract v6 (section 9i) & Decision K3c: @ + capital letter + 1-9 capital letters or digits.
 export const JIRA_KEY_PATTERN = /^[A-Z][A-Z0-9]{1,9}$/; // example: DEV
@@ -244,6 +349,27 @@ const DEFAULT_TARGET_SOURCES = [
     testId: 'people-picker',
     emptyText: EMPTY_PEOPLE_MESSAGE,
   },
+  {
+    trigger: 'repo:',
+    load: () => getGithubRepos(),
+    filter: (items, query) => filterRepos(items, query),
+    label: (item) => repoDisplayName(item),
+    value: (item) => repoDisplayName(item),
+    ariaLabel: 'Repositories',
+    testId: 'repo-picker',
+    emptyText: EMPTY_REPOS_MESSAGE,
+  },
+  {
+    trigger: '/',
+    contextOf: folderContextOf,
+    load: (context) => getGithubRepoFolders(context.repo),
+    filter: (items, query) => filterFolders(items, query),
+    label: (folder) => `/${folder}`,
+    value: (folder) => folder,
+    ariaLabel: 'Folders',
+    testId: 'folder-picker',
+    emptyText: EMPTY_FOLDERS_MESSAGE,
+  },
 ];
 
 if (!Array.isArray(globalThis[sourcesRegistrySymbol])) {
@@ -258,10 +384,25 @@ export const TARGET_SOURCES = globalThis[sourcesRegistrySymbol];
 
 export const PICKER_SOURCES = TARGET_SOURCES;
 
+/**
+ * Source rows with one row per trigger: when two rows share a trigger, the later one replaces the earlier one
+ * (a row added to the table overrides the built-in row of the same trigger).
+ */
+export function uniqueTargetSources(sources = TARGET_SOURCES) {
+  if (!Array.isArray(sources)) return [];
+  const lastIndex = new Map();
+  sources.forEach((src, idx) => {
+    if (src && typeof src.trigger === 'string') lastIndex.set(src.trigger, idx);
+  });
+  return sources.filter((src, idx) => !src || typeof src.trigger !== 'string' || lastIndex.get(src.trigger) === idx);
+}
+
 function kindForTrigger(trigger) {
   if (trigger === '#') return 'slack';
   if (trigger === '@') return 'jira';
   if (trigger === '+') return 'people';
+  if (trigger === 'repo:') return 'github';
+  if (trigger === '/') return 'folder';
   return trigger;
 }
 
@@ -275,7 +416,7 @@ export function findTargetSource({ source = null, trigger = '', kind = '' } = {}
   }
   const list = Array.isArray(sources) ? sources : TARGET_SOURCES;
   if (trigger) {
-    const byTrigger = list.find((s) => s && s.trigger === trigger);
+    const byTrigger = [...list].reverse().find((s) => s && s.trigger === trigger);
     if (byTrigger) return byTrigger;
   }
   if (kind) {
@@ -286,7 +427,11 @@ export function findTargetSource({ source = null, trigger = '', kind = '' } = {}
           ? '@'
           : kind === 'people' || kind === 'person' || kind === 'handle'
             ? '+'
-            : kind;
+            : kind === 'github' || kind === 'repo'
+              ? 'repo:'
+              : kind === 'folder'
+                ? '/'
+                : kind;
     const byKind = list.find((s) => s && s.trigger === mappedTrigger);
     if (byKind) return byKind;
   }
@@ -297,8 +442,15 @@ export function findTargetSource({ source = null, trigger = '', kind = '' } = {}
  * Finds an active picker query at the end of `text.slice(0, cursorIndex)` across all configured `sources`.
  * - `+` uses the single C2 rule (`matchPlusHandle` with `allowPartial: true`).
  * - `#`, `@`, and extensible triggers (`repo:`, `/`, etc.) match at the start of `text` or after whitespace.
+ * - A source with `contextOf(textBefore, sourceState)` applies only when it returns an object (its `context`);
+ *   `cacheKey` is `trigger` or `trigger:JSON(context)`.
  */
-export function getActiveTargetQuery(text, cursorIndex = text?.length, sources = TARGET_SOURCES) {
+export function getActiveTargetQuery(
+  text,
+  cursorIndex = text?.length,
+  sources = TARGET_SOURCES,
+  sourceState = undefined,
+) {
   if (typeof text !== 'string' || text.length === 0 || !Array.isArray(sources)) {
     return null;
   }
@@ -318,7 +470,7 @@ export function getActiveTargetQuery(text, cursorIndex = text?.length, sources =
   const tokenStart = wsMatch.index;
   const trailingToken = wsMatch[0];
 
-  const orderedSources = [...sources]
+  const orderedSources = uniqueTargetSources(sources)
     .filter((s) => s && typeof s.trigger === 'string' && s.trigger.length > 0)
     .sort((a, b) => b.trigger.length - a.trigger.length);
 
@@ -336,14 +488,23 @@ export function getActiveTargetQuery(text, cursorIndex = text?.length, sources =
             start: plusMatch.start,
             end: plusMatch.end,
             source: src,
+            context: null,
+            cacheKey: src.trigger,
           };
         }
       }
       continue;
     }
 
-    if (!trailingToken.startsWith(src.trigger)) {
+    if (trailingToken.slice(0, src.trigger.length).toLowerCase() !== src.trigger.toLowerCase()) {
       continue;
+    }
+    let context = null;
+    if (typeof src.contextOf === 'function') {
+      context = src.contextOf(prefix.slice(0, tokenStart), sourceState);
+      if (!context || typeof context !== 'object') {
+        continue;
+      }
     }
     const query = trailingToken.slice(src.trigger.length);
     const validQuery =
@@ -361,6 +522,8 @@ export function getActiveTargetQuery(text, cursorIndex = text?.length, sources =
       start: tokenStart,
       end: resolvedCursor,
       source: src,
+      context,
+      cacheKey: context ? `${src.trigger}:${JSON.stringify(context)}` : src.trigger,
     };
   }
 
@@ -402,6 +565,7 @@ export function completeTargetSelection(
   itemOrValue,
   cursorIndex = text?.length,
   sources = TARGET_SOURCES,
+  sourceState = undefined,
 ) {
   if (typeof text !== 'string') {
     return { text: '', cursor: 0 };
@@ -410,7 +574,7 @@ export function completeTargetSelection(
     typeof cursorIndex === 'number' && !Number.isNaN(cursorIndex)
       ? Math.min(Math.max(0, cursorIndex), text.length)
       : text.length;
-  const active = getActiveTargetQuery(text, fallbackCursor, sources);
+  const active = getActiveTargetQuery(text, fallbackCursor, sources, sourceState);
   if (!active) {
     return { text, cursor: fallbackCursor };
   }
@@ -643,6 +807,7 @@ export function tokenizeQuestionTargets(
   let channelsList = channelsOrOptions;
   let projectsList = knownProjects;
   let peopleList = knownPeople;
+  let reposList = [];
 
   if (
     channelsOrOptions &&
@@ -656,11 +821,15 @@ export function tokenizeQuestionTargets(
       channelsOrOptions.handles ??
       channelsOrOptions.knownPeople ??
       [];
+    reposList = channelsOrOptions.repos ?? channelsOrOptions.knownRepos ?? [];
   }
 
   const knownChannelSet = new Set(normalizeChannelList(channelsList));
   const knownProjectSet = new Set(normalizeProjectList(projectsList).map((p) => p.key));
   const knownPeopleSet = new Set(normalizePeopleList(peopleList));
+  const knownRepoSet = new Set(
+    (Array.isArray(reposList) ? reposList : []).map(extractRepoName).filter(Boolean),
+  );
 
   const segments = [];
   let plainStart = 0;
@@ -733,6 +902,34 @@ export function tokenizeQuestionTargets(
           continue;
         }
         i += fullToken.length;
+        continue;
+      }
+    } else if (ch === 'r' || ch === 'R') {
+      const prevChar = i > 0 ? text[i - 1] : '';
+      const repoMatch =
+        text.slice(i, i + 5).toLowerCase() === 'repo:' && !/[A-Za-z0-9]/.test(prevChar)
+          ? new RegExp(`^${REPO_NAME_CHARS.source}`).exec(text.slice(i + 5))
+          : null;
+      if (repoMatch) {
+        const name = repoMatch[0].toLowerCase().replace(/\.+$/, '');
+        const tokenEnd = i + 5 + repoMatch[0].replace(/\.+$/, '').length;
+        if (name) {
+          pushPlainUpTo(i);
+          segments.push({
+            text: text.slice(i, tokenEnd),
+            color: knownRepoSet.has(name) ? 'blue' : 'red',
+            kind: 'github',
+            target: name,
+            repo: name,
+            channel: null,
+            project: null,
+            person: null,
+          });
+          i = tokenEnd;
+          plainStart = i;
+          continue;
+        }
+        i += 5 + repoMatch[0].length;
         continue;
       }
     } else if (ch === '+') {
