@@ -43,6 +43,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Repository access and Connect GitHub (9m C1, C3, C4): `repo:<name>` targets and the access rule, `GET /api/github/repos`, `/folders`, `GET /api/github/connect`, `/callback`, `github_linked`, `GET /api/admin/repos`, `/add`, `/remove`, the GitHub sync step, the new `no_access` / `needs_target` sentences, reason codes `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, errors `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`; schema 13 | **S6-02** |
 | Repository files and the repo map (9m C2 start, C4 map): files read in the GitHub sync (`secret_file`, `binary`, `too_large` never read), an AI-written map (a line per file, folder and the repository), automatic updates with a daily limit, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, error `MAP_LINE_REFUSED`, audit step `repo_map`; no schema change | **S6-03** |
 | Repository question (9m C2): `repo:` questions are answered from file excerpts (selection by question words, limits `REPO_QUESTION_MAX_FILES` / `_LINES`, the folder map lines as context), `sources[]` items with `source: "github"`, `path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`, schema 15 (`github` in `suspicious_messages.source` and `detector_scores.source`), `message_count` counts files too | **S6-04** |
+| Code fix suggestion and the `github_pr` executor (9m C5 suggestion part, C6, C7): after each sync the server proposes a pull request for a bug report (an `origin: "assistant"` action of kind `github_pr` with a `diff`), the approved action opens a branch, one file change and a pull request on GitHub; reason codes `NO_WRITE_PERMISSION`, `FILE_CHANGED`, `PATCH_NOT_APPLICABLE`, `RISKY_CHANGE`; audit step `assistant`; a `TargetError` in an executor's recheck is a `502 TARGET_ERROR` (9l); no schema change (stays 15) | **S6-06** |
 | The detector uses Musa's Sprint 6 model (`detector-s6`) at threshold `0.98`; `GET /api/admin/detector` shows `"threshold": 0.98`; the detector version changes, so every stored verdict is re-scanned by the next sync | **S6-08** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
@@ -628,6 +629,8 @@ Session required. Empty body: any byte, even `{}`, → `422`.
    (the second gets `409 ACTION_NOT_PENDING` or the same `410`).
 4. Every check above runs again from the database and the settings. A failed check → status `failed`, `error_code` =
    the reason, `409 {"error": {"code": "ACTION_STALE", "message": "…", "reason": "<CODE>"}}`. Nothing is sent.
+   (S6-06) An executor's `recheck` may ask the outside service (a live check, `github_pr`); if that fails it raises a
+   `TargetError`, which is handled exactly like a failure of `execute`: `failed`, audit `error`, `502 TARGET_ERROR`.
 5. Success → `200 {"action": {…, "status": "done", "result": {"ref": "DEV-15", "url": "https://…"}}}`.
    A Slack / Jira error → status `failed`, `error_code` `TARGET_ERROR` (or `ISSUE_TYPE_MISSING`), `502 TARGET_ERROR`.
    Never `200`. The payload is cleared (`{}`) in every final status.
@@ -775,19 +778,67 @@ All admin only (`401` / `403`); the POSTs need `Content-Type: application/json` 
   collaborators of a repository cannot be read, its collaborator rows are deleted until a sync succeeds. It writes a
   `sync_runs` row (`source = github`) and an audit row `github_sync` (counts only).
 
-### C5. Assistant (filled by S6-07)
-`GET /api/assistant/feed`, `POST /api/assistant/notifications/{id}/dismiss`.
+### C5. Assistant (the code suggestion by S6-06; the feed by S6-07)
+`GET /api/assistant/feed`, `POST /api/assistant/notifications/{id}/dismiss` (S6-07, not yet in effect).
 
-### C6. Executor `github_pr` (filled by S6-06)
-The approved pull request: recheck, execute, reason codes `NO_WRITE_PERMISSION`, `FILE_CHANGED`, `PATCH_NOT_APPLICABLE`,
-`RISKY_CHANGE`.
+**Code fix suggestion (S6-06, implemented).** After every sync (the `assistant` step runs after the GitHub step, in the
+automatic loop, the admin's "Sync now" and a `command` sync) the server looks at new bug reports. Only server rules start
+a suggestion; the words of a message never do ("assistant, fix X" starts nothing, the AI has no tools).
+- **Trigger:** a Slack message of an `allowed` channel (by id, in `ALLOWED_CHANNELS`, not in `BLOCKED_CHANNELS`) or a Jira
+  issue of an allowed project, sent in the last 24 hours, whose text holds a bug word as a whole word (`error`,
+  `exception`, `500`, `crash`, `fails`, `failing`, `bug`, `traceback`, `hata`, `patlıyor`, `çöküyor`), whose stored detector
+  verdict is "not suspicious" with a stored score below `ASSISTANT_GRAY_MIN` (no verdict or no score = not checked = no
+  suggestion).
+- **File:** the best readable file (S6-04 style scoring: words of the report in the path or the map line first, then in the
+  text; bug words do not count) of an allowed, not blocked repository; a file with more than 400 lines, a flagged file and a
+  risky path (C7) are never candidates. No word in a path or map line → no suggestion.
+- **Person:** an active person whose linked GitHub account is a `write` / `maintain` / `admin` collaborator of the repository
+  and who may read the place of the report (the question-time rule): the person mentioned in the report (Slack mention, Jira
+  assignee), else the last author of the file (`github_files.last_author_id`, read once with `GET /repos/{r}/commits?path=`).
+  Nobody → no suggestion.
+- **Limits:** a report is handled once per person (`assistant_seen`); at most `ASSISTANT_DAILY_SUGGESTIONS` suggestions per
+  person per UTC day; one suggestion per person and file in 24 hours (a Slack and a Jira report of the same bug give one);
+  at most 10 AI calls per run (the rest wait for the next run).
+- **AI:** one call with three framed boxes (report, repository map lines, the file), masked like a question; it must answer
+  one JSON object `{"explanation", "old", "new"}`. The answer is checked by code: `old` must occur exactly once in the stored
+  text, neither `old` nor `new` holds `[REDACTED]` or a placeholder, the risk rules (C7) pass; the explanation goes through
+  the response check (no link). A failed check makes no suggestion; one `assistant` audit row records the code.
+- **Suggestion:** `create_action(kind="github_pr", origin="assistant", approver_id=<person>, ttl=ASSISTANT_SUGGESTION_TTL_HOURS)`.
+  `fields`: `Repository`, `File`, `Why` (`<reporter> reported this in <#channel or issue key>. <explanation>`);
+  `diff` = `{path, old, new}`. `not_now` → `snoozed` (payload kept, still approvable until it expires), `dismiss` →
+  `dismissed`; the same report never makes a second suggestion.
+- **Audit:** step `assistant`, `decision` `ok` (created) or `stopped` with `reason_code` `DAILY_LIMIT`, `SAME_FILE_RECENT`,
+  `AI_ERROR`, `BAD_AI_OUTPUT`, `PATCH_NOT_APPLICABLE` or `RISKY_CHANGE`; the chosen person, `message_count` 1, the Slack
+  channel id for a Slack report. Never a text, a path or code. The `ai_calls` row has no text either.
 
-### C7. Risk rules (filled by S6-06)
-The paths and changes for which no suggestion is made and approval refuses.
+### C6. Executor `github_pr` (S6-06, implemented)
+payload: `{"repo_id","repo_name","base_branch","path","blob_sha","old","new","title","explanation","trigger","fields","diff"}`.
+Approving (9l) runs, in order, the `recheck`: the payload is complete (else `PATCH_NOT_APPLICABLE`); GitHub is on and the
+repository is `allowed` and not blocked (else `REPO_NOT_ALLOWED`); the approver has a linked GitHub account (else
+`NO_GITHUB_ACCOUNT`); no placeholder in `old` / `new` (`PATCH_NOT_APPLICABLE`); the risk rules (`RISKY_CHANGE`); then live
+on GitHub: the approver's permission is `write` / `maintain` / `admin` (else `NO_WRITE_PERMISSION`), the file's blob sha on the
+base branch is still `blob_sha` (else `FILE_CHANGED`) and `old` occurs exactly once in the real file (else
+`PATCH_NOT_APPLICABLE`). A failure of GitHub in the live part is a `TargetError`: the action is `failed` and the answer is
+`502 TARGET_ERROR` (a `TargetError` raised by any executor's `recheck` is handled like one from `execute`).
+`execute` reads head, tree and blob again (same two checks), then makes the branch `agent-stack/fix-<first 8 of the action id>`
+from the base branch head, writes the one changed file on it (commit message = title) and opens a pull request to the base
+branch. Body: the explanation and a blank line (only if it holds no placeholder or `[REDACTED]`), then
+`Requested and approved by <username> in Agent Stack.` Result: `ref` = `PR #<n>`, `url` = the pull request's `html_url`.
+Agent Stack never merges, never writes the base branch, never force-pushes and never deletes or patches anything: the only
+GitHub writes are `POST /git/refs`, `PUT /contents/{path}` and `POST /pulls` (`app/github_connector/writer.py`, called only
+by the executor). The machine account's token needs Contents and Pull requests: Read and write (server README).
+
+### C7. Risk rules (S6-06, implemented in `app/assistant/risk.py`)
+No suggestion is made, and approval refuses with `RISKY_CHANGE`, when: the path is under `.github/` or `config/` (or contains
+`/config/`, `/.github/`) or the file name is `requirements*.txt`, `pyproject.toml`, `package.json`, `package-lock.json`,
+`Dockerfile`, `*.lock`, `.env*`, `*.pem`, `*.key` or `secrets*`; an **added** line of `new` (a line not in `old`) is an
+`import` / `from … import` line, holds `require(` or `://`, or one of `requests`, `httpx`, `urllib`, `socket`, `subprocess`,
+`os.system`, `eval(`, `exec(`, `fetch(`, `child_process`; the change is longer than 40 lines (the longer of `old` and `new`);
+or `old` covers a line that is `[REDACTED]` in the stored text. The same function runs at creation and at approval.
 
 ### C8. Reason codes (filled by the cards above)
 `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA` (S6-02, gateway codes, section 11),
-`REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED` (S6-02, HTTP errors, section 10), `MAP_LINE_REFUSED` (S6-03, HTTP error, section 10) and the codes of C6.
+`REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED` (S6-02, HTTP errors, section 10), `MAP_LINE_REFUSED` (S6-03, HTTP error, section 10) and the codes of C6 (`NO_WRITE_PERMISSION`, `FILE_CHANGED`, `PATCH_NOT_APPLICABLE`, `RISKY_CHANGE`, S6-06; they are `error_code` / `reason` values of an action and `reason_code` values of `assistant` / `action` audit rows, section 11).
 
 ## 9n. Detector hardening (v7, S6-18)
 
@@ -920,6 +971,9 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
   S6-03: repository files and the repo map (9m C4): the files step of the GitHub sync, the AI-written map and its
   automatic updates, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`,
   `MAP_LINE_REFUSED`, the audit step `repo_map` (no schema change).
+  S6-06: the code fix suggestion and the `github_pr` executor (9m C5 / C6 / C7): audit step `assistant`, reason codes
+  `NO_WRITE_PERMISSION`, `FILE_CHANGED`, `PATCH_NOT_APPLICABLE`, `RISKY_CHANGE`, the GitHub write client, a `TargetError`
+  in a recheck is `502 TARGET_ERROR` (no schema change).
   S6-04: the repository question (9m C2): file excerpts in `sources[]` (`source: "github"`, `path`, `start_line`,
   `end_line`), `removed_messages` items for flagged files, schema 15 (`github` in `suspicious_messages.source` and
   `detector_scores.source`); `message_count` counts files too.
