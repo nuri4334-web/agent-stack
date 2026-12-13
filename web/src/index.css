@@ -5546,26 +5546,42 @@ button.tile-interactive.tile-warn.tile-selected {
 }
 
 @media (max-width: 640px) {
+  /* On phones the robot sits in the sticky top bar (left of the theme button), never over the composer. */
   .assistant {
-    right: 12px;
-    bottom: 12px;
-    left: 12px;
+    top: 10px;
+    right: 134px;
+    bottom: auto;
+    left: auto;
+    z-index: 45;
     max-width: none;
   }
 
   .assistant-robot {
-    width: 52px;
-    height: 52px;
+    width: 44px;
+    height: 44px;
   }
 
   .assistant-robot-svg {
-    width: 28px;
+    width: 24px;
     height: auto;
   }
 
+  .assistant-badge {
+    top: -6px;
+    right: -6px;
+    min-width: 20px;
+    height: 20px;
+    font-size: 11px;
+    line-height: 20px;
+  }
+
   .assistant-panel {
-    width: 100%;
-    max-height: 75vh;
+    position: fixed;
+    top: 72px;
+    right: 12px;
+    left: 12px;
+    width: auto;
+    max-height: calc(100vh - 88px);
   }
 }
 
