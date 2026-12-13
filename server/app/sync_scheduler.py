@@ -210,10 +210,44 @@ def github_step(trigger: str, now: Callable[[], datetime], *, client: GitHubClie
         connection.close()
 
 
+def assistant_step(trigger: str, now: Callable[[], datetime], *, client: GitHubClient | None = None) -> str:
+    """The code fix suggestions (S6-06) after the syncs, with their own connection. Returns "ok", "skipped" or "error".
+
+    GitHub off (no token) and no client given: "skipped" (no suggestion is ever made without GitHub). No sync_runs row:
+    the audit log's `assistant` rows are the record. `client` only reads (the last author of a file).
+    """
+    if client is None and not settings.github_configured():
+        return "skipped"
+    try:
+        from .assistant import code_fix  # here: it imports the gateway
+
+        connection = connect(settings.DATABASE_PATH)
+    except Exception as error:
+        log.error("Assistant step failed: %s", type(error).__name__)
+        return "error"
+    own = client is None
+    try:
+        create_tables(connection)
+        client = make_github_client() if own else client
+        try:
+            code_fix.run_code_fix_suggestions(connection, now, client=client)
+        finally:
+            close = getattr(client, "close", None) if own else None
+            if close:
+                close()
+        return "ok"
+    except Exception as error:
+        log.error("Assistant step failed: %s", type(error).__name__)
+        return "error"
+    finally:
+        connection.close()
+
+
 def _run_steps(trigger: str, now: Callable[[], datetime], slack_client, jira_client, github_client=None) -> None:
-    """Slack first, then Jira, then GitHub. A step that fails never stops the other ones."""
+    """Slack first, then Jira, then GitHub, then the assistant. A step that fails never stops the other ones."""
     for name, step, client in (
         ("Slack", slack_step, slack_client), ("Jira", jira_step, jira_client), ("GitHub", github_step, github_client),
+        ("Assistant", assistant_step, github_client),
     ):
         try:
             step(trigger, now, client=client)

@@ -5,6 +5,7 @@ Approval (C5), in order:
 2. not pending / snoozed -> 409 ACTION_NOT_PENDING; past expires_at -> `expired`, 410 ACTION_EXPIRED;
 3. pending / snoozed -> running in one UPDATE (two parallel approvals run the executor once);
 4. the built-in recheck (checks.py) and the executor's own recheck: a reason -> `failed`, 409 ACTION_STALE;
+   a TargetError raised by the recheck (S6-06, a live check) -> `failed`, 502 TARGET_ERROR like a failure of execute;
    no executor for the kind -> the same with reason NO_EXECUTOR (the safe side);
 5. execute: a result -> `done`, 200; any error of the outside service -> `failed`, 502 TARGET_ERROR. Never 200.
 Every outcome writes one audit row of step `action` (decision ok / stopped / error, a reason code, never a text).
@@ -126,6 +127,18 @@ def list_actions(conn: sqlite3.Connection, person: SignedInPerson, include_close
     return [list_item(row) for row in rows]
 
 
+def _target_failed(conn: sqlite3.Connection, row: store.ActionRow, person: SignedInPerson, error: Exception) -> Outcome:
+    """The action failed at the outside service: `failed`, an audit `error` row, 502 TARGET_ERROR."""
+    # Only the code of a TargetError (no body, no token) or the type of anything else goes to the log.
+    code = error.code if isinstance(error, registry.TargetError) else type(error).__name__
+    log.warning("Action %s (%s) failed at the target: %s", row.id, row.kind, code)
+    reason = getattr(error, "reason", None) if isinstance(error, registry.TargetError) else None
+    error_code = reason if isinstance(reason, str) and store.is_error_code(reason) else TARGET_ERROR[0]
+    store.finish(conn, row.id, "failed", error_code=error_code)
+    _audit(conn, row.id, person.id, "error", error_code)
+    return _error(502, TARGET_ERROR)
+
+
 def approve(conn: sqlite3.Connection, action_id: str, person: SignedInPerson) -> Outcome:
     """C5. `person` is the session's person, read from the database on this request."""
     row, refused = _own_open_action(conn, action_id, person)
@@ -145,6 +158,10 @@ def approve(conn: sqlite3.Connection, action_id: str, person: SignedInPerson) ->
         reason = checks.recheck(conn, row.kind, row.payload, person)
         if reason is None:
             reason = NO_EXECUTOR if executor is None else executor.recheck(conn, row, person)
+    except registry.TargetError as error:
+        # S6-06: an executor's recheck that asks the outside service (a live permission check) may fail there.
+        # Same as a failure of `execute`: failed, 502 TARGET_ERROR, never a success and never a 500.
+        return _target_failed(conn, row, person, error)
     except Exception as error:
         log.error("Action recheck failed (action %s): %s", row.id, type(error).__name__)
         store.finish(conn, row.id, "failed")
@@ -160,14 +177,7 @@ def approve(conn: sqlite3.Connection, action_id: str, person: SignedInPerson) ->
         if not isinstance(result, registry.ActionResult) or not isinstance(result.ref, str) or not result.ref:
             raise registry.TargetError("invalid_result")
     except Exception as error:
-        # Only the code of a TargetError (no body, no token) or the type of anything else goes to the log.
-        code = error.code if isinstance(error, registry.TargetError) else type(error).__name__
-        log.warning("Action %s (%s) failed at the target: %s", row.id, row.kind, code)
-        reason = getattr(error, "reason", None) if isinstance(error, registry.TargetError) else None
-        error_code = reason if isinstance(reason, str) and store.is_error_code(reason) else TARGET_ERROR[0]
-        store.finish(conn, row.id, "failed", error_code=error_code)
-        _audit(conn, row.id, person.id, "error", error_code)
-        return _error(502, TARGET_ERROR)
+        return _target_failed(conn, row, person, error)
 
     store.finish(conn, row.id, "done", result_ref=result.ref[:200], result_url=(result.url or None) and result.url[:500])
     _audit(conn, row.id, person.id, "ok", None)

@@ -853,6 +853,13 @@ slack_action_registry.register(SlackDmExecutor())
 slack_action_registry.register(SlackPostExecutor())
 
 
+# --- S6-06 code fix suggestions ---
+from .actions import registry as github_pr_registry  # noqa: E402  (imported here so each card keeps to its own block)
+from .actions.github_pr import GitHubPrExecutor  # noqa: E402
+
+github_pr_registry.register(GitHubPrExecutor())
+
+
 # --- S6-02 github ---
 from .accounts import connect_github  # noqa: E402  (imported here so each card keeps to its own block)
 from .data_selection import github as github_selection  # noqa: E402

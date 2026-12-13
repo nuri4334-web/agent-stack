@@ -484,7 +484,10 @@ def _do_update(connection, client, repo_id, full_name, head, trigger, now, run, 
                 "is_suspicious) VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (repo_id, path) DO UPDATE SET "
                 "blob_sha = excluded.blob_sha, size = excluded.size, skipped = excluded.skipped, "
                 "clean_text = excluded.clean_text, secret_counts = excluded.secret_counts, "
-                "is_suspicious = excluded.is_suspicious",
+                "is_suspicious = excluded.is_suspicious, "
+                # S6-06: a changed file has a new last author: forget the stored one (looked up again when needed).
+                "last_author_id = CASE WHEN github_files.blob_sha = excluded.blob_sha "
+                "THEN github_files.last_author_id ELSE NULL END",
                 (repo_id, file_row.path, file_row.blob_sha, file_row.size, file_row.skipped, file_row.clean_text,
                  file_row.secret_counts, file_row.is_suspicious),
             )

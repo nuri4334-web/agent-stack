@@ -11,7 +11,8 @@ Python (FastAPI) server. All logic is here; the frontend has no keys.
 | `schemas.py` | The API contract in code: request and response formats. | Nuri |
 | `settings.py` | Reads settings from the `.env` file. | Nuri |
 | `slack_connector/` | Fetching channels, users, memberships and messages from Slack. | Nuri |
-| `github_connector/` | GitHub: the read-only client (S6-01), sync (S6-02), reading repository files (S6-03); the pull request executor comes with a later card. | Nuri |
+| `github_connector/` | GitHub: the read-only client (S6-01), sync (S6-02), reading repository files (S6-03), the writes of an approved pull request (`writer.py`, S6-06). | Nuri |
+| `assistant/` | The assistant (S6-06): the risk rules and the code fix suggestions (a server rule picks a bug report, a file and a person, asks the AI once, checks the answer, and proposes a `github_pr` action). | Nuri |
 | `repo_map/` | The repo map (S6-03): the AI-written line per file, folder and repository, automatic updates, admin edit and rebuild. | Nuri |
 | `ai/` | AI connection: Gemini and fake provider. | Boran |
 | `filters/` | Secret and name masking, hidden instruction detection. | Musa |
@@ -450,10 +451,24 @@ added (`409 REPO_BLOCKED`). The GitHub sync runs after the Slack and Jira steps 
 reads the collaborators of the allowed repositories; a person can ask `repo:<name>` only if their linked GitHub account
 is one of them, so a person removed on GitHub loses the repository at the next sync (at most `SYNC_INTERVAL_MINUTES`).
 
+### Code fix suggestions (S6-06)
+
+After every sync (the automatic loop, "Sync now") an `assistant` step runs after the GitHub step. It needs `GITHUB_TOKEN`
+(empty = skipped). A new bug report (a Slack message of an allowed channel or a Jira issue of an allowed project, last 24
+hours, with a bug word such as `error`, `500`, `crash`, `fails`, `hata`, passed by the detector below `ASSISTANT_GRAY_MIN`)
+may lead to **one** AI call with the masked report, the repo map lines and the best file, and then to a `github_pr` action
+for the person who may approve it (a write collaborator who can read the report; the mentioned person or the file's last
+author). The AI has no tools and its answer is checked by code (one JSON object, `old` exactly once in the file, no
+placeholder, no risky change); nothing happens on GitHub until that person approves the card. Approving opens a branch
+`agent-stack/fix-<id>`, changes the one file and opens a pull request to the default branch (never merged, never pushed to
+the default branch). The machine account's token needs **Contents** and **Pull requests**: Read and write. Limits:
+`ASSISTANT_DAILY_SUGGESTIONS` per person per day, one suggestion per person and file per 24 hours, 10 AI calls per run.
+The audit log gets one `assistant` row per handled report (codes and counts only: never a text, a path or code).
+
 ## GitHub setup (S6-01)
 
-Agent Stack reads GitHub with a fine-grained token of a dedicated machine account. Nothing is written to GitHub in S6-01
-(the client has read methods only). Empty `GITHUB_TOKEN` = GitHub is off: no repository is ever readable. Three steps
+Agent Stack reads GitHub with a fine-grained token of a dedicated machine account. Reading needs only read access (the client
+has read methods only); the S6-06 writes (an approved pull request) live in their own module. Empty `GITHUB_TOKEN` = GitHub is off: no repository is ever readable. Three steps
 outside the code, done by the team lead before the GitHub cards:
 
 1. **Organization and demo repositories.** Create a free GitHub organization (for example `acme-shop-demo`) with three

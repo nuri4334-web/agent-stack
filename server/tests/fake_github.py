@@ -8,11 +8,15 @@ carry the fake token as a Bearer header, else the answer is 401. An unknown path
 The data is invented and harmless (three repositories, small files, five people with mixed permissions); it is not read
 from demo-data or showcase files. Fake secrets contain EXAMPLE.
 
+S6-06: the three write endpoints of the approved pull request (a branch, one file on it, a pull request) are answered
+too; nothing is ever changed in FILES ("main" stays as it is). Every non-GET request is recorded in `writes`.
+
 S6-03: the head sha and the trees are computed from FILES at request time, so a test may change FILES
 (monkeypatch.setitem(fake_github.FILES, "payments", {...})) and the next sync sees new, changed and deleted files.
 """
 import base64
 import hashlib
+import json
 import re
 from urllib.parse import parse_qs
 
@@ -21,6 +25,7 @@ import httpx
 TOKEN = "github-token-EXAMPLE-0000"
 ORG = "acme-test"
 API_URL = "https://api.github.com"
+FIRST_PR_NUMBER = 12  # S6-06: the first pull request the fake opens is #12
 
 # (repo_id, name). Full name is "acme-test/<name>"; every repository is private and has the default branch "main".
 REPOS = [("5001", "payments"), ("5002", "infra"), ("5003", "hr-tools")]
@@ -133,6 +138,14 @@ class FakeGitHub:
     def __init__(self, *, page_size: int | None = None):
         self.page_size = page_size
         self.requests: list[httpx.Request] = []
+        # S6-06: the writes. `writes`: every non-GET request ({"method", "path", "json"}); `branches`: (repo, branch) ->
+        # head sha of a branch made by a POST; `branch_files`: (repo, branch) -> {path: bytes written there};
+        # `pulls`: the opened pull requests; `fail_writes`: "refs" / "contents" / "pulls" -> HTTP status to answer.
+        self.writes: list[dict] = []
+        self.branches: dict[tuple[str, str], str] = {}
+        self.branch_files: dict[tuple[str, str], dict[str, bytes]] = {}
+        self.pulls: list[dict] = []
+        self.fail_writes: dict[str, int] = {}
 
     def _trees(self) -> dict[str, tuple[str, str]]:
         """tree or commit sha -> (repo, folder prefix), from the current FILES (S6-03: read at request time)."""
@@ -180,7 +193,7 @@ class FakeGitHub:
     def handler(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
         if request.method != "GET":
-            return httpx.Response(405, json={"message": "Method Not Allowed"})
+            return self._write(request)
         if request.headers.get("Authorization") != f"Bearer {TOKEN}":
             return httpx.Response(401, json={"message": "Bad credentials"})
         path = request.url.path
@@ -198,6 +211,79 @@ class FakeGitHub:
             return self._not_found()
         repo, rest = found.group(1), found.group(2) or ""
         return self._repo_endpoint(request, query, repo, rest)
+
+    # -- S6-06: the writes ---------------------------------------------------------------------------------------
+    def _write(self, request: httpx.Request) -> httpx.Response:
+        try:
+            body = json.loads(request.content) if request.content else None
+        except ValueError:
+            body = None
+        self.writes.append({"method": request.method, "path": request.url.path, "json": body})
+        found = re.fullmatch(rf"/repos/{ORG}/([^/]+)/(git/refs|contents/.+|pulls)", request.url.path)
+        route = None
+        if found and found.group(1) in FILES:
+            kind = found.group(2)
+            if request.method == "POST" and kind == "git/refs":
+                route = "refs"
+            elif request.method == "PUT" and kind.startswith("contents/"):
+                route = "contents"
+            elif request.method == "POST" and kind == "pulls":
+                route = "pulls"
+        if route is None:
+            return httpx.Response(405, json={"message": "Method Not Allowed"})
+        if request.headers.get("Authorization") != f"Bearer {TOKEN}":
+            return httpx.Response(401, json={"message": "Bad credentials"})
+        if route in self.fail_writes:
+            return httpx.Response(self.fail_writes[route], json={"message": "Forced failure"})
+        repo = found.group(1)
+        if not isinstance(body, dict):
+            return httpx.Response(422, json={"message": "Validation Failed"})
+        if route == "refs":
+            return self._create_ref(repo, body)
+        if route == "contents":
+            return self._put_contents(repo, found.group(2)[len("contents/"):], body)
+        return self._open_pull(repo, body)
+
+    def _create_ref(self, repo: str, body: dict) -> httpx.Response:
+        ref, sha = body.get("ref"), body.get("sha")
+        if not isinstance(ref, str) or not ref.startswith("refs/heads/") or not isinstance(sha, str):
+            return httpx.Response(422, json={"message": "Validation Failed"})
+        branch = ref[len("refs/heads/"):]
+        if branch == "main" or (repo, branch) in self.branches:
+            return httpx.Response(422, json={"message": "Reference already exists"})
+        self.branches[(repo, branch)] = sha
+        return self._json({"ref": ref, "object": {"sha": sha}}, 201)
+
+    def _put_contents(self, repo: str, path: str, body: dict) -> httpx.Response:
+        branch, sha, content = body.get("branch"), body.get("sha"), body.get("content")
+        if not isinstance(branch, str) or branch == "main" or (repo, branch) not in self.branches:
+            return httpx.Response(422, json={"message": "Branch not found"})
+        if path not in FILES[repo]:
+            return self._not_found()
+        current = self.branch_files.get((repo, branch), {}).get(path)
+        current_sha = _sha("blob", current) if current is not None else blob_sha(repo, path)
+        if sha != current_sha:
+            return httpx.Response(409, json={"message": "Conflict"})
+        try:
+            data = base64.b64decode(content, validate=True)
+        except (TypeError, ValueError):
+            return httpx.Response(422, json={"message": "Validation Failed"})
+        self.branch_files.setdefault((repo, branch), {})[path] = data
+        commit = _sha("commit", f"{repo}:{branch}:{path}:{len(self.writes)}".encode())
+        self.branches[(repo, branch)] = commit
+        return self._json({"commit": {"sha": commit}, "content": {"path": path}})
+
+    def _open_pull(self, repo: str, body: dict) -> httpx.Response:
+        head, base = body.get("head"), body.get("base")
+        if not isinstance(head, str) or (repo, head) not in self.branches or base != "main":
+            return httpx.Response(422, json={"message": "Validation Failed"})
+        number = FIRST_PR_NUMBER + len(self.pulls)
+        url = f"https://github.com/{ORG}/{repo}/pull/{number}"
+        self.pulls.append({
+            "number": number, "repo": repo, "title": body.get("title"), "head": head, "base": base,
+            "body": body.get("body"), "html_url": url,
+        })
+        return self._json({"number": number, "html_url": url}, 201)
 
     def _repo_endpoint(self, request: httpx.Request, query: dict, repo: str, rest: str) -> httpx.Response:
         if rest == "/branches/main":
