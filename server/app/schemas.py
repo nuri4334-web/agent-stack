@@ -84,6 +84,7 @@ class SecuritySummary(BaseModel):
     masked: int = 0
     suspicious: int = 0
     alarm: bool = False  # True only if the question itself had a certain secret and the sanitization step ran (S3-08)
+    caution: int = 0  # S6-26: messages sent to the AI with the caution note (CAUTION_MIN <= score < threshold)
 
 
 # --- S6-15: actions (API contract v7, C3-C7). The card shows exactly what will be done; nothing happens before approval.

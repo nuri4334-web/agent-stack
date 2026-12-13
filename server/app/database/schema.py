@@ -20,6 +20,8 @@ S6-02 (schema 13): 'github' is a valid oauth_states.provider and sync_runs.sourc
 S6-18 (schema 14): audit_events.output_cleaned: links + images the response check removed from the answer (only on
 the response_check row; a number, never a text).
 S6-04 (schema 15): suspicious_messages.source and detector_scores.source may be 'github' (a removed repository file).
+S6-26 (schema 16): audit_events.caution_count: messages sent to the AI with the caution note (a number, never a text).
+A schema 15 database is moved to 16 in place (one ALTER TABLE); any other older version must be set up again.
 Details: docs/data-model.md
 """
 import sqlite3
@@ -28,7 +30,7 @@ from pathlib import Path
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 15
+SCHEMA_VERSION = 16
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -157,7 +159,8 @@ CREATE TABLE IF NOT EXISTS audit_events (
     duration_ms       REAL NOT NULL CHECK (duration_ms >= 0),
     output_cleaned    INTEGER NOT NULL DEFAULT 0 CHECK (
                           output_cleaned >= 0 AND (output_cleaned = 0 OR step = 'response_check')
-                      )
+                      ),
+    caution_count     INTEGER NOT NULL DEFAULT 0 CHECK (caution_count >= 0)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS audit_events_request ON audit_events (request_id);
 
@@ -416,9 +419,36 @@ def connect(path: str | Path = settings.DATABASE_PATH) -> sqlite3.Connection:
     return connection
 
 
+# S6-26: the in-place moves to the current version: old version -> the SQL that makes it the next one. ALTER TABLE ADD
+# COLUMN keeps every row; the new column goes last, as in SCHEMA_SQL, so a moved and a new database look the same.
+MIGRATIONS = {
+    15: "ALTER TABLE audit_events ADD COLUMN caution_count INTEGER NOT NULL DEFAULT 0 CHECK (caution_count >= 0);",
+}
+
+
+def _migrate(connection: sqlite3.Connection, version: int) -> int:
+    """Moves a database of a version in MIGRATIONS up to SCHEMA_VERSION, each step in one transaction."""
+    while version in MIGRATIONS and version < SCHEMA_VERSION:
+        try:
+            connection.executescript(
+                f"BEGIN IMMEDIATE;\n{MIGRATIONS[version]}\nPRAGMA user_version = {version + 1};\nCOMMIT;"
+            )
+        except sqlite3.Error:
+            if connection.in_transaction:
+                connection.rollback()
+            raise
+        version = connection.execute("PRAGMA user_version").fetchone()[0]
+    return version
+
+
 def create_tables(connection: sqlite3.Connection) -> None:
-    """Creates the tables in one transaction. Safe to run twice; existing rows are not touched."""
+    """Creates the tables in one transaction. Safe to run twice; existing rows are not touched.
+
+    S6-26: a database of a version in MIGRATIONS is first moved to SCHEMA_VERSION in place.
+    """
     version = connection.execute("PRAGMA user_version").fetchone()[0]
+    if 0 < version < SCHEMA_VERSION:
+        version = _migrate(connection, version)
     if version > SCHEMA_VERSION:
         raise RuntimeError(
             f"Database schema version ({version}) is newer than the code ({SCHEMA_VERSION})."
