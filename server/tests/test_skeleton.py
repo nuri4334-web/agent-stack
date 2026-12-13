@@ -22,7 +22,7 @@ def test_ask_returns_contract_compliant_answer(client_as):
     assert body["status"] == "ok"
     assert len(body["sources"]) == 25
     assert set(body["sources"][0]) == {"id", "source", "channel", "author", "time", "text"}
-    assert body["security"] == {"blocked": 0, "masked": 7, "suspicious": 2, "alarm": False}
+    assert body["security"] == {"blocked": 0, "masked": 7, "suspicious": 2, "alarm": False, "caution": 0}
 
 
 def test_invalid_request_returns_clear_error(client_as):

@@ -84,6 +84,7 @@ def _sprint6_settings(monkeypatch):
     monkeypatch.setattr(settings, "GITHUB_CLIENT_ID", "")
     monkeypatch.setattr(settings, "GITHUB_CLIENT_SECRET", "")
     monkeypatch.setattr(settings, "GITHUB_REDIRECT_URI", "http://localhost:8000/api/github/callback")
+    monkeypatch.setattr(settings, "CAUTION_MIN", 0.95)  # S6-26
 
 
 @pytest.fixture(autouse=True)

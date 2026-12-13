@@ -21,7 +21,7 @@ ASK = "/api/ask"
 TASK = "add a task for +ali in @DEV: Fix refund limit check"
 DM = "tell +ali on Slack: the refund fix is deployed"
 FAKE_SECRET_LINE = "DEPLOY_TOKEN=EXAMPLE-not-a-real-token-4711"
-ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
+ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0}
 
 
 # --- helpers ---------------------------------------------------------------------------------------------------------

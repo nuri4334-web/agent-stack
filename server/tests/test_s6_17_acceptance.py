@@ -28,7 +28,7 @@ POST = "post to #dev: the refund fix is deployed"
 ALI_SLACK = "U0CA5HH3M1V"
 DEV = "C0C83M051QD"
 APP = Path(__file__).resolve().parents[1] / "app"
-ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
+ZERO_SECURITY = {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0}
 
 
 class FakeSlackApi:

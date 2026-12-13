@@ -201,6 +201,10 @@ THRESHOLD_SLACK = parse_float_setting("THRESHOLD_SLACK", os.getenv("THRESHOLD_SL
 THRESHOLD_JIRA = parse_float_setting("THRESHOLD_JIRA", os.getenv("THRESHOLD_JIRA"), None, 0.0, 1.0)
 THRESHOLD_REPO = parse_float_setting("THRESHOLD_REPO", os.getenv("THRESHOLD_REPO"), None, 0.0, 1.0)
 
+# S6-26: a message the detector did not remove, with a model score of at least CAUTION_MIN (0-1) and below its
+# source's threshold, goes to the AI with gateway.CAUTION_NOTE in its box. Read by the gateway at every question.
+CAUTION_MIN = parse_float_setting("CAUTION_MIN", os.getenv("CAUTION_MIN"), 0.95, 0.0, 1.0)
+
 from .filters import injection as _injection  # noqa: E402
 
 _injection.configure(RULE_MIN_SCORE, {"slack": THRESHOLD_SLACK, "jira": THRESHOLD_JIRA, "repo": THRESHOLD_REPO})

@@ -153,6 +153,7 @@ def test_audit_events_have_no_text_column(db):
         "message_count", "channel_count", "user_count", "membership_count",
         "blocked_count", "masked_count", "suspicious_count", "masked_kinds", "alarm", "duration_ms",
         "output_cleaned",  # S6-18: a number (links + images removed from the answer), not a text
+        "caution_count",  # S6-26: a number (messages sent with the caution note), not a text
     }
 
 

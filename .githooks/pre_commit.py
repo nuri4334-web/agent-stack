@@ -26,6 +26,13 @@ except ImportError:
 
 _ZERO_REPEAT = re.compile(r"0{8,}")
 
+# Lines the secret scan flags but that are known not to be secrets: path -> exact lines (stripped). Kept narrow on
+# purpose: a whole line must match, in that file only; the product's secret filter (app.filters) is not changed.
+KNOWN_NOT_SECRET_LINES = {
+    # S6-26: the detector's token window size (a count of model tokens); the name has "TOKEN" in it.
+    "server/app/filters/injection.py": frozenset({"WINDOW_TOKENS = 2048"}),
+}
+
 
 def is_blocked_env_file(path: str) -> bool:
     """Returns True if path is a forbidden .env file (.env or .env.* except .env.example)."""
@@ -52,6 +59,11 @@ def is_fake_value(text: str) -> bool:
     return False
 
 
+def is_known_not_secret(path: str, line: str) -> bool:
+    """True for a line listed in KNOWN_NOT_SECRET_LINES for this path (exact match after strip)."""
+    return line.strip() in KNOWN_NOT_SECRET_LINES.get(path.replace("\\", "/"), frozenset())
+
+
 def check_content(path: str, content: str) -> list[tuple[str, int, str]]:
     """Scans content using mask_secrets.
     Returns a list of (path, line_number, kind).
@@ -65,7 +77,7 @@ def check_content(path: str, content: str) -> list[tuple[str, int, str]]:
 
     # 1. Single line scan
     for lineno, line in enumerate(lines, start=1):
-        if is_fake_value(line):
+        if is_fake_value(line) or is_known_not_secret(path, line):
             continue
         res = mask_secrets(line)
         if res.alarm:
@@ -79,7 +91,7 @@ def check_content(path: str, content: str) -> list[tuple[str, int, str]]:
         if (idx + 1) in alarm_lines or (idx + 2) in alarm_lines:
             continue
         pair = f"{lines[idx]}\n{lines[idx+1]}"
-        if is_fake_value(pair):
+        if is_fake_value(pair) or is_known_not_secret(path, lines[idx]) or is_known_not_secret(path, lines[idx + 1]):
             continue
         res = mask_secrets(pair)
         if res.alarm:

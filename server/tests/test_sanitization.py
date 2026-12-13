@@ -168,7 +168,7 @@ def test_other_channel_counts_personal_data_not_names(client_as, sent_to_ai):
     assert r.status_code == 200
     body = r.json()
     # #genel has no secret, two phone numbers (counted on the screen) and 6 complete names (only in the event).
-    assert body["security"] == {"blocked": 0, "masked": 2, "suspicious": 0, "alarm": False}
+    assert body["security"] == {"blocked": 0, "masked": 2, "suspicious": 0, "alarm": False, "caution": 0}
     row = _row(body["request_id"], "sanitization")
     assert (row["masked_kinds"], row["masked_count"]) == ({"person": 6, "phone": 2}, 8)
 
@@ -210,7 +210,7 @@ def test_no_access_masks_nothing_and_never_alarms(client_as, sent_to_ai, account
     assert r.status_code == 200
     body = r.json()
     assert body["status"] == "no_access"
-    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
+    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0}
     assert sent_to_ai == []
     events = _events(body["request_id"])
     assert [e["step"] for e in events] == ["identity", "authorization"]
@@ -223,7 +223,7 @@ def test_no_messages_masks_nothing_and_never_alarms(client_as, sent_to_ai):
     assert r.status_code == 200
     body = r.json()
     assert body["answer"] == gateway.NO_MESSAGES_ANSWER
-    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False}
+    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0}
     assert sent_to_ai == []
     events = _events(body["request_id"])
     assert [e["step"] for e in events] == ["identity", "authorization", "data_selection"]
@@ -403,7 +403,7 @@ def test_removed_message_is_not_sent_and_not_counted(client_as, sent_to_ai, monk
     redacted_sent = any(s.REDACTED in data for data in sent_to_ai)
     assert not redacted_sent, "the removed message was sent to the AI"
     assert len(body["sources"]) == DEV_MESSAGES - 1
-    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 1, "alarm": False}
+    assert body["security"] == {"blocked": 0, "masked": 0, "suspicious": 1, "alarm": False, "caution": 0}
     row = _row(body["request_id"], "sanitization")
     # The names of the 26 messages sent count; the removed message's author does not.
     assert (row["suspicious_count"], row["masked_kinds"], row["masked_count"]) == (

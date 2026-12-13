@@ -254,7 +254,7 @@ def test_k3_member_blocked_and_missing_channel_get_the_same_body(client_as, sent
     assert bodies[0] == {
         "status": "no_access", "answer": NEW_NO_ACCESS, "sources": [],
         "removed_messages": [],  # new field, always [] in no_access (UI branch, 29 Nov)
-        "security": {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False},
+        "security": {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0},
     }
     assert bodies[1] == bodies[0]
     assert bodies[2] == bodies[0]
@@ -266,7 +266,7 @@ def test_k3_same_body_also_for_unlinked_and_admin(client_as, sent_to_ai):
     expected = {
         "status": "no_access", "answer": NEW_NO_ACCESS, "sources": [],
         "removed_messages": [],  # new field, always [] in no_access (UI branch, 29 Nov)
-        "security": {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False},
+        "security": {"blocked": 0, "masked": 0, "suspicious": 0, "alarm": False, "caution": 0},
     }
     for name in ("unlinked", "admin", "admin_linked"):
         question = "#yonetim'i özetle" if name == "admin_linked" else "#dev'i özetle"

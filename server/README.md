@@ -495,6 +495,11 @@ Detector settings (S6-18, also in `.env.example`; an invalid value stops the ser
 `THRESHOLD_JIRA`, `THRESHOLD_REPO` (empty: the detector's threshold). Changing one changes `DETECTOR_VERSION`, so the
 next sync checks the stored messages again.
 
+Caution note (S6-26, also in `.env.example`): `CAUTION_MIN` (default `0.95`). A message the detector did not remove whose
+model score is at least `CAUTION_MIN` and below its source's threshold goes to the AI with `gateway.CAUTION_NOTE` as the
+first line of its box; `security.caution` and the `caution_count` of the sanitization event count them. No score, no
+note. Read at every question (no restart needed in tests).
+
 The client is `server/app/github_connector/client.py` (`HttpxGitHubClient`); tests use `tests/fake_github.py` and never
 reach the real GitHub. The token is sent only in the `Authorization` header; error answers are never read.
 
