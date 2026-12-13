@@ -44,11 +44,23 @@ class PersonResponse(BaseModel):
 class SourceMessage(BaseModel):
     # Slack: "<channel_id>:<ts>"; Jira (v6): "jira:<project_id>:<item_key>" (API contract 8)
     id: str
-    source: Literal["slack", "jira"] = "slack"
-    channel: str  # the Slack channel name or the Jira project key
+    source: Literal["slack", "jira", "github"] = "slack"
+    channel: str  # the Slack channel name, the Jira project key or the GitHub repository name
     author: str
     time: str  # ISO 8601 in UTC, e.g. 2026-10-22T11:05:00+00:00
     text: str
+    # S6-04: only for a "github" item (a file excerpt); absent from the JSON of slack and jira items.
+    path: str | None = None
+    start_line: int | None = None
+    end_line: int | None = None
+
+    @model_serializer(mode="wrap")
+    def _github_keys_only_for_github(self, handler):
+        data = handler(self)
+        if self.source != "github" and isinstance(data, dict):
+            for key in ("path", "start_line", "end_line"):
+                data.pop(key, None)
+        return data
 
 
 class RemovedMessage(BaseModel):
@@ -60,9 +72,9 @@ class RemovedMessage(BaseModel):
     never sent to the AI and never written to the audit log.
     """
 
-    source: Literal["slack", "jira"] = "slack"
-    channel: str  # the Slack channel name or the Jira project key
-    author: str  # the real display name, like the author of a source
+    source: Literal["slack", "jira", "github"] = "slack"
+    channel: str  # the Slack channel name, the Jira project key or (github) the repository name
+    author: str  # the real display name; for a github file the path, like the author of a source
     time: str  # ISO 8601 in UTC
     text: str  # the stored text, secrets masked, at most 1000 characters + "…" (S5-17)
 
@@ -205,7 +217,7 @@ class MaskedTextItem(BaseModel):
     channel: str | None
     text: str
     # v6 (S5-01): only for removed_suspicious items; null for sent items
-    source: Literal["slack", "jira"] | None = None
+    source: Literal["slack", "jira", "github"] | None = None
     author: str | None = None
 
 
@@ -346,7 +358,7 @@ class ErrorResponse(BaseModel):
 
 class FlaggedItem(BaseModel):
     kind: Literal["removed", "secret_masked", "question_secret"]
-    source: Literal["slack", "jira"] | None
+    source: Literal["slack", "jira", "github"] | None
     channel: str | None
     author: str | None
     time: str  # ISO 8601 in UTC
@@ -373,7 +385,7 @@ class AiCallDetail(BaseModel):
 
 class DetectorScoreItem(BaseModel):
     created_at: str
-    source: Literal["slack", "jira"]
+    source: Literal["slack", "jira", "github"]
     channel: str
     score: float | None
     rule_hit: bool

@@ -62,7 +62,7 @@ def test_suspicious_messages_has_source_and_author_name_with_defaults(db):
     db.execute("INSERT INTO suspicious_messages (request_id, created_at, channel_name, masked_text) VALUES ('a1', 't', 'dev', 'x')")
     assert db.execute("SELECT source, author_name FROM suspicious_messages").fetchone() == ("slack", "")
     with pytest.raises(sqlite3.IntegrityError):
-        db.execute("INSERT INTO suspicious_messages (request_id, created_at, channel_name, masked_text, source) VALUES ('a1', 't', 'dev', 'x', 'github')")
+        db.execute("INSERT INTO suspicious_messages (request_id, created_at, channel_name, masked_text, source) VALUES ('a1', 't', 'dev', 'x', 'teams')")  # S6-04: 'github' became valid
 
 
 @pytest.mark.parametrize("jira_id", ["DEV", "10a", "", "1 0", "١٢٣"])

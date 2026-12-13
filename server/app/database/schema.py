@@ -19,6 +19,7 @@ repo_map_updates) and the assistant tables (assistant_notifications, assistant_s
 S6-02 (schema 13): 'github' is a valid oauth_states.provider and sync_runs.source.
 S6-18 (schema 14): audit_events.output_cleaned: links + images the response check removed from the answer (only on
 the response_check row; a number, never a text).
+S6-04 (schema 15): suspicious_messages.source and detector_scores.source may be 'github' (a removed repository file).
 Details: docs/data-model.md
 """
 import sqlite3
@@ -27,7 +28,7 @@ from pathlib import Path
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 14
+SCHEMA_VERSION = 15
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -201,7 +202,7 @@ CREATE TABLE IF NOT EXISTS suspicious_messages (
     created_at    TEXT NOT NULL,
     channel_name  TEXT NOT NULL CHECK (length(channel_name) > 0),
     masked_text   TEXT NOT NULL,
-    source        TEXT NOT NULL DEFAULT 'slack' CHECK (source IN ('slack', 'jira')),
+    source        TEXT NOT NULL DEFAULT 'slack' CHECK (source IN ('slack', 'jira', 'github')),
     author_name   TEXT NOT NULL DEFAULT ''
 ) STRICT;
 CREATE INDEX IF NOT EXISTS suspicious_messages_created_at ON suspicious_messages (created_at);
@@ -284,7 +285,7 @@ CREATE TABLE IF NOT EXISTS detector_scores (
     id            INTEGER PRIMARY KEY,
     request_id    TEXT NOT NULL,
     created_at    TEXT NOT NULL,
-    source        TEXT NOT NULL CHECK (source IN ('slack', 'jira')),
+    source        TEXT NOT NULL CHECK (source IN ('slack', 'jira', 'github')),
     channel_name  TEXT NOT NULL,
     score         REAL CHECK (score IS NULL OR (score >= 0 AND score <= 1)),
     rule_hit      INTEGER NOT NULL CHECK (rule_hit IN (0, 1)),

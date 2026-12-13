@@ -112,7 +112,7 @@ export function DetectorTab({ detector, maskedTexts = [], onOpenRequest }) {
                             <span
                               className={`chip-status ${item.source === 'jira' ? 'source-jira' : 'chip-neutral'}`}
                             >
-                              {item.source === 'jira' ? 'Jira' : 'Slack'}
+                              {item.source === 'jira' ? 'Jira' : item.source === 'github' ? 'GitHub' : 'Slack'}
                             </span>
                             <span className="mono">{target}</span>
                           </span>

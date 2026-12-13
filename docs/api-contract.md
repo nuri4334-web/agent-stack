@@ -42,6 +42,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Detector hardening (9n): more invisible characters removed, tag characters outside a flag emoji always suspicious, encoded parts (base64, hex, URL encoding) decoded once and checked, a rule hit counts only with `score >= RULE_MIN_SCORE`, a threshold per source; `possible_misses` in `GET /api/admin/summary`; schema 14 (`audit_events.output_cleaned`) | **S6-18** |
 | Repository access and Connect GitHub (9m C1, C3, C4): `repo:<name>` targets and the access rule, `GET /api/github/repos`, `/folders`, `GET /api/github/connect`, `/callback`, `github_linked`, `GET /api/admin/repos`, `/add`, `/remove`, the GitHub sync step, the new `no_access` / `needs_target` sentences, reason codes `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, errors `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`; schema 13 | **S6-02** |
 | Repository files and the repo map (9m C2 start, C4 map): files read in the GitHub sync (`secret_file`, `binary`, `too_large` never read), an AI-written map (a line per file, folder and the repository), automatic updates with a daily limit, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, error `MAP_LINE_REFUSED`, audit step `repo_map`; no schema change | **S6-03** |
+| Repository question (9m C2): `repo:` questions are answered from file excerpts (selection by question words, limits `REPO_QUESTION_MAX_FILES` / `_LINES`, the folder map lines as context), `sources[]` items with `source: "github"`, `path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`, schema 15 (`github` in `suspicious_messages.source` and `detector_scores.source`), `message_count` counts files too | **S6-04** |
 | The detector uses Musa's Sprint 6 model (`detector-s6`) at threshold `0.98`; `GET /api/admin/detector` shows `"threshold": 0.98`; the detector version changes, so every stored verdict is re-scanned by the next sync | **S6-08** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
@@ -216,7 +217,7 @@ A question that itself contained secrets (from S3-08; names and personal data fr
 | `status` | `"ok"`, `"no_access"`, (v6) `"needs_target"` or (v7, S6-15) `"action_proposed"` (an action command; the answer then has the `action` field, section 9l). `needs_target`: the question names no channel, project or repository; the answer is `Which channel, project or repository? Pick one with #, @ or repo:.` (v7, S6-02; it was `Which channel or project? Pick one with # or @.`), no sources, the AI is not called, the audit reason is `NO_TARGET`. Produced from S5-04, in the `data_selection` step. |
 | `answer` | Plain text. **The frontend shows it as plain text**; links and images inside are not made active (against EchoLeak-type leaks). From S3-03 every external link or image is removed by the response check and replaced by the text `link removed`. From S6-13 a link that appears in a sent source message stays: it must be equal after the scheme and host are put in lower case and trailing punctuation is split off; images and HTML links are always removed. From S3-12 the placeholders (`PERSON_1`, `EMAIL_1` …) are restored to the real names and personal data for the asking person, in the presentation step (after the response check); only placeholders created for this request are restored, so text that already looked like a placeholder stays as it was; `[REDACTED]` is never restored. |
 | `sources` | The messages really sent to the AI, in the same order (oldest to newest), at most 50. Empty in a `no_access` answer and in the "No messages were found for this question." answer. Error answers have no `sources` field. From S4-02 messages removed as suspicious are not sent to the AI, so they are not in `sources`. |
-| `sources[].source` | (v6, S5-01) `"slack"` or `"jira"`; `"slack"` if missing. Jira items (from S5-09): `id` = `jira:<project_id>:<item_key>`, `channel` = the project key, `author` = the display name, `time` = `sent_at`. They go through the same sanitization, hidden instruction check and response check as Slack messages (names include `jira_users.display_name`). At most 50 items per question in total (Slack and Jira together, the newest). |
+| `sources[].source` | (v6, S5-01; v7, S6-04 adds `"github"`: a file excerpt, see section 9m C2) `"slack"` or `"jira"`; `"slack"` if missing. Jira items (from S5-09): `id` = `jira:<project_id>:<item_key>`, `channel` = the project key, `author` = the display name, `time` = `sent_at`. They go through the same sanitization, hidden instruction check and response check as Slack messages (names include `jira_users.display_name`). At most 50 items per question in total (Slack and Jira together, the newest). |
 | `sources[].id` | `"<channel_id>:<ts>"` (Slack channel id and message `ts`). Stable (does not change when the database is loaded again), unique, contains no message text. The frontend uses it as the list key, never the array index. |
 | `sources[].time` | ISO 8601 in **UTC** (`+00:00`). The frontend converts it to local time. |
 | `sources[].text` | The message text as stored: secrets are already `[REDACTED]`. From S3-12 names and personal data are shown with their real values to the asking person (the AI saw placeholders); `[REDACTED]` is never restored. |
@@ -679,9 +680,10 @@ answer `503 GITHUB_NOT_CONFIGURED`.
 - **Folder:** a token starting with `/` right after a `repo:` target, separated by spaces or tabs
   (`repo:payments /src/refunds`), narrows the files to that folder (`src/refunds/`). An unknown folder is no error.
 - A question whose only targets are repositories skips the Slack checks (no Slack account needed). With a `#` channel the
-  Slack rule runs first. Until S6-04 selects files, a question that names only repositories and passes the access rule
-  answers `200`, `status: "ok"`, `answer: "No files were found for this question."`, no sources, the AI is not called,
-  audit reason `NO_GITHUB_DATA` (data_selection).
+  Slack rule runs first. A question that names only repositories and passes the access rule but has no file to send (no
+  file matches, an unknown folder, or every selected file was removed by the security check) answers `200`,
+  `status: "ok"`, `answer: "No files were found for this question."`, no sources, the AI is not called, audit reason
+  `NO_GITHUB_DATA` (data_selection, or sanitization when every file was removed) (S6-04).
 - `GET /api/github/repos` (session, else `401`) → `200 {"repos": [{"name": "payments"}]}` sorted: the repositories the
   person may ask about (the same function as at question time); empty without a linked GitHub account. No audit row.
 - `GET /api/github/repos/{name}/folders` (session) → `200 {"folders": ["src/", "src/refunds/"]}` (directory prefixes of
@@ -690,9 +692,30 @@ answer `503 GITHUB_NOT_CONFIGURED`.
 
 ### C2. Repository question (file reading by S6-03; selection by S6-04)
 S6-03 reads and stores the files (`github_files`: masked text, never raw) and the repo map; `GET /api/github/repos/{name}/folders`
-now lists the directory prefixes of the readable files. A repo question still answers as in C1 until S6-04: `POST /api/ask` with a
-`repo:` target will get file selection, masking, detector, `sources[]` items with `source: "github"`, `path`, `start_line`,
-`end_line` and `removed_messages` items with `source: "github"`.
+lists the directory prefixes of the readable files. From S6-04 (schema 15) `POST /api/ask` with a `repo:` target is
+answered from file excerpts, in the same 7 steps:
+
+- **data_selection.** Candidates: files not skipped, inside the folder (if given). The question words (the question without
+  its `repo:` / folder / `#` / `@` / `+` tokens, lower case, 3+ characters, no stop words) are scored against the words of the
+  file path and of its map line (then against the file text, then the path ascending); a file that matches nothing is not
+  selected. A question with no words reads the README files first. At most `REPO_QUESTION_MAX_FILES` files and
+  `REPO_QUESTION_MAX_LINES` lines in total; a file longer than the line budget is cut to the window of lines that
+  contain the most question words. The same question gives the same files. The map lines of the repository (and of the
+  folder) come first as context. A mixed question (`repo:` plus `#` / `@`) reads messages (50-message limit) and files
+  (their own limits) together.
+- **sanitization.** File text is untrusted data like a message: secrets and names are masked, and the detector runs with
+  the `repo` threshold (a file the sync flagged is not checked again, it is just removed). A removed file is not sent; it is
+  in `removed_messages` and in the `suspicious_messages` / `detector_scores` tables with `source` `github`. If every file
+  was removed and the question named only repositories, the answer is "No files were found for this question.".
+- **ask_ai.** Each file is in its own box (`[repo:<name> | <path> | lines <start>-<end>]:` and the excerpt); the map lines are
+  in one box of their own.
+
+`sources[]` item for a file excerpt: `{"id": "github:<repo_id>:<path>:<start>-<end>", "source": "github", "channel": "<repo
+name>", "author": "", "time": "<map update or sync time, UTC>", "text": "<the excerpt>", "path": "src/refunds/limits.py",
+"start_line": 1, "end_line": 11}`. `path`, `start_line` and `end_line` appear only on `github` items (Slack and Jira items keep
+exactly their keys). `removed_messages` item for a file: `source: "github"`, `channel` = the repository name, `author` = the
+path, `text` = the first 1000 characters of the excerpt (secrets masked). The audit `message_count` of the `data_selection`
+and `ask_ai` rows counts files too: it is the number of items (messages and file excerpts) selected or sent to the AI.
 
 ### C3. Connect GitHub (S6-02)
 Same shape as section 9f with `{provider}` = `github`: `GET /api/github/connect` (session; `503 CONNECT_NOT_CONFIGURED`
@@ -854,7 +877,7 @@ The frontend may show the `error.message` text to the user; messages never conta
 | `NO_GITHUB_ACCOUNT` | authorization | (v7, S6-02) The person has no linked GitHub account. |
 | `REPO_NOT_ALLOWED` | authorization | (v7, S6-02) The repository does not exist, is not `allowed`, is blocked, or GitHub is off. |
 | `NOT_REPO_COLLABORATOR` | authorization | (v7, S6-02) The person's GitHub account is not a collaborator of the repository. |
-| `NO_GITHUB_DATA` | data_selection | (v7, S6-02) The question names only repositories; no file is selected yet (S6-04). The answer is "No files were found for this question.". |
+| `NO_GITHUB_DATA` | data_selection / sanitization | (v7, S6-02; S6-04) The question names only repositories and no file was selected (no match, unknown folder), or every selected file was removed by the security check. The answer is "No files were found for this question.". |
 
 **Repo map (v7, S6-03).** The audit step `repo_map` (one row per update, rebuild and admin edit; counts only) uses
 `decision` `ok` / `error` / `stopped` and the `reason_code` values `AI_ERROR`, `GITHUB_ERROR`, `ERROR`, `DAILY_LIMIT`
@@ -897,5 +920,8 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
   S6-03: repository files and the repo map (9m C4): the files step of the GitHub sync, the AI-written map and its
   automatic updates, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`,
   `MAP_LINE_REFUSED`, the audit step `repo_map` (no schema change).
+  S6-04: the repository question (9m C2): file excerpts in `sources[]` (`source: "github"`, `path`, `start_line`,
+  `end_line`), `removed_messages` items for flagged files, schema 15 (`github` in `suspicious_messages.source` and
+  `detector_scores.source`); `message_count` counts files too.
   S6-01: settings, schema 12 and the read-only GitHub client (no endpoint yet; section 9m has the headings that
   S6-02 … S6-08 fill).

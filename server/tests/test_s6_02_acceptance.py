@@ -325,8 +325,8 @@ SCHEMA_12_COLUMNS = {
 
 
 def test_schema_version_is_13_and_the_database_carries_it():
-    assert SCHEMA_VERSION == 14  # S6-18 made it 14 (01-ORTAK-KURALLAR §3)
-    assert rows("PRAGMA user_version") == [(14,)]
+    assert SCHEMA_VERSION == 15  # S6-18 made it 14, S6-04 15 (01-ORTAK-KURALLAR §3)
+    assert rows("PRAGMA user_version") == [(15,)]
 
 
 def test_schema_adds_no_table_and_no_column():
@@ -1245,8 +1245,10 @@ def test_k2_a_collaborator_change_reaches_the_answer_after_the_sync(client_as, m
     run_sync(gh_client())
     assert last_event(ask(ali, "repo:payments nedir?")["request_id"])[2] == "NOT_REPO_COLLABORATOR"
     assert ask(deniz, "repo:payments nedir?")["status"] == "ok"
-    # S6-03 (approved change): the sync now writes the repo map with the AI; no question text reaches it.
-    assert not [data for data in sent_to_ai if data.startswith("User question:")]
+    # S6-03/S6-04 (approved change): the sync writes the repo map with the AI and repo questions now send files;
+    # every question sent to the AI carries only repository file boxes (no message from elsewhere).
+    questions = [data for data in sent_to_ai if data.startswith("User question:")]
+    assert questions and all("[repo:payments | " in data and "[#" not in data for data in questions)
 
 
 def test_k2_a_failed_collaborator_call_deletes_that_repos_rows_and_only_that_repo(client_as, monkeypatch, sent_to_ai):
@@ -1590,8 +1592,10 @@ def test_k7_after_add_a_collaborator_can_ask_and_after_remove_nobody_can(client_
     assert admin.post(f"/api/admin/repos/{PAYMENTS}/remove", json={}).status_code == 204
     assert last_event(ask(ali, "repo:payments nedir?")["request_id"])[2] == "REPO_NOT_ALLOWED"
     assert ali.get("/api/github/repos").json() == {"repos": []}
-    # S6-03 (approved change): the sync now writes the repo map with the AI; no question text reaches it.
-    assert not [data for data in sent_to_ai if data.startswith("User question:")]
+    # S6-03/S6-04 (approved change): the sync writes the repo map with the AI and repo questions now send files;
+    # every question sent to the AI carries only repository file boxes (no message from elsewhere).
+    questions = [data for data in sent_to_ai if data.startswith("User question:")]
+    assert questions and all("[repo:payments | " in data and "[#" not in data for data in questions)
 
 
 def test_k7_add_when_a_sync_is_running_still_adds_and_says_started_false(client_as, monkeypatch):
