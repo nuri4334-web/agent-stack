@@ -16,8 +16,15 @@ from tests.s6_06_impl_helpers import NOW, PATH, FakeAI, execute, github_client, 
 T0 = datetime(2026, 12, 1, 9, 0, tzinfo=timezone.utc)
 
 
-def test_assistant_step_skipped_without_github():
-    assert sync_scheduler.assistant_step("auto", lambda: NOW) == "skipped"
+def test_assistant_step_without_github_makes_no_code_fix_work(monkeypatch):
+    from app.assistant import code_fix
+
+    def boom(*_a, **_k):
+        raise AssertionError("the code fix part must not run without GitHub")
+
+    monkeypatch.setattr(code_fix, "run_code_fix_suggestions", boom)
+    assert sync_scheduler.assistant_step("auto", lambda: NOW) == "ok"
+    assert rows("SELECT 1 FROM actions") == []
 
 
 @pytest.mark.usefixtures("fixture_accounts")

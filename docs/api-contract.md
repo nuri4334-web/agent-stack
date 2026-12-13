@@ -44,6 +44,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Repository files and the repo map (9m C2 start, C4 map): files read in the GitHub sync (`secret_file`, `binary`, `too_large` never read), an AI-written map (a line per file, folder and the repository), automatic updates with a daily limit, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, error `MAP_LINE_REFUSED`, audit step `repo_map`; no schema change | **S6-03** |
 | Repository question (9m C2): `repo:` questions are answered from file excerpts (selection by question words, limits `REPO_QUESTION_MAX_FILES` / `_LINES`, the folder map lines as context), `sources[]` items with `source: "github"`, `path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`, schema 15 (`github` in `suspicious_messages.source` and `detector_scores.source`), `message_count` counts files too | **S6-04** |
 | Code fix suggestion and the `github_pr` executor (9m C5 suggestion part, C6, C7): after each sync the server proposes a pull request for a bug report (an `origin: "assistant"` action of kind `github_pr` with a `diff`), the approved action opens a branch, one file change and a pull request on GitHub; reason codes `NO_WRITE_PERMISSION`, `FILE_CHANGED`, `PATCH_NOT_APPLICABLE`, `RISKY_CHANGE`; audit step `assistant`; a `TargetError` in an executor's recheck is a `502 TARGET_ERROR` (9l); no schema change (stays 15) | **S6-06** |
+| Assistant feed (9m C5 feed part): after each sync the server makes notifications (`task_assigned`, `mentioned`) without AI; `GET /api/assistant/feed` (notifications with a fixed `label` and a new `question`, plus the waiting assistant suggestions), `POST /api/assistant/notifications/{id}/dismiss`; the robot panel on the screen; no schema change (stays 16) | **S6-05** |
 | The detector uses Musa's Sprint 6 model (`detector-s6`) at threshold `0.98`; `GET /api/admin/detector` shows `"threshold": 0.98`; the detector version changes, so every stored verdict is re-scanned by the next sync | **S6-08** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
@@ -779,8 +780,40 @@ All admin only (`401` / `403`); the POSTs need `Content-Type: application/json` 
   collaborators of a repository cannot be read, its collaborator rows are deleted until a sync succeeds. It writes a
   `sync_runs` row (`source = github`) and an audit row `github_sync` (counts only).
 
-### C5. Assistant (the code suggestion by S6-06; the feed by S6-07)
-`GET /api/assistant/feed`, `POST /api/assistant/notifications/{id}/dismiss` (S6-07, not yet in effect).
+### C5. Assistant (the code suggestion by S6-06; the feed and notifications by S6-05)
+`GET /api/assistant/feed` and `POST /api/assistant/notifications/{id}/dismiss` (S6-05, implemented). Both need a session
+like every `/api` endpoint (no session → `401 UNAUTHENTICATED`).
+
+**Notifications (S6-05, implemented).** The `assistant` step of the scheduler runs this part **first** (always, also without
+GitHub), then the code fix part. No AI, no network, no audit row, no log line with a text. For every active person, from
+rows sent in the last 24 hours (`NOTIFY_WINDOW_HOURS`):
+- `task_assigned` (source `jira`): a Jira issue whose assignee is the person's linked Jira account, in a project the person
+  may read by the question-time rule (allowed, not in `BLOCKED_JIRA_PROJECTS`, the account can browse it). `ref` = the item key.
+- `mentioned` (source `slack`): a message whose stored text holds `<@the person's Slack id>`, in a channel the person may read
+  by the question-time rule (`allowed`, in `ALLOWED_CHANNELS`, not in `BLOCKED_CHANNELS`, the person is a member). `ref` =
+  `<channel_id>:<ts>`.
+- Never for the person's own message or issue, nor for a person without the link. A text the detector marks suspicious makes
+  no notification (the stored verdict, else a live one; no verdict, for example the detector is not ready: no notification,
+  tried again at the next run). `INSERT OR IGNORE` on `UNIQUE (person_id, kind, ref)`: a dismissed notification never comes back.
+
+`GET /api/assistant/feed` → `200`:
+```json
+{"notifications": [{"id": 7, "kind": "mentioned", "source": "slack", "label": "Deniz Aydın mentioned you in #dev",
+                    "question": "#dev What did Deniz Aydın ask me?", "ref": "C123:1712345678.000100",
+                    "created_at": "2026-12-13T10:00:00+00:00"}],
+ "suggestions": [ /* action objects of 9l, as in GET /api/actions */ ]}
+```
+- `notifications`: not dismissed, of the caller, newest first, at most 30; each is checked again at read time with the same
+  question-time rule (access lost: not shown, the row stays).
+- `label` (fixed templates, no message text): `task_assigned` → `You have a new task: <item key>`; `mentioned` →
+  `<author> mentioned you in #<channel name>`.
+- `question` (new in S6-05; the screen puts it into the question box, it is never sent by itself): `task_assigned` →
+  `@<project key> What do I need to do for <item key>?`; `mentioned` → `#<channel name> What did <author> ask me?`.
+- `suggestions`: the caller's `origin: "assistant"` actions that are `pending`, or `snoozed` on an earlier UTC day ("not now"
+  hides a suggestion until the next day), not expired, newest first.
+
+`POST /api/assistant/notifications/{id}/dismiss` → `204` (sets `dismissed`; again → `204`). Another person's id, an unknown id
+and an id that is not a whole number → `404 NOT_FOUND` (the same body).
 
 **Code fix suggestion (S6-06, implemented).** After every sync (the `assistant` step runs after the GitHub step, in the
 automatic loop, the admin's "Sync now" and a `command` sync) the server looks at new bug reports. Only server rules start
@@ -978,5 +1011,7 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
   S6-04: the repository question (9m C2): file excerpts in `sources[]` (`source: "github"`, `path`, `start_line`,
   `end_line`), `removed_messages` items for flagged files, schema 15 (`github` in `suspicious_messages.source` and
   `detector_scores.source`); `message_count` counts files too.
+  S6-05: the assistant feed (9m C5): notifications `task_assigned` / `mentioned`, `GET /api/assistant/feed`,
+  `POST /api/assistant/notifications/{id}/dismiss`, the `question` field (no schema change).
   S6-01: settings, schema 12 and the read-only GitHub client (no endpoint yet; section 9m has the headings that
   S6-02 … S6-08 fill).

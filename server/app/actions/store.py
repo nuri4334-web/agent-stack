@@ -209,6 +209,23 @@ def list_for_approver(
     ]
 
 
+def list_assistant_feed(
+    conn: sqlite3.Connection, approver_id: int, now: datetime, *, limit: int = 50,
+) -> list[ActionRow]:
+    """The assistant suggestions the feed shows (S6-05): `origin = 'assistant'`, not expired, and `pending`, or `snoozed`
+    on an earlier UTC day than today ("not now" hides a suggestion until the next day). Newest first."""
+    when = _time(now)
+    today = now.astimezone(timezone.utc).date().isoformat()
+    return [
+        _row(values) for values in conn.execute(
+            f"{_SELECT} WHERE approver_id = ? AND origin = 'assistant' AND julianday(expires_at) > julianday(?) "
+            "AND (status = 'pending' OR (status = 'snoozed' AND decided_at IS NOT NULL AND date(decided_at) < ?)) "
+            "ORDER BY julianday(created_at) DESC, rowid DESC LIMIT ?",
+            (approver_id, when, today, limit),
+        ).fetchall()
+    ]
+
+
 def list_all(conn: sqlite3.Connection, limit: int) -> list[dict[str, object]]:
     """Every row for the admin page (C7), newest first: never the payload, a title, a text or a diff."""
     rows = conn.execute(
