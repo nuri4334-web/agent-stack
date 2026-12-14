@@ -392,18 +392,33 @@ def test_real_loader_is_offline_pinned_and_without_remote_code(monkeypatch, tmp_
     assert classifier._index == 1
 
 
-def test_slow_tokenizer_is_rejected(monkeypatch):
-    class FakeAuto:
+def test_slow_tokenizer_is_rejected(monkeypatch, tmp_path):
+    files = {}
+    for name in ("config.json", "model.safetensors", "tokenizer.json", "tokenizer_config.json"):
+        (tmp_path / name).write_bytes(f"synthetic {name}".encode())
+        files[name] = injection.file_sha256(tmp_path / name)
+    monkeypatch.setattr(injection, "MODEL_DIR", tmp_path)
+    monkeypatch.setattr(injection, "MODEL_FILES", files)
+    tokenizer_calls = []
+
+    class FakeAutoTokenizer:
         @staticmethod
         def from_pretrained(model_id, **kwargs):
+            tokenizer_calls.append(model_id)
             return types.SimpleNamespace(is_fast=False)
 
+    class FakeAutoModel:
+        @staticmethod
+        def from_pretrained(model_id, **kwargs):
+            raise AssertionError("model must not load when the tokenizer is slow")
+
     fake_transformers = types.ModuleType("transformers")
-    fake_transformers.AutoTokenizer = FakeAuto
-    fake_transformers.AutoModelForSequenceClassification = FakeAuto
+    fake_transformers.AutoTokenizer = FakeAutoTokenizer
+    fake_transformers.AutoModelForSequenceClassification = FakeAutoModel
     monkeypatch.setitem(sys.modules, "transformers", fake_transformers)
     monkeypatch.setitem(sys.modules, "torch", types.ModuleType("torch"))
     monkeypatch.setenv("HF_HUB_OFFLINE", "1")
     monkeypatch.setenv("TRANSFORMERS_OFFLINE", "1")
-    with pytest.raises(injection.DetectorUnavailable):
+    with pytest.raises(injection.DetectorUnavailable, match="fast tokenizer"):
         injection._load_default_model()
+    assert tokenizer_calls == [str(tmp_path)]
