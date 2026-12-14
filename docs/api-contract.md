@@ -40,6 +40,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | `answer` links: a link that appears in a source message sent to the AI stays (as plain text; an allowed markdown link becomes its URL); a new link (also a sub-path, a prefix, an added query or a similar host of a source link) and every image are removed as before; a link of a removed (suspicious) message or of the question is not allowed; a link carrying a placeholder (`PERSON_1` …) or `[REDACTED]` is removed | **S6-13** |
 | Settings, schema 12, GitHub client (no endpoint yet): the GitHub and assistant settings, the GitHub and assistant tables, the audit steps `github_sync`, `repo_map`, `assistant` (9m); nothing a user can see changes | **S6-01** |
 | Detector hardening (9n): more invisible characters removed, tag characters outside a flag emoji always suspicious, encoded parts (base64, hex, URL encoding) decoded once and checked, a rule hit counts only with `score >= RULE_MIN_SCORE`, a threshold per source; `possible_misses` in `GET /api/admin/summary`; schema 14 (`audit_events.output_cleaned`) | **S6-18** |
+| Slack and Jira tabs (9o): `GET /api/slack/channels/{name}/messages`, `GET /api/jira/projects/{key}/items`, `POST /api/browse/refresh`; read only, same `404` for everything the person may not see; no schema change | **S6-09** |
 | Repository access and Connect GitHub (9m C1, C3, C4): `repo:<name>` targets and the access rule, `GET /api/github/repos`, `/folders`, `GET /api/github/connect`, `/callback`, `github_linked`, `GET /api/admin/repos`, `/add`, `/remove`, the GitHub sync step, the new `no_access` / `needs_target` sentences, reason codes `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, errors `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`; schema 13 | **S6-02** |
 | Repository files and the repo map (9m C2 start, C4 map): files read in the GitHub sync (`secret_file`, `binary`, `too_large` never read), an AI-written map (a line per file, folder and the repository), automatic updates with a daily limit, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, error `MAP_LINE_REFUSED`, audit step `repo_map`; no schema change | **S6-03** |
 | Repository question (9m C2): `repo:` questions are answered from file excerpts (selection by question words, limits `REPO_QUESTION_MAX_FILES` / `_LINES`, the folder map lines as context), `sources[]` items with `source: "github"`, `path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`, schema 15 (`github` in `suspicious_messages.source` and `detector_scores.source`), `message_count` counts files too | **S6-04** |
@@ -906,6 +907,39 @@ maintenance notice) is no longer held back on a rule alone: it reaches the AI (i
 `detector_rule_hit = 1`. `DETECTOR_VERSION` includes `RULE_MIN_SCORE`, the source thresholds and the versions of the
 normalize and encoded-part rules, so a change makes the next sync check every stored verdict again (S6-11). If the model
 does not work the detector is still fail-closed (suspicious, no score).
+
+## 9o. Slack and Jira tabs (v7 F2, S6-09)
+
+**In effect from:** S6-09. Read only: no AI call, no detector call, no `audit_events` row (not even on `401`, like `GET /api/channels`).
+Every endpoint resolves the name or key to an id with the **same** functions that decide a `#channel` and an `@KEY` question
+(allowed by id, the blocked list always wins, the person's Slack / Jira account must be a member); the role gives nothing.
+Anything the person may not see (unknown, `excluded`, blocked, not a member, no linked account, `#ik`) is the same
+`404 NOT_FOUND`, message `"Not found."`. Order of checks: session (`401`) → query / body (`422`) → access (`404`).
+Never returned: ids, e-mail addresses, scores, secret counts, unmasked text. A person without a name is `"Unknown"`.
+
+### `GET /api/slack/channels/{name}/messages?before=<ts>&limit=<n>`
+- `limit`: whole number 1–100, default 50, one value. `before`: optional, a stored ts (`1700000000.000100`), one value. Else `422`.
+- Messages of the last 30 days, newest first (`sent_at`, then `ts`), `ts < before` when given.
+- `200 {"channel": {"name"}, "messages": [{"ts", "sent_at", "author", "text", "suspicious", "masked"}], "next_before": "<ts>" | null}`.
+  `text` is `clean_text` as stored (`[REDACTED]` stays) with `<@U…>` / `<#C…>` replaced by `@name` / `#name`; an unknown mention
+  becomes `@unknown` / `#unknown`. `suspicious` is the stored verdict (`true` / `false` / `null`); `masked` is the number of `[REDACTED]`.
+  `next_before` is the `ts` of the last message returned when there are older ones, else `null`.
+
+### `GET /api/jira/projects/{key}/items?before=<sent_at>&limit=<n>`
+- Same `limit`. `before`: an ISO-8601 time with an offset (naive or invalid → `422`). Issues of the last 30 days, newest first.
+- `200 {"project": {"key"}, "items": [{"key", "title", "text", "author", "sent_at", "status", "assignee", "suspicious", "masked",
+  "comments": [{"author", "sent_at", "text", "suspicious", "masked"}]}], "next_before": "<sent_at>" | null}`.
+  `title` is the first line of the stored text, `text` the rest. `status` is `null` until the Jira status is synced (S6-10).
+  `comments`: the newest 50 of the 30 days, oldest first.
+
+### `POST /api/browse/refresh`
+- JSON body `{"source": "slack" | "jira", "target": "<channel name | project key>"}` (extra keys, other content types → `422`).
+- A target the person may not see → `404`. One accepted refresh per person every 30 seconds, else
+  `429 TOO_MANY_REQUESTS` with `Retry-After: <seconds left>`; a `404` or `422` does not use the slot.
+- `202 {"started": true}` when a sync of that source (trigger `command`) was started in the background, `{"started": false}`
+  when another sync is running (it covers the request).
+
+The tabs write only through `/api/ask` commands (`post to #dev: …`, `add a task for +ali in @DEV: …`) and the approval card (9l).
 
 ## 10. Errors — every error has the same format
 

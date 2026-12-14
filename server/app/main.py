@@ -1044,3 +1044,110 @@ def admin_rebuild_repo_map(
     if failure == repo_map_admin.GITHUB_NOT_CONFIGURED:
         return error_response(503, "GITHUB_NOT_CONFIGURED", "GitHub is not set up on the server.")
     return JSONResponse(status_code=202, content={"started": sync_scheduler.start_repo_rebuild(repo_id, admin.id)})
+
+
+# --- S6-09 ---
+from datetime import timezone as _s609_timezone  # noqa: E402  (imported here so each card keeps to its own block)
+from .browse import access as browse_access, read as browse_read  # noqa: E402
+from .browse.models import RefreshRequest  # noqa: E402
+from .browse.refresh_limit import RefreshLimiter  # noqa: E402
+
+browse_refresh_limiter = RefreshLimiter()
+_BROWSE_NOT_FOUND = "Not found."
+
+
+def read_browse_limit(request: Request) -> int:
+    try:
+        return parse_bounded_int(
+            request.query_params.getlist("limit"), browse_read.LIMIT_DEFAULT, 1, browse_read.LIMIT_MAX,
+        )
+    except ValueError:
+        raise RequestValidationError([]) from None
+
+
+def read_browse_before_ts(request: Request) -> str | None:
+    values = request.query_params.getlist("before")
+    if not values:
+        return None
+    if len(values) != 1 or not browse_read.TS_FORM.fullmatch(values[0]):
+        raise RequestValidationError([])
+    return values[0]
+
+
+def read_browse_before_time(request: Request) -> str | None:
+    values = request.query_params.getlist("before")
+    if not values:
+        return None
+    if len(values) != 1:
+        raise RequestValidationError([])
+    try:
+        moment = datetime.fromisoformat(values[0])
+    except ValueError:
+        raise RequestValidationError([]) from None
+    if moment.tzinfo is None or moment.utcoffset() is None:
+        raise RequestValidationError([])
+    return moment.astimezone(_s609_timezone.utc).isoformat()
+
+
+async def read_browse_refresh_body(request: Request) -> RefreshRequest:
+    return await _read_json_body(request, RefreshRequest)
+
+
+_BROWSE_ERRORS = {
+    401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 422: {"model": ErrorResponse},
+    500: {"model": ErrorResponse},
+}
+
+
+@app.get("/api/slack/channels/{name}/messages", responses=_BROWSE_ERRORS)
+def slack_channel_messages(
+    name: str,
+    person: SignedInPerson = Depends(current_person),  # no audit row, not even on 401 (like /api/channels)
+    limit: int = Depends(read_browse_limit),
+    before: str | None = Depends(read_browse_before_ts),
+):
+    with _database() as connection:
+        channel_id = browse_access.slack_channel_id(connection, person, name)
+        if channel_id is None:
+            return error_response(404, "NOT_FOUND", _BROWSE_NOT_FOUND)
+        shown = browse_access.normalize_channel_name(name)
+        return browse_read.slack_messages(connection, channel_id, shown, before=before, limit=limit, now=_utc_now)
+
+
+@app.get("/api/jira/projects/{key}/items", responses=_BROWSE_ERRORS)
+def jira_project_items(
+    key: str,
+    person: SignedInPerson = Depends(current_person),
+    limit: int = Depends(read_browse_limit),
+    before: str | None = Depends(read_browse_before_time),
+):
+    with _database() as connection:
+        project_id = browse_access.jira_project_id(connection, person, key)
+        if project_id is None:
+            return error_response(404, "NOT_FOUND", _BROWSE_NOT_FOUND)
+        return browse_read.jira_items(
+            connection, project_id, key.strip().upper(), before=before, limit=limit, now=_utc_now,
+        )
+
+
+@app.post(
+    "/api/browse/refresh", status_code=202,
+    responses={**_BROWSE_ERRORS, 429: {"model": ErrorResponse}},
+)
+def browse_refresh(
+    person: SignedInPerson = Depends(current_person),  # first: the session before the body
+    body: RefreshRequest = Depends(read_browse_refresh_body),
+):
+    with _database() as connection:
+        if body.source == "slack":
+            allowed = browse_access.slack_channel_id(connection, person, body.target) is not None
+        else:
+            allowed = browse_access.jira_project_id(connection, person, body.target) is not None
+    if not allowed:
+        return error_response(404, "NOT_FOUND", _BROWSE_NOT_FOUND)
+    wait = browse_refresh_limiter.take((settings.DATABASE_PATH, person.id))
+    if wait is not None:
+        limited = error_response(429, "TOO_MANY_REQUESTS", "Too many requests. Try again later.")
+        limited.headers["Retry-After"] = str(wait)
+        return limited
+    return JSONResponse(status_code=202, content={"started": sync_scheduler.start_source_sync(body.source)})

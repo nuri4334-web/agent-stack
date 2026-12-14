@@ -992,3 +992,73 @@ export async function dismissAssistantNotification(id) {
     data?.error?.message || 'Could not dismiss this notification.',
   );
 }
+
+function browseQuery({ before, limit } = {}) {
+  const params = new URLSearchParams();
+  if (before) params.set('before', before);
+  if (limit) params.set('limit', String(limit));
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
+/** Messages of a channel (GET /api/slack/channels/{name}/messages, v7 9o). */
+export async function getSlackMessages(name, options = {}) {
+  const data = await userGet(
+    `/api/slack/channels/${encodeURIComponent(name)}/messages${browseQuery(options)}`,
+    'Could not load messages.',
+  );
+  return {
+    channel: data?.channel || { name },
+    messages: Array.isArray(data?.messages) ? data.messages : [],
+    next_before: typeof data?.next_before === 'string' ? data.next_before : null,
+  };
+}
+
+/** Tasks of a Jira project (GET /api/jira/projects/{key}/items, v7 9o). */
+export async function getJiraItems(key, options = {}) {
+  const data = await userGet(
+    `/api/jira/projects/${encodeURIComponent(key)}/items${browseQuery(options)}`,
+    'Could not load tasks.',
+  );
+  return {
+    project: data?.project || { key },
+    items: Array.isArray(data?.items) ? data.items : [],
+    next_before: typeof data?.next_before === 'string' ? data.next_before : null,
+  };
+}
+
+/** Asks the server to sync one source now (POST /api/browse/refresh, v7 9o). Returns { started }. */
+export async function refreshBrowse(source, target) {
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/browse/refresh`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ source, target }),
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError(response.status, 'INVALID_RESPONSE', 'Received an invalid response from the server.');
+    }
+  }
+
+  if (!response.ok) {
+    const fallbackCode =
+      response.status === 401 ? 'UNAUTHENTICATED' : response.status === 429 ? 'TOO_MANY_REQUESTS' : 'SERVER_ERROR';
+    throw new ApiError(
+      response.status,
+      data?.error?.code || fallbackCode,
+      data?.error?.message || 'Could not refresh.',
+      parseRetryAfter(response),
+    );
+  }
+  return { started: data?.started === true };
+}

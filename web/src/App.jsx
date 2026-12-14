@@ -6,12 +6,16 @@ import Spinner from './components/Spinner';
 import TopBar from './components/TopBar';
 import Chat, { ChatAnswerView } from './pages/Chat';
 import Invite from './pages/Invite';
+import JiraTab from './pages/JiraTab';
 import Login, { LoginNotice } from './pages/Login';
+import SlackTab from './pages/SlackTab';
 import Security, { MaskedTextsTable, SecurityEventsTable } from './pages/Security';
 import {
   buildChatPath,
+  buildJiraPath,
   buildRequestPath,
   buildSecurityPath,
+  buildSlackPath,
   getCurrentPathname,
   parseRoute,
   pushPath,
@@ -116,7 +120,9 @@ export default function App() {
   const isInvite = route.page === 'invite';
   const showLogin = !isInvite && !currentUser;
   const showSecurity = !isInvite && Boolean(currentUser) && route.page === 'security';
-  const activeNav = showSecurity ? 'security' : 'chat';
+  const showSlack = !isInvite && Boolean(currentUser) && route.page === 'slack';
+  const showJira = !isInvite && Boolean(currentUser) && route.page === 'jira';
+  const activeNav = showSecurity ? 'security' : (showSlack && 'slack') || (showJira && 'jira') || 'chat';
 
   return (
     <div className="app">
@@ -126,6 +132,8 @@ export default function App() {
         showAuthNav={!showLogin}
         onSelectChat={() => navigate(buildChatPath())}
         onSelectSecurity={() => navigate(buildSecurityPath('overview'))}
+        onSelectSlack={() => navigate(buildSlackPath())}
+        onSelectJira={() => navigate(buildJiraPath())}
         onLogout={handleLogout}
       />
 
@@ -159,6 +167,10 @@ export default function App() {
             onBackToChat={() => navigate(buildChatPath())}
             onSessionLost={handleSessionLost}
           />
+        ) : showSlack ? (
+          <SlackTab target={route.target} onSelectTarget={(n) => navigate(buildSlackPath(n))} onSessionLost={handleSessionLost} />
+        ) : showJira ? (
+          <JiraTab target={route.target} onSelectTarget={(k) => navigate(buildJiraPath(k))} onSessionLost={handleSessionLost} />
         ) : (
           <Chat
             currentUser={currentUser}
