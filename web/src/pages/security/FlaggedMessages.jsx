@@ -5,8 +5,9 @@ import { formatShortTime as formatTime } from '../../format';
 import {
   FLAGGED_KINDS,
   countFlagged,
+  formatSeenInRequests,
   formatTargetLabel,
-  normalizeFlagged,
+  groupFlagged,
   sentFromMaskedTexts,
 } from '../../explain';
 import { KindChips, MaskedText, ToneIcon, VerdictCard } from '../../SecurityExplain';
@@ -38,6 +39,7 @@ function FlaggedCard({ item, index, onOpenRequest }) {
       ? `asked by ${item.author}`
       : item.author
     : null;
+  const seenLabel = item.kind === 'removed' ? formatSeenInRequests(item.seenCount) : '';
 
   return (
     <li className={`flagged-card flagged-${info.tone}`} style={{ '--i': index }}>
@@ -54,6 +56,11 @@ function FlaggedCard({ item, index, onOpenRequest }) {
             {where && <span className="flagged-where">{where}</span>}
             {authorLabel && <span>{authorLabel}</span>}
             {item.time && <span>{formatTime(item.time)}</span>}
+            {seenLabel && (
+              <span className="chip-status chip-neutral" data-testid="flagged-seen-count">
+                {seenLabel}
+              </span>
+            )}
           </span>
         </div>
         <span className={`chip-status chip-${info.tone === 'neutral' ? 'neutral' : info.tone}`}>
@@ -115,8 +122,8 @@ export function FlaggedTab({
 }) {
   const [filter, setFilter] = useState(initialFilter);
 
-  const normalizedFlagged = normalizeFlagged(items);
-  const counts = countFlagged(normalizedFlagged);
+  const groupedFlagged = groupFlagged(items);
+  const counts = countFlagged(groupedFlagged);
   const sentList = Array.isArray(sentItems) ? sentItems : sentFromMaskedTexts(maskedTexts);
 
   const filterCounts = {
@@ -131,9 +138,9 @@ export function FlaggedTab({
   if (filter === 'sent') {
     shown = sentList;
   } else if (filter === 'all') {
-    shown = sentList.length > 0 ? sortByTimeDesc([...normalizedFlagged, ...sentList]) : normalizedFlagged;
+    shown = sentList.length > 0 ? sortByTimeDesc([...groupedFlagged, ...sentList]) : groupedFlagged;
   } else {
-    shown = normalizedFlagged.filter((it) => it.kind === filter);
+    shown = groupedFlagged.filter((it) => it.kind === filter);
   }
 
   return (

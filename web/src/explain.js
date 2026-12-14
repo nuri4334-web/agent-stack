@@ -583,9 +583,9 @@ export function normalizeFlagged(items) {
             ? 'github'
             : it.source === 'slack'
               ? 'slack'
-            : it.source === null && it.kind === 'question_secret'
-              ? null
-              : 'slack';
+              : it.source === null && it.kind === 'question_secret'
+                ? null
+                : 'slack';
       const maskedText =
         typeof it.masked_text === 'string'
           ? it.masked_text
@@ -613,6 +613,84 @@ export function normalizeFlagged(items) {
         requestId,
       };
     });
+}
+
+/**
+ * Formats the duplicate count label for a grouped `removed` flagged message (S6-21 #1).
+ * Returns `""` when the message was only seen once.
+ */
+export function formatSeenInRequests(count) {
+  const n = Math.floor(Number(count));
+  if (!Number.isFinite(n) || n <= 1) return '';
+  return `seen in ${n} requests`;
+}
+
+/**
+ * Deduplicates `removed` items that represent the exact same message
+ * (`source + channel + author + time + maskedText`) into one row with `seenCount` (S6-21 #1).
+ * Other flagged kinds (`secret_masked`, `question_secret`) remain one row per entry.
+ */
+export function groupFlagged(items) {
+  const rawList = Array.isArray(items) ? items : [];
+  const normalized = normalizeFlagged(rawList);
+  const filteredRaw = rawList.filter((it) => it && FLAGGED_KINDS[it.kind]);
+  const groups = [];
+  const removedBySignature = new Map();
+
+  for (let i = 0; i < normalized.length; i += 1) {
+    const item = normalized[i];
+    const priorSeen = Math.max(1, Math.floor(Number(filteredRaw[i]?.seenCount)) || 1);
+
+    if (item.kind !== 'removed') {
+      groups.push({ ...item, seenCount: priorSeen });
+      continue;
+    }
+
+    const signature = [
+      item.source ?? '',
+      item.channel ?? '',
+      item.author ?? '',
+      item.time ?? '',
+      unescapeSlackText(item.maskedText ?? ''),
+    ].join('\0');
+
+    let existing = removedBySignature.get(signature);
+    if (!existing) {
+      const requestIds = new Set();
+      let extraCount = 0;
+      if (item.requestId && priorSeen === 1) {
+        requestIds.add(item.requestId);
+      } else {
+        extraCount += priorSeen;
+      }
+      existing = {
+        item: { ...item, seenCount: requestIds.size + extraCount },
+        requestIds,
+        extraCount,
+      };
+      removedBySignature.set(signature, existing);
+      groups.push(existing.item);
+      continue;
+    }
+
+    if (item.requestId && priorSeen === 1) {
+      existing.requestIds.add(item.requestId);
+    } else {
+      existing.extraCount += priorSeen;
+    }
+    existing.item.seenCount = existing.requestIds.size + existing.extraCount;
+    if (existing.item.score === null && item.score !== null) {
+      existing.item.score = item.score;
+    }
+    if (!existing.item.ruleHit && item.ruleHit) {
+      existing.item.ruleHit = true;
+    }
+    if (!existing.item.requestId && item.requestId) {
+      existing.item.requestId = item.requestId;
+    }
+  }
+
+  return groups;
 }
 
 /**
@@ -1128,6 +1206,23 @@ export function summarizeEvents(events) {
   summary.requests = requests.size;
   summary.stoppedRequests = stopped.size;
   return summary;
+}
+
+const SLACK_ESCAPES = {
+  '&amp;': '&',
+  '&lt;': '<',
+  '&gt;': '>',
+};
+
+/**
+ * Unescapes only Slack's three plain-text escapes (`&amp;`, `&lt;`, `&gt;`) in a single pass
+ * so `&amp;lt;` becomes `&lt;` (never double-decoded) and other HTML entities remain untouched (S6-21 #2).
+ * Always rendered as plain text by React — never parsed as HTML.
+ */
+export function unescapeSlackText(text) {
+  if (typeof text !== 'string') return '';
+  if (!text.includes('&')) return text;
+  return text.replace(/&(?:amp|lt|gt);/g, (entity) => SLACK_ESCAPES[entity] || entity);
 }
 
 /** Splits text so placeholders can be marked: `[REDACTED]`, `PERSON_1` … and `link removed`. */

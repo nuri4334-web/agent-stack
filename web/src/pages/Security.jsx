@@ -60,9 +60,11 @@ import {
   extractStoppedRequests,
   flaggedFromMaskedTexts,
   formatKindCounts,
+  groupFlagged,
   normalizeFlagged,
   sentFromMaskedTexts,
   stepLabel,
+  unescapeSlackText,
 } from '../explain';
 import { addNoticeText } from './security/Repositories';
 import { RepoMapView } from './security/RepoMap';
@@ -344,7 +346,7 @@ export function MaskedTextsTable({ items = [], expandedItems = {}, onToggleExpan
                 (item.request_id && expandedItems?.[item.request_id]),
             );
             const { displayText, isTruncated, canToggle } = truncateMaskedText(
-              item.text,
+              typeof item.text === 'string' ? unescapeSlackText(item.text) : item.text,
               MASKED_TEXT_PREVIEW_LENGTH,
               isExpanded,
             );
@@ -703,13 +705,19 @@ export function Security({
 
   const stoppedCount = extractStoppedRequests(events, maskedTexts).length;
 
+  const visibleJiraProjects =
+    sources.status === 'ok'
+      ? (sources.data?.jira?.projects || []).filter((p) => p && p.status !== 'blocked')
+      : [];
   const visibleSourcesCount =
     sources.status === 'ok'
       ? (sources.data?.slack?.channels || []).filter((c) => c?.status !== 'blocked').length +
-        (sources.data?.jira?.configured !== false
-          ? (sources.data?.jira?.projects || []).filter((p) => p?.status !== 'blocked').length
+        (sources.data?.jira?.configured !== false || visibleJiraProjects.length > 0
+          ? visibleJiraProjects.length
           : 0)
       : undefined;
+
+  const groupedFlaggedCount = groupFlagged(flaggedItems).length;
 
   const adminCounts = {
     stopped: stoppedCount || undefined,
@@ -722,7 +730,7 @@ export function Security({
       aiCalls.status === 'ok'
         ? (aiCalls.data?.totals?.calls ?? aiCalls.data?.calls?.length ?? undefined)
         : undefined,
-    flagged: flaggedItems.length + sentItems.length || undefined,
+    flagged: groupedFlaggedCount + sentItems.length || undefined,
     detector:
       detector.status === 'ok'
         ? detector.data?.status === 'ready'

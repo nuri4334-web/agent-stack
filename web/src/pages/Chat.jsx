@@ -17,8 +17,8 @@ import { getCurrentSearch } from '../router';
 import {
   SECRET_ALARM_WARNING,
   canSubmitQuestion,
-  getDisplayedQuestion,
   getSuspiciousWarning,
+  maskQuestionForDisplay,
   normalizeChannelList,
   normalizeSecuritySummary,
 } from '../security';
@@ -200,7 +200,11 @@ export function ChatAnswerView({
                       </span>
                       <span className="removed-time">{formatLocalTime(m.time)}</span>
                       <span className="removed-tag">Not sent to the AI</span>
-                      {m.text && <p className="removed-text">{m.text}</p>}
+                      {m.text && (
+                        <p className="removed-text">
+                          <MaskedText text={m.text} />
+                        </p>
+                      )}
                     </li>
                   ))}
                 </ul>
@@ -325,6 +329,17 @@ function buildInitialSourceState(sources, initialProps) {
   return map;
 }
 
+function prepareQuestionBubbleState(rawQuestion) {
+  if (typeof rawQuestion !== 'string' || !rawQuestion) {
+    return { text: '', hadKnownSecret: false };
+  }
+  const masked = maskQuestionForDisplay(rawQuestion);
+  return {
+    text: masked,
+    hadKnownSecret: masked !== rawQuestion,
+  };
+}
+
 /** Main chat page: Connect Slack/Jira cards, target picker (#/@/+), question input, safety checks, and answer. */
 export function Chat({
   currentUser = null,
@@ -336,6 +351,8 @@ export function Chat({
   initialTargets = null,
   initialQuestion = '',
   initialCursor = null,
+  initialSentQuestion = '',
+  initialAnswerData = null,
   sources = TARGET_SOURCES,
   questionRequest = null,
 }) {
@@ -348,9 +365,11 @@ export function Chat({
   const [question, setQuestion] = useState(startQuestion);
   // S6-05: `questionRequest = { text, nonce }`: when the nonce changes the box holds `text` (never sent by itself).
   const [handledNonce, setHandledNonce] = useState(null);
-  const [sentQuestion, setSentQuestion] = useState('');
+  const [sentBubble, setSentBubble] = useState(() =>
+    prepareQuestionBubbleState(initialSentQuestion),
+  );
   const [typing, setTyping] = useState(false);
-  const [answerData, setAnswerData] = useState(null);
+  const [answerData, setAnswerData] = useState(initialAnswerData);
   const [errorInfo, setErrorInfo] = useState(null);
 
   const [connectNotice, setConnectNotice] = useState(
@@ -660,9 +679,10 @@ export function Chat({
 
     submittingRef.current = true;
     const trimmed = question.trim();
+    const preparedBubble = prepareQuestionBubbleState(trimmed);
 
     cursorPosRef.current = 0;
-    setSentQuestion(trimmed);
+    setSentBubble(preparedBubble);
     setQuestion('');
     setCursorPos(0);
     setPickerDismissed(false);
@@ -674,7 +694,11 @@ export function Chat({
     try {
       const result = await askQuestion(trimmed);
       if (result?.security?.alarm === true) {
-        setSentQuestion('[REDACTED]');
+        const alarmText = maskQuestionForDisplay(trimmed, result.security);
+        setSentBubble({
+          text: alarmText,
+          hadKnownSecret: alarmText !== '[REDACTED]' || trimmed === '[REDACTED]',
+        });
       }
       setAnswerData(result);
     } catch (err) {
@@ -694,7 +718,11 @@ export function Chat({
   };
 
   const security = normalizeSecuritySummary(answerData?.security);
-  const displayedQuestion = getDisplayedQuestion(sentQuestion, security);
+  const displayedQuestion = !sentBubble.text
+    ? ''
+    : security.alarm && !sentBubble.hadKnownSecret
+      ? '[REDACTED]'
+      : sentBubble.text;
   const errorSteps = errorInfo ? stepsFromResponse(null, errorInfo) : [];
 
   return (
