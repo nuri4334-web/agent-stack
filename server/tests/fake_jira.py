@@ -157,6 +157,24 @@ class FakeJira:
         self.next_key = "DEV-15"
         self.create_status = 201
         self.create_error: Exception | None = None  # raised by the transport (e.g. httpx.ReadTimeout)
+        # S6-10: the status name of an issue (issue key -> a name, or a raw value for a malformed answer), the
+        # transitions Jira offers (the same list for every issue), and what was written. A status given here also
+        # appears in the issue JSON of the search; an issue without an entry has no "status" field (as before).
+        self.statuses: dict[str, object] = {}
+        self.transitions: list[dict] = [
+            {"id": "11", "name": "To Do", "to": {"name": "To Do"}},
+            {"id": "21", "name": "In Progress", "to": {"name": "In Progress"}},
+            {"id": "31", "name": "Done", "to": {"name": "Done"}},
+            {"id": "51", "name": "Resolve it", "to": {"name": "Done"}},
+        ]
+        self.transitions_body: object | None = None  # a raw body for GET .../transitions (malformed answers)
+        self.transitions_get_error: Exception | None = None  # raised by the transport on GET .../transitions
+        self.transition_status = 204  # the HTTP status of POST .../transitions when the request is valid
+        self.transition_error: Exception | None = None  # raised by the transport on POST .../transitions
+        self.comment_status = 201  # the HTTP status of POST .../comment
+        self.comment_error: Exception | None = None  # raised by the transport on POST .../comment
+        self.transitioned: list[tuple[str, str]] = []  # (issue key, transition id) of every accepted POST
+        self.comments_posted: list[tuple[str, dict]] = []  # (issue key, the whole request body) of every POST comment
 
     def transport(self) -> httpx.MockTransport:
         return httpx.MockTransport(self.handler)
@@ -215,9 +233,20 @@ class FakeJira:
             return httpx.Response(201, json={
                 "id": "10099", "key": self.next_key, "self": f"{BASE_URL}/rest/api/3/issue/10099",
             })
-        comment_path = re.fullmatch(r"/rest/api/3/issue/([A-Z]+-\d+)/comment", path)
+        comment_path = re.fullmatch(r"/rest/api/3/issue/([A-Z][A-Z0-9_]*-\d+)/comment", path)
         if request.method == "GET" and comment_path:
             return self._comments(comment_path.group(1), query)
+        if request.method == "POST" and comment_path:
+            return self._post_comment(comment_path.group(1), body)
+        transitions_path = re.fullmatch(r"/rest/api/3/issue/([A-Z][A-Z0-9_]*-\d+)/transitions", path)
+        if request.method == "GET" and transitions_path:
+            if self.transitions_get_error is not None:
+                raise self.transitions_get_error
+            if self.transitions_body is not None:
+                return httpx.Response(200, json=self.transitions_body)
+            return httpx.Response(200, json={"transitions": self.transitions})
+        if request.method == "POST" and transitions_path:
+            return self._post_transition(transitions_path.group(1), body)
         raise AssertionError(f"Unexpected request: {request.method} {path}")
 
     def _page_start_at(self, query: dict, field: str, rows: list[dict]) -> httpx.Response:
@@ -245,17 +274,51 @@ class FakeJira:
         start = int(body.get("nextPageToken") or 0)
         size = self._size(body.get("maxResults"))
         page = issues[start:start + size]
-        answer: dict = {"issues": [self._with_assignee(_issue_json(i)) for i in page]}
+        answer: dict = {"issues": [self._with_status(self._with_assignee(_issue_json(i))) for i in page]}
         if start + size < len(issues):
             answer["nextPageToken"] = str(start + size)
         else:
             answer["isLast"] = True
         return httpx.Response(200, json=answer)
 
+    def _post_transition(self, issue_key: str, body: dict) -> httpx.Response:
+        """204 for {"transition": {"id": "<an offered id>"}} and nothing else; anything else is a 400 (nothing done)."""
+        if self.transition_error is not None:
+            raise self.transition_error
+        transition = body.get("transition") if isinstance(body, dict) else None
+        offered = {t["id"]: t for t in self.transitions}
+        valid = (
+            set(body) == {"transition"} and isinstance(transition, dict) and set(transition) == {"id"}
+            and isinstance(transition["id"], str) and transition["id"] in offered
+        )
+        if not valid:
+            return httpx.Response(400, json={"errorMessages": ["EXAMPLE transition rejected"]})
+        if self.transition_status != 204:
+            return httpx.Response(self.transition_status, json={"errorMessages": ["EXAMPLE transition error"]})
+        self.transitioned.append((issue_key, transition["id"]))
+        self.statuses[issue_key] = offered[transition["id"]].get("to", {}).get("name", offered[transition["id"]]["name"])
+        return httpx.Response(204)
+
+    def _post_comment(self, issue_key: str, body: dict) -> httpx.Response:
+        if self.comment_error is not None:
+            raise self.comment_error
+        if self.comment_status not in (200, 201):
+            return httpx.Response(self.comment_status, json={"errorMessages": ["EXAMPLE comment error"]})
+        self.comments_posted.append((issue_key, body))
+        return httpx.Response(self.comment_status, json={"id": "10500", "body": body.get("body")})
+
     def _with_assignee(self, issue: dict) -> dict:
         account = self.assignees.get(issue["key"])
         if account is not None:
             issue["fields"]["assignee"] = {"accountId": account, "displayName": "EXAMPLE assignee"}
+        return issue
+
+    def _with_status(self, issue: dict) -> dict:
+        value = self.statuses.get(issue["key"])
+        if isinstance(value, str):
+            issue["fields"]["status"] = {"id": "3", "name": value}
+        elif value is not None:
+            issue["fields"]["status"] = value  # a raw (malformed) value for the sync tests
         return issue
 
     def _comments(self, issue_key: str, query: dict) -> httpx.Response:
