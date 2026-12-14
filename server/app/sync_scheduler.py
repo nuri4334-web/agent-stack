@@ -211,23 +211,30 @@ def github_step(trigger: str, now: Callable[[], datetime], *, client: GitHubClie
 
 
 def assistant_step(trigger: str, now: Callable[[], datetime], *, client: GitHubClient | None = None) -> str:
-    """The code fix suggestions (S6-06) after the syncs, with their own connection. Returns "ok", "skipped" or "error".
+    """The assistant after the syncs (S6-05, S6-06), with its own connection. Returns "ok" or "error".
 
-    GitHub off (no token) and no client given: "skipped" (no suggestion is ever made without GitHub). No sync_runs row:
-    the audit log's `assistant` rows are the record. `client` only reads (the last author of a file).
+    First the notifications (no AI, no network; always, also without GitHub), then the code fix suggestions (S6-06),
+    only if GitHub is configured or a client was given. No sync_runs row: the audit log's `assistant` rows are the
+    record of the suggestions. `client` only reads (the last author of a file).
     """
-    if client is None and not settings.github_configured():
-        return "skipped"
     try:
-        from .assistant import code_fix  # here: it imports the gateway
+        from .assistant import code_fix, notifications  # here: code_fix imports the gateway
 
         connection = connect(settings.DATABASE_PATH)
     except Exception as error:
         log.error("Assistant step failed: %s", type(error).__name__)
         return "error"
-    own = client is None
     try:
         create_tables(connection)
+        failed = False
+        try:
+            notifications.generate_notifications(connection, now)
+        except Exception as error:  # the code fix part still runs; the step reports "error"
+            failed = True
+            log.error("Assistant notifications failed: %s", type(error).__name__)
+        if client is None and not settings.github_configured():
+            return "error" if failed else "ok"
+        own = client is None
         client = make_github_client() if own else client
         try:
             code_fix.run_code_fix_suggestions(connection, now, client=client)
@@ -235,7 +242,7 @@ def assistant_step(trigger: str, now: Callable[[], datetime], *, client: GitHubC
             close = getattr(client, "close", None) if own else None
             if close:
                 close()
-        return "ok"
+        return "error" if failed else "ok"
     except Exception as error:
         log.error("Assistant step failed: %s", type(error).__name__)
         return "error"

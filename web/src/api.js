@@ -945,3 +945,50 @@ export async function getAdminActions(limit = 100) {
       error_code: typeof row.error_code === 'string' ? row.error_code : null,
     }));
 }
+
+// ---- Assistant feed (API contract v7, 9m C5; S6-05) ---------------------------------------
+
+/** The robot's feed (GET /api/assistant/feed): `{ notifications, suggestions }`, always both lists. */
+export async function getAssistantFeed() {
+  const data = await userGet('/api/assistant/feed', 'Could not load the assistant.');
+  return {
+    notifications: Array.isArray(data?.notifications) ? data.notifications : [],
+    suggestions: Array.isArray(data?.suggestions) ? data.suggestions : [],
+  };
+}
+
+/** Dismisses one notification (POST /api/assistant/notifications/{id}/dismiss). Returns null on 204. */
+export async function dismissAssistantNotification(id) {
+  const cleanId = Number.isInteger(id) && id > 0 ? String(id) : '';
+  if (!cleanId) {
+    throw new ApiError(404, 'NOT_FOUND', 'This notification is not available.');
+  }
+
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/assistant/notifications/${cleanId}/dismiss`, {
+      method: 'POST',
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  if (response.status === 204 || response.ok) {
+    return null;
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    // Non-JSON error response; fall back below.
+  }
+  const fallbackCode =
+    response.status === 401 ? 'UNAUTHENTICATED' : response.status === 404 ? 'NOT_FOUND' : 'SERVER_ERROR';
+  throw new ApiError(
+    response.status,
+    data?.error?.code || fallbackCode,
+    data?.error?.message || 'Could not dismiss this notification.',
+  );
+}
