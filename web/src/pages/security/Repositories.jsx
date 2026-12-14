@@ -91,7 +91,16 @@ function RepoRow({ repo, onAdd, onRemove, onOpenMap, busyRepoId }) {
 }
 
 /** Admin "Repositories" tab (API contract v7, section 9m C4): the organization's repositories, Add and Remove. */
-export function ReposTab({ repos, onAdd, onRemove, onOpenMap, busyRepoId = null, actionError = null, notice = null }) {
+export function ReposTab({
+  repos,
+  onAdd,
+  onRemove,
+  onOpenMap,
+  onRetry,
+  busyRepoId = null,
+  actionError = null,
+  notice = null,
+}) {
   return (
     <div className="tab-panel">
       <PageHead
@@ -112,7 +121,7 @@ export function ReposTab({ repos, onAdd, onRemove, onOpenMap, busyRepoId = null,
         </p>
       )}
 
-      <ResourceState resource={repos} what="repositories">
+      <ResourceState resource={repos} what="repositories" onRetry={onRetry} retryTestId="repositories-retry">
         {(data) => {
           const list = Array.isArray(data?.repos) ? data.repos : [];
           const blocked = Number(data?.blocked_count) || 0;

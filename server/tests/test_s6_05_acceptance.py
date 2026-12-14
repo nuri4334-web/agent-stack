@@ -525,7 +525,11 @@ def test_k4_the_feed_calls_no_ai_and_has_no_text_in_labels(world, client_as, no_
     generate()
     r = client_as("ali").get(FEED)
     assert r.status_code == 200 and len(r.json()["notifications"]) == 2
-    assert MARKER not in r.text and "can you look" not in r.text
+    # S6-K30: only the `text` of a `mentioned` item carries the message; labels, questions and tasks never do
+    for n in r.json()["notifications"]:
+        assert MARKER not in n["label"] + n["question"] + str(n["ref"])
+        if n["kind"] == "task_assigned":
+            assert n["text"] is None
     assert no_ai == [] and ai.fake_call_count() == 0
     assert rows("SELECT count(*) FROM ai_calls")[0][0] == 0
 
@@ -538,10 +542,10 @@ def test_k4_labels_and_questions_use_the_fixed_templates(world, client_as):
     assert set(items) == {"task_assigned", "mentioned"}
     task, mentioned = items["task_assigned"], items["mentioned"]
     assert task["label"] == "You have a new task: DEV-11"
-    assert task["question"] == "@DEV What do I need to do for DEV-11?"
+    assert task["question"] == "@DEV Summarize DEV-11 and tell me what I need to do."
     assert task["source"] == "jira" and task["ref"] == "DEV-11"
     assert mentioned["label"] == f"Deniz Test mentioned you in #{CH_OK_NAME}"
-    assert mentioned["question"] == f"#{CH_OK_NAME} What did Deniz Test ask me?"
+    assert mentioned["question"] == f"#{CH_OK_NAME} What did Deniz Test write to me?"
     assert mentioned["source"] == "slack" and mentioned["ref"].startswith(f"{CH_OK}:")
 
 
@@ -562,7 +566,7 @@ def test_k4_the_label_has_the_names_of_now_not_a_stored_text(world, client_as):
     execute("UPDATE slack_users SET real_name = 'Deniz Renamed' WHERE slack_id = ?", (DENIZ,))
     [n] = feed(client_as("ali"))["notifications"]
     assert n["label"] == "Deniz Renamed mentioned you in #t05renamed"
-    assert n["question"] == "#t05renamed What did Deniz Renamed ask me?"
+    assert n["question"] == "#t05renamed What did Deniz Renamed write to me?"
 
 
 def test_k4_the_notification_table_has_no_text_column(world):
@@ -575,7 +579,7 @@ def test_k4_the_feed_object_has_exactly_the_documented_fields(world, client_as):
     generate()
     body = feed(client_as("ali"))
     assert set(body) == {"notifications", "suggestions"}
-    assert set(body["notifications"][0]) == {"id", "kind", "source", "label", "question", "ref", "created_at"}
+    assert set(body["notifications"][0]) == {"id", "kind", "source", "label", "question", "ref", "created_at", "text"}
     assert isinstance(body["notifications"][0]["id"], int)
 
 

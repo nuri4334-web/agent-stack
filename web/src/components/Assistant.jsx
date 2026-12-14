@@ -1,11 +1,25 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { dismissAssistantNotification, getAssistantFeed, approveAction, cancelAction } from '../api';
-import { FEED_REFRESH_MS, badgeText, feedCount } from '../assistant';
+import {
+  FEED_REFRESH_MS,
+  badgeText,
+  feedCount,
+  notificationText,
+  notificationTextIsLong,
+} from '../assistant';
 import Icon from '../Icon';
 import { ActionCard } from './ActionCard';
+import {
+  ASSISTANT_DISMISS_ERROR,
+  ASSISTANT_EMPTY_TEXT,
+  ASSISTANT_LOAD_ERROR,
+  LOADING_TEXT,
+  TRY_AGAIN_LABEL,
+} from '../uiTexts';
+
+export { ASSISTANT_DISMISS_ERROR, ASSISTANT_EMPTY_TEXT, ASSISTANT_LOAD_ERROR };
 
 const EMPTY_FEED = { notifications: [], suggestions: [] };
-const LOAD_ERROR = 'Could not load the assistant. It will try again.';
 
 /** The robot (SVG of the design: forest body, lime antenna). Decorative: the button has the label. */
 export function RobotIcon({ size = 40 }) {
@@ -46,6 +60,8 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
   const [loadError, setLoadError] = useState('');
   // Suggestions decided while the panel is open stay on screen (with their result) until it closes.
   const [kept, setKept] = useState({});
+  // Notifications whose message is shown in full ("Show less" is offered).
+  const [expanded, setExpanded] = useState({});
   const sessionLostRef = useRef(onSessionLost);
   const mountedRef = useRef(true);
 
@@ -66,7 +82,7 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
         sessionLostRef.current?.();
         return;
       }
-      setLoadError(LOAD_ERROR);
+      setLoadError(ASSISTANT_LOAD_ERROR);
       setLoaded(true);
     }
   }, []);
@@ -95,6 +111,7 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
   const closePanel = useCallback(() => {
     setOpen(false);
     setKept({});
+    setExpanded({});
   }, []);
 
   useEffect(() => {
@@ -122,7 +139,7 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
         return;
       }
       if (err?.status !== 404) {
-        setLoadError('Could not dismiss this notification.');
+        setLoadError(ASSISTANT_DISMISS_ERROR);
         return;
       }
     }
@@ -177,10 +194,27 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
             </button>
           </header>
 
-          {loadError && (
-            <p className="assistant-error" role="alert" data-testid="assistant-error">
-              {loadError}
+          {!loaded && !loadError && (
+            <p className="assistant-empty" data-testid="assistant-loading">
+              {LOADING_TEXT}
             </p>
+          )}
+
+          {loadError && (
+            <div className="assistant-error" role="alert" data-testid="assistant-error">
+              <p className="assistant-error-text">{loadError}</p>
+              <button
+                type="button"
+                className="btn-ghost btn-sm assistant-retry"
+                data-testid="assistant-retry"
+                onClick={() => {
+                  setLoadError('');
+                  refresh();
+                }}
+              >
+                {TRY_AGAIN_LABEL}
+              </button>
+            </div>
           )}
 
           {notifications.length > 0 && (
@@ -201,6 +235,29 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
                     </span>
                     <span className="assistant-item-label">{String(notification.label ?? '')}</span>
                   </button>
+                  {notificationText(notification) && (
+                    <div className="assistant-item-body">
+                      <p
+                        className={`assistant-item-text${expanded[notification.id] ? ' is-open' : ''}`}
+                        data-testid={`assistant-notification-text-${notification.id}`}
+                      >
+                        {notificationText(notification)}
+                      </p>
+                      {notificationTextIsLong(notificationText(notification)) && (
+                        <button
+                          type="button"
+                          className="assistant-item-more"
+                          data-testid={`assistant-notification-more-${notification.id}`}
+                          aria-expanded={Boolean(expanded[notification.id])}
+                          onClick={() =>
+                            setExpanded((current) => ({ ...current, [notification.id]: !current[notification.id] }))
+                          }
+                        >
+                          {expanded[notification.id] ? 'Show less' : 'Show more'}
+                        </button>
+                      )}
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="assistant-item-dismiss"
@@ -232,7 +289,7 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
 
           {loaded && !loadError && empty && (
             <p className="assistant-empty" data-testid="assistant-empty">
-              Nothing new.
+              {ASSISTANT_EMPTY_TEXT}
             </p>
           )}
 

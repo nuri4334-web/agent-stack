@@ -58,9 +58,9 @@ describe('S6-02b own: / folder source', () => {
   it('filters folders by prefix, then contains', () => {
     assert.deepEqual(t.filterFolders(['src/', 'src/refunds/', 'docs/src/'], 'src'), [
       'src/',
-      'src/refunds/',
       'docs/src/',
-    ]);
+      'src/refunds/',
+    ]); // S6-07: last-folder-name group first
     assert.deepEqual(t.filterFolders(['src/', 'x/refunds/'], 'ref'), ['x/refunds/']);
   });
   it('row label and value', () => {

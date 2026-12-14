@@ -17,7 +17,7 @@ const ACTION_KIND_LABELS = {
   jira_task: 'Jira task',
   slack_dm: 'Slack DM',
   slack_post: 'Slack channel post',
-  github_pr: 'GitHub PR',
+  github_pr: 'Pull request',
 };
 
 const WARNING_MESSAGES = {

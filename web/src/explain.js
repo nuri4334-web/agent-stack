@@ -61,6 +61,21 @@ const STEP_INFO = {
     detail:
       'Slack channels, members and messages are copied to the database; keys are masked on the way in.',
   },
+  github_sync: {
+    label: 'GitHub sync',
+    detail:
+      'Repositories, collaborators and files of the allowed repositories are copied to the database; keys are masked on the way in.',
+  },
+  repo_map: {
+    label: 'Repo map',
+    detail:
+      'The assistant writes one short line for each folder and file of an allowed repository, so a question can find the right files.',
+  },
+  assistant: {
+    label: 'Assistant',
+    detail:
+      'The robot looks at new Slack and Jira items and may prepare a suggestion. Nothing is done until the person approves it.',
+  },
   action: {
     label: 'Action',
     detail:
@@ -244,6 +259,126 @@ const REASONS = {
   ACTION_STALE: {
     short: 'Action check changed',
     detail: 'Permissions or data changed after the action card was prepared; nothing was sent.',
+  },
+  DAILY_LIMIT: {
+    short: 'Daily limit reached',
+    detail:
+      'A daily limit was reached (map updates for a repository, or suggestions for a person). The work waits for the next day; nothing was sent.',
+  },
+  SAME_FILE_RECENT: {
+    short: 'Same file suggested recently',
+    detail:
+      'A suggestion for this file was made in the last 24 hours, so no new one was prepared.',
+  },
+  AI_ERROR: {
+    short: 'AI returned an error',
+    detail:
+      'The AI returned an error or did not answer. No map line or suggestion was made.',
+  },
+  BAD_AI_OUTPUT: {
+    short: 'AI answer not usable',
+    detail:
+      'The AI answer did not have the expected shape, so it was thrown away.',
+  },
+  PATCH_NOT_APPLICABLE: {
+    short: 'Change does not fit the file',
+    detail:
+      'The proposed change could not be applied to the file exactly once, so no suggestion was made.',
+  },
+  RISKY_CHANGE: {
+    short: 'Risky change',
+    detail:
+      'The proposed change touches something risky (for example a secret, a settings file or too many lines), so it was not suggested.',
+  },
+  NO_GITHUB_ACCOUNT: {
+    short: 'No linked GitHub account',
+    detail:
+      'The person has no linked GitHub account, so they can use no repository.',
+  },
+  REPO_NOT_ALLOWED: {
+    short: 'Repository not open to the assistant',
+    detail:
+      'The repository is not on the list of repositories the assistant may read, or it is blocked.',
+  },
+  NO_WRITE_PERMISSION: {
+    short: 'No write permission',
+    detail:
+      "The person's GitHub account cannot write to this repository, so the pull request was not opened.",
+  },
+  FILE_CHANGED: {
+    short: 'File changed on GitHub',
+    detail:
+      'The file changed on GitHub after the suggestion was made; nothing was sent.',
+  },
+  NOT_REPO_COLLABORATOR: {
+    short: 'Not a collaborator of the repository',
+    detail:
+      "The person's GitHub account is not a collaborator of this repository. No file was read.",
+  },
+  MAP_LINE_REFUSED: {
+    short: 'Map line refused',
+    detail:
+      'The line was refused by the secret filter or the hidden instruction detector; it was not saved.',
+  },
+  GITHUB_ERROR: {
+    short: 'GitHub returned an error',
+    detail:
+      'GitHub returned an error or could not be reached. Nothing was changed.',
+  },
+  ERROR: {
+    short: 'Unexpected error',
+    detail:
+      'The step failed with an unexpected error. Details are only in the server log.',
+  },
+  SOME_REPOS_FAILED: {
+    short: 'Some repositories failed',
+    detail:
+      'The sync finished but at least one repository failed.',
+  },
+  INVALIDSETTINGS: {
+    short: 'GitHub settings are not valid',
+    detail:
+      'A GitHub setting on the server is not valid, so the sync did not run.',
+  },
+  RATE_LIMITED: {
+    short: 'GitHub rate limit',
+    detail:
+      'GitHub asked us to slow down. The sync stops and tries again later.',
+  },
+  CONNECTION_ERROR: {
+    short: 'GitHub not reachable',
+    detail:
+      'GitHub could not be reached. The sync tries again with the next run.',
+  },
+  PAGE_LIMIT: {
+    short: 'Too many pages',
+    detail:
+      'GitHub returned more pages than the sync reads, so it stopped.',
+  },
+  TREE_TRUNCATED: {
+    short: 'Repository too large',
+    detail:
+      'GitHub could not list every file of the repository, so the sync stopped.',
+  },
+  INVALID_ARGUMENT: {
+    short: 'Request to GitHub refused',
+    detail:
+      'The request to GitHub was not valid. Nothing was changed.',
+  },
+  HTTP_401: {
+    short: 'GitHub did not accept the token',
+    detail:
+      "GitHub answered 401: the server's token is missing, wrong or expired.",
+  },
+  HTTP_403: {
+    short: 'GitHub refused the request',
+    detail:
+      'GitHub answered 403: the token has no right to do this or a limit was reached.',
+  },
+  HTTP_404: {
+    short: 'GitHub could not find it',
+    detail:
+      'GitHub answered 404: the repository or file is gone or the token cannot see it.',
   },
 };
 
