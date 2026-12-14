@@ -20,6 +20,7 @@ import {
   stepFriendly,
   stepPlain,
   summarizeEvents,
+  unescapeSlackText,
 } from './explain';
 
 const TONE_ICONS = {
@@ -33,9 +34,9 @@ const TONE_ICONS = {
 
 export { StatTile };
 
-/** Text with masked placeholders marked as chips. The text itself is never changed. */
+/** Text with masked placeholders marked as chips and Slack's three escapes (&amp;, &lt;, &gt;) shown as plain characters. */
 export function MaskedText({ text }) {
-  const parts = splitPlaceholders(text);
+  const parts = splitPlaceholders(unescapeSlackText(text));
   if (parts.length === 0) return null;
   return parts.map((part, idx) =>
     part.kind ? (

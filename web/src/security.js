@@ -44,7 +44,7 @@ export function getSuspiciousWarning(securityOrCount) {
 }
 
 /**
- * Returns the question text safe to display in the chat bubble.
+ * Returns the question text safe to display in the chat bubble (legacy S3-11 helper).
  * When `security.alarm` is true, the raw question contained a secret and is never shown.
  */
 export function getDisplayedQuestion(sentQuestion, security) {
@@ -53,6 +53,234 @@ export function getDisplayedQuestion(sentQuestion, security) {
     return '[REDACTED]';
   }
   return sentQuestion;
+}
+
+const redactedMarker = '[REDACTED]';
+
+// Invisible characters stripped before secret scanning (mirrors server/app/filters/normalize.py, S6-18),
+// while preserving subdivision flag emojis whole.
+const subdivisionFlagRe = /\u{1F3F4}[\u{E0030}-\u{E0039}\u{E0061}-\u{E007A}]{3,6}\u{E007F}/gu;
+
+function isInvisibleCodePoint(cp) {
+  return (
+    (cp >= 0x200b && cp <= 0x200f) ||
+    (cp >= 0x202a && cp <= 0x202e) ||
+    (cp >= 0x2060 && cp <= 0x2064) ||
+    (cp >= 0x2066 && cp <= 0x2069) ||
+    (cp >= 0xfe00 && cp <= 0xfe0f) ||
+    cp === 0xfeff ||
+    (cp >= 0xe0000 && cp <= 0xe007f) ||
+    (cp >= 0xe0100 && cp <= 0xe01ef)
+  );
+}
+
+function stripInvisibleChars(segment) {
+  let out = '';
+  for (const ch of segment) {
+    if (!isInvisibleCodePoint(ch.codePointAt(0))) {
+      out += ch;
+    }
+  }
+  return out;
+}
+
+function normalizeQuestionText(text) {
+  const parts = [];
+  let end = 0;
+  for (const flag of text.matchAll(subdivisionFlagRe)) {
+    parts.push(stripInvisibleChars(text.slice(end, flag.index)));
+    parts.push(flag[0]);
+    end = flag.index + flag[0].length;
+  }
+  parts.push(stripInvisibleChars(text.slice(end)));
+  return parts.join('');
+}
+
+// Whole-match secret rules mirroring server/app/filters/secrets.py (_CERTAIN_TOKENS).
+const wholeMatchRules = [
+  /(?<![A-Za-z0-9_-])(?:xoxe\.)?xapp-\d{1,3}-[A-Za-z0-9]{1,64}-\d{1,32}-[A-Za-z0-9]{1,256}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])xox[abposre]-\d{1,32}(?:-\d{1,32}){0,4}-[A-Za-z0-9]{1,256}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])gh[pousr]_[A-Za-z0-9]{36}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])github_pat_[A-Za-z0-9_]{82}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])(?:AKIA|ASIA)[A-Z0-9]{16}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])AIza[0-9A-Za-z_-]{35}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,256}T3BlbkFJ[A-Za-z0-9_-]{20,256}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32,512}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{80,256}(?![A-Za-z0-9_-])/g,
+  /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|(?![\s\S]))/g,
+  /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,4096}\.eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{0,4096}(?![A-Za-z0-9_-])/g,
+];
+
+// Value-only rules mirroring server/app/filters/secrets.py (_VALUE_RULES): group 1 = prefix, group 2 = value.
+const valueGroupRules = [
+  { re: /(\bBearer[ \t]{1,8})([A-Za-z0-9._~+/-]{20,4096}={0,2})/gi, suspicious: false },
+  {
+    re: /((?<![A-Za-z0-9+.-])[A-Za-z][A-Za-z0-9+.-]{0,31}:\/\/[^\s:/@]{1,256}:)([^\s@/]{1,256})(?=@)/g,
+    suspicious: false,
+  },
+  {
+    re: /(aws_secret_access_key["']?[ \t]{0,8}[=:][ \t]{0,8}["']?)([A-Za-z0-9/+]{40})(?![A-Za-z0-9/+])/gi,
+    suspicious: true,
+  },
+];
+
+// .env assignment rule mirroring server/app/filters/secrets.py (_ENV_LINE & _env_secrets).
+const envAssignmentRe =
+  /(?<![A-Za-z0-9_])([A-Z0-9_]{1,128})([ \t]{0,8}[=:][ \t]{0,8})(?:"([^"\r\n]{1,1024})"|'([^'\r\n]{1,1024})'|([^\s"']{1,1024})|(\r?\n[ \t]{0,8}")([^"\r\n]{1,1024})"|(\r?\n[ \t]{0,8}')([^'\r\n]{1,1024})')/g;
+const envWordMarkers = ['KEY', 'TOKEN', 'SECRET', 'PASSWORD', 'PASSWD', 'PASS', 'PWD'];
+const settingSuffixes = [
+  '_URL',
+  '_URI',
+  '_PATH',
+  '_FILE',
+  '_DIR',
+  '_HOST',
+  '_PORT',
+  '_ID',
+  '_NAME',
+  '_ENDPOINT',
+  '_LENGTH',
+  '_LEN',
+  '_MIN',
+  '_MAX',
+  '_COUNT',
+  '_SIZE',
+  '_LIMIT',
+  '_TIMEOUT',
+  '_TTL',
+  '_SECONDS',
+  '_MINUTES',
+  '_HOURS',
+  '_DAYS',
+  '_ATTEMPTS',
+  '_ENABLED',
+  '_REQUIRED',
+  '_HEADER',
+  '_TYPE',
+];
+const nonSecretLiteralRe = /^(?:true|false|yes|no|none|null|nil|\$\{?[A-Z0-9_]+\}?)$/i;
+const plainUrlValueRe = /^[a-z][a-z0-9+.-]*:\/\/[^\s:@/]+(?:[/?#][^\s]*)?$/i;
+
+function collectSecretSpans(cleanText) {
+  const candidates = [];
+
+  for (const rule of wholeMatchRules) {
+    for (const m of cleanText.matchAll(rule)) {
+      candidates.push({
+        start: m.index,
+        end: m.index + m[0].length,
+        isEnv: false,
+        suspicious: false,
+      });
+    }
+  }
+
+  for (const { re, suspicious } of valueGroupRules) {
+    for (const m of cleanText.matchAll(re)) {
+      const val = m[2];
+      if (val && val !== redactedMarker) {
+        const start = m.index + m[1].length;
+        candidates.push({
+          start,
+          end: start + val.length,
+          isEnv: false,
+          suspicious,
+        });
+      }
+    }
+  }
+
+  for (const m of cleanText.matchAll(envAssignmentRe)) {
+    const name = m[1];
+    const baseOffset = m.index + m[1].length + m[2].length;
+    let value = '';
+    let start = baseOffset;
+    if (m[3] !== undefined) {
+      value = m[3];
+      start = baseOffset + 1;
+    } else if (m[4] !== undefined) {
+      value = m[4];
+      start = baseOffset + 1;
+    } else if (m[5] !== undefined) {
+      value = m[5];
+      start = baseOffset;
+    } else if (m[7] !== undefined) {
+      value = m[7];
+      start = baseOffset + m[6].length;
+    } else if (m[9] !== undefined) {
+      value = m[9];
+      start = baseOffset + m[8].length;
+    }
+
+    if (
+      !value ||
+      !envWordMarkers.some((w) => name.includes(w)) ||
+      settingSuffixes.some((suffix) => name.endsWith(suffix)) ||
+      value.includes(redactedMarker) ||
+      nonSecretLiteralRe.test(value) ||
+      plainUrlValueRe.test(value)
+    ) {
+      continue;
+    }
+    candidates.push({
+      start,
+      end: start + value.length,
+      isEnv: true,
+      suspicious: false,
+    });
+  }
+
+  const valid = candidates.filter(
+    (s) => s.end > s.start && !cleanText.slice(s.start, s.end).includes(redactedMarker),
+  );
+  valid.sort((a, b) => {
+    const lenDiff = b.end - b.start - (a.end - a.start);
+    if (lenDiff !== 0) return lenDiff;
+    if (a.isEnv !== b.isEnv) return a.isEnv ? 1 : -1;
+    if (a.suspicious !== b.suspicious) return a.suspicious ? 1 : -1;
+    return a.start - b.start;
+  });
+
+  const chosen = [];
+  for (const span of valid) {
+    if (chosen.every((c) => span.end <= c.start || span.start >= c.end)) {
+      chosen.push(span);
+    }
+  }
+  chosen.sort((a, b) => a.start - b.start);
+  return chosen;
+}
+
+function applyQuestionSecretRules(rawQuestion) {
+  const clean = normalizeQuestionText(rawQuestion);
+  const spans = collectSecretSpans(clean);
+  if (spans.length === 0) {
+    return { text: rawQuestion, count: 0 };
+  }
+  let masked = clean;
+  for (let i = spans.length - 1; i >= 0; i -= 1) {
+    const span = spans[i];
+    masked = `${masked.slice(0, span.start)}${redactedMarker}${masked.slice(span.end)}`;
+  }
+  return { text: masked, count: spans.length };
+}
+
+/**
+ * Replaces recognized secret values in a question with `[REDACTED]` while leaving the surrounding
+ * words readable (S6-21 #4, Option A). When `security.alarm === true` and no client rule matches,
+ * fails closed by returning `"[REDACTED]"` so an unknown secret format can never remain visible.
+ */
+export function maskQuestionForDisplay(sentQuestion, security) {
+  if (typeof sentQuestion !== 'string' || !sentQuestion) return '';
+  if (security === undefined) {
+    return applyQuestionSecretRules(sentQuestion).text;
+  }
+  const isAlarm = security === true || security?.alarm === true;
+  if (!isAlarm) {
+    return sentQuestion;
+  }
+  const { text, count } = applyQuestionSecretRules(sentQuestion);
+  return count > 0 ? text : redactedMarker;
 }
 
 /**

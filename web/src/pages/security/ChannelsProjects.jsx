@@ -166,13 +166,13 @@ export function ChannelsTab({ sources, resource }) {
               <section className="panel source-section">
                 <div className="section-head">
                   <h3>Jira projects</h3>
-                  {jira.configured && (
+                  {(jira.configured || jira.projects.length > 0) && (
                     <span className="muted small">
                       {visibleProjects.length} {visibleProjects.length === 1 ? 'project' : 'projects'}
                     </span>
                   )}
                 </div>
-                {!jira.configured ? (
+                {!jira.configured && jira.projects.length === 0 ? (
                   <VerdictCard
                     tone="neutral"
                     icon="info"
@@ -181,6 +181,11 @@ export function ChannelsTab({ sources, resource }) {
                   />
                 ) : (
                   <>
+                    {!jira.configured && (
+                      <p className="section-note" role="status" data-testid="jira-demo-note">
+                        Loaded from demo data (no Jira site configured)
+                      </p>
+                    )}
                     <BlockedSummaryCard count={blockedJiraCount} singular="project" plural="projects" />
                     {visibleProjects.length === 0 ? (
                       <EmptyState icon="info" text="No Jira projects synced yet." />
