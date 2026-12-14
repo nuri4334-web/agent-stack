@@ -7,7 +7,7 @@ REFRESH_SECONDS = 30
 
 
 class RefreshLimiter:
-    def __init__(self, clock: Callable[[], float] = time.monotonic, seconds: int = REFRESH_SECONDS) -> None:
+    def __init__(self, clock: Callable[[], float] | None = None, seconds: int = REFRESH_SECONDS) -> None:
         self._clock = clock
         self._seconds = seconds
         self._last: dict[object, float] = {}
@@ -16,7 +16,7 @@ class RefreshLimiter:
     def take(self, person_key) -> int | None:
         """None: the slot was taken now. Otherwise the whole seconds left (at least 1)."""
         with self._lock:
-            now = self._clock()
+            now = self._clock() if self._clock is not None else time.monotonic()
             last = self._last.get(person_key)
             if last is not None and now - last < self._seconds:
                 left = self._seconds - (now - last)

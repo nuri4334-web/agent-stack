@@ -326,3 +326,21 @@ def test_status_column_is_read_when_present(client_as, jira_clean):
     _run("UPDATE jira_items SET status = 'In Progress'")
     assert _items(client_as("ali")).json()["items"][0]["status"] == "In Progress"
     assert browse_read.BROWSE_DAYS == 30
+
+
+def test_blank_assignee_name_is_unknown_and_no_assignee_is_null(client_as, jira_clean):
+    _run("INSERT INTO jira_users (account_id, display_name, is_active) VALUES ('acc-blank', '  ', 1)")
+    _issue("DEV-1", 10, "T", assignee="acc-blank")
+    _issue("DEV-2", 5, "T")
+    items = {i["key"]: i for i in _items(client_as("ali")).json()["items"]}
+    assert items["DEV-1"]["assignee"] == "Unknown" and items["DEV-2"]["assignee"] is None
+
+
+def test_limiter_default_clock_follows_patched_time_monotonic(monkeypatch):
+    import time
+    now = [1000.0]
+    monkeypatch.setattr(time, "monotonic", lambda: now[0])
+    limiter = RefreshLimiter()
+    assert limiter.take("a") is None and limiter.take("a") == 30
+    now[0] += 30
+    assert limiter.take("a") is None

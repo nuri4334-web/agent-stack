@@ -92,7 +92,7 @@ def jira_items(
     cutoff = _cutoff(now)
     sql = (
         "SELECT i.item_key, i.clean_text, a.display_name, i.sent_at, " + _status_select(connection) + ", "
-        "s.display_name, i.is_suspicious FROM jira_items i "
+        "s.display_name, i.is_suspicious, i.assignee_id FROM jira_items i "
         "LEFT JOIN jira_users a ON a.account_id = i.author_id "
         "LEFT JOIN jira_users s ON s.account_id = i.assignee_id "
         "WHERE i.project_id = ? AND i.kind = 'issue' AND julianday(i.sent_at) >= julianday(?)"
@@ -107,12 +107,12 @@ def jira_items(
     more = len(rows) > limit
     rows = rows[:limit]
     items = []
-    for item_key, clean_text, author, sent_at, status, assignee, suspicious in rows:
+    for item_key, clean_text, author, sent_at, status, assignee, suspicious, assignee_id in rows:
         title, _, text = clean_text.partition("\n")
         comments = _comments(connection, project_id, item_key, cutoff)
         items.append({
             "key": item_key, "title": title, "text": text, "author": _name(author) or UNKNOWN, "sent_at": sent_at,
-            "status": status, "assignee": _name(assignee), "suspicious": _verdict(suspicious),
+            "status": status, "assignee": None if assignee_id is None else (_name(assignee) or UNKNOWN), "suspicious": _verdict(suspicious),
             "masked": title.count(REDACTED) + text.count(REDACTED), "comments": comments,
         })
     return {"project": {"key": key}, "items": items, "next_before": items[-1]["sent_at"] if more and items else None}
