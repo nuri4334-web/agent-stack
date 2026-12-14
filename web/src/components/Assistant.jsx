@@ -3,9 +3,17 @@ import { dismissAssistantNotification, getAssistantFeed, approveAction, cancelAc
 import { FEED_REFRESH_MS, badgeText, feedCount } from '../assistant';
 import Icon from '../Icon';
 import { ActionCard } from './ActionCard';
+import {
+  ASSISTANT_DISMISS_ERROR,
+  ASSISTANT_EMPTY_TEXT,
+  ASSISTANT_LOAD_ERROR,
+  LOADING_TEXT,
+  TRY_AGAIN_LABEL,
+} from '../uiTexts';
+
+export { ASSISTANT_DISMISS_ERROR, ASSISTANT_EMPTY_TEXT, ASSISTANT_LOAD_ERROR };
 
 const EMPTY_FEED = { notifications: [], suggestions: [] };
-const LOAD_ERROR = 'Could not load the assistant. It will try again.';
 
 /** The robot (SVG of the design: forest body, lime antenna). Decorative: the button has the label. */
 export function RobotIcon({ size = 40 }) {
@@ -66,7 +74,7 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
         sessionLostRef.current?.();
         return;
       }
-      setLoadError(LOAD_ERROR);
+      setLoadError(ASSISTANT_LOAD_ERROR);
       setLoaded(true);
     }
   }, []);
@@ -122,7 +130,7 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
         return;
       }
       if (err?.status !== 404) {
-        setLoadError('Could not dismiss this notification.');
+        setLoadError(ASSISTANT_DISMISS_ERROR);
         return;
       }
     }
@@ -177,10 +185,27 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
             </button>
           </header>
 
-          {loadError && (
-            <p className="assistant-error" role="alert" data-testid="assistant-error">
-              {loadError}
+          {!loaded && !loadError && (
+            <p className="assistant-empty" data-testid="assistant-loading">
+              {LOADING_TEXT}
             </p>
+          )}
+
+          {loadError && (
+            <div className="assistant-error" role="alert" data-testid="assistant-error">
+              <p className="assistant-error-text">{loadError}</p>
+              <button
+                type="button"
+                className="btn-ghost btn-sm assistant-retry"
+                data-testid="assistant-retry"
+                onClick={() => {
+                  setLoadError('');
+                  refresh();
+                }}
+              >
+                {TRY_AGAIN_LABEL}
+              </button>
+            </div>
           )}
 
           {notifications.length > 0 && (
@@ -232,7 +257,7 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
 
           {loaded && !loadError && empty && (
             <p className="assistant-empty" data-testid="assistant-empty">
-              Nothing new.
+              {ASSISTANT_EMPTY_TEXT}
             </p>
           )}
 

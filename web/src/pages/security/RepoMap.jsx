@@ -2,9 +2,11 @@ import { useState } from 'react';
 import Badge from '../../components/Badge';
 import Button from '../../components/Button';
 import { formatShortTime } from '../../format';
+import { MAP_EMPTY_TEXT, MAP_ERROR_WARNING } from '../../uiTexts';
 import { mapStatusText } from './Repositories';
 import { PageHead, ResourceState } from './shared';
 
+export { MAP_EMPTY_TEXT, MAP_ERROR_WARNING };
 export const MAP_LINE_REFUSED_TEXT = 'This line was refused by the security check.';
 
 const TRIGGER_LABELS = { added: 'Built', auto: 'Updated', rebuild: 'Rebuilt' };
@@ -115,6 +117,7 @@ export function RepoMapView({
   onEdit,
   onCancelEdit: onCancel,
   onSave,
+  onRetry,
   editingPath = null,
   savingPath = null,
   rebuildBusy = false,
@@ -140,7 +143,7 @@ export function RepoMapView({
         </p>
       )}
 
-      <ResourceState resource={map} what="the repo map">
+      <ResourceState resource={map} what="the repo map" onRetry={onRetry} retryTestId="repo-map-retry">
         {(data) => {
           const lines = Array.isArray(data?.lines) ? data.lines : [];
           const updates = Array.isArray(data?.updates) ? data.updates : [];
@@ -152,9 +155,14 @@ export function RepoMapView({
                   {status}
                 </p>
               )}
+              {data?.map_status === 'error' && lines.length > 0 && (
+                <p className="section-note" role="status" data-testid="map-error-warning">
+                  {MAP_ERROR_WARNING}
+                </p>
+              )}
               {lines.length === 0 ? (
                 <p className="mini-muted" data-testid="map-empty">
-                  {data?.map_status === 'building' ? 'Writing the repo map…' : 'No repo map yet.'}
+                  {data?.map_status === 'building' ? 'Writing the repo map…' : MAP_EMPTY_TEXT}
                 </p>
               ) : (
                 <ul className="map-list">

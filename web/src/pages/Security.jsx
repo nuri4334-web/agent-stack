@@ -886,6 +886,7 @@ export function Security({
                 setMapSaveError(null);
               }}
               onSave={handleSaveMapLine}
+              onRetry={() => setMapReloadKey((n) => n + 1)}
               editingPath={editingPath}
               savingPath={savingPath}
               rebuildBusy={rebuildBusy}
@@ -903,6 +904,7 @@ export function Security({
                 setMapNotice(null);
                 setOpenMapRepoId(repoId);
               }}
+              onRetry={() => setReloadKey((n) => n + 1)}
               busyRepoId={busyRepoId}
               actionError={repoActionError}
               notice={repoNotice}

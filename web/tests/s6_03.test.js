@@ -390,14 +390,14 @@ describe('S6-03 RepoMapView', () => {
     assert.ok(!textOf(view(mod)).includes('Rebuild started.'));
   });
 
-  it('empty lines: the building text while building, else "No repo map yet."', async () => {
+  it('empty lines: the building text while building, else "No map yet."', async () => {
     const mod = await repoMapModule();
     const building = textOf(view(mod, { map: mapResource({ map_status: 'building', lines: [], updates: [] }) }));
     assert.ok(building.includes('Writing the repo map…'));
-    assert.ok(!building.includes('No repo map yet.'));
+    assert.ok(!building.includes('No map yet.'));
     for (const status of ['none', 'ready', 'error']) {
       const text = textOf(view(mod, { map: mapResource({ map_status: status, lines: [], updates: [] }) }));
-      assert.ok(text.includes('No repo map yet.'), status);
+      assert.ok(text.includes('No map yet.'), status);
       assert.equal(count(view(mod, { map: mapResource({ map_status: status, lines: [], updates: [] }) }), 'data-testid="map-line"'), 0);
     }
   });

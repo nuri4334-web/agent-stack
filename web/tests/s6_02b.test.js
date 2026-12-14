@@ -683,11 +683,11 @@ describe('S6-02b: target picker repo: and / sources', () => {
     it('test_k2_filter_folders_prefix_on_the_path_first_then_contains_server_order_kept', async () => {
       const { targets } = await sourceRows();
       assert.deepEqual(targets.filterFolders(FOLDERS, 'src'), [
-        'src/',
-        'src/refunds/',
         'lib/srcutil/',
+        'src/',
         'tests/src/',
-      ]);
+        'src/refunds/',
+      ]); // S6-07: last-folder-name group first
       assert.deepEqual(targets.filterFolders(FOLDERS, 'refunds'), ['src/refunds/']);
       assert.deepEqual(targets.filterFolders(FOLDERS, 'src/r'), ['src/refunds/']);
     });
@@ -1159,10 +1159,10 @@ describe('S6-02b: target picker repo: and / sources', () => {
       try {
         await typeAndSettle(harness, 'repo:payments\t/src');
         assert.deepEqual(optionIds(harness), [
+          'folder-option-lib/src/',
           'folder-option-src/',
           'folder-option-src/refunds/',
-          'folder-option-lib/src/',
-        ]);
+        ]); // S6-07: last-folder-name group first
       } finally {
         cleanup();
       }

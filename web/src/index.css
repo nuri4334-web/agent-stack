@@ -5014,6 +5014,7 @@ button.tile-interactive.tile-warn.tile-selected {
 }
 
 .action-diff {
+  --action-diff-max-lines: 15; /* S6-07: a long code box scrolls inside each pane after this many lines */
   display: grid;
   gap: 8px;
   border-radius: var(--radius-lg);
@@ -5074,7 +5075,10 @@ button.tile-interactive.tile-warn.tile-selected {
   line-height: 1.55;
   color: var(--ink);
   white-space: pre;
-  overflow-x: auto;
+  box-sizing: border-box;
+  /* 15 lines of code + the vertical padding (2 x 12px) */
+  max-height: calc(var(--action-diff-max-lines) * 1.55em + 24px);
+  overflow: auto;
 }
 
 .action-card-warnings {
@@ -5589,5 +5593,89 @@ button.tile-interactive.tile-warn.tile-selected {
   .assistant-eye,
   .assistant-panel {
     animation: none;
+  }
+}
+
+/* S6-07: Repositories, repo map and robot panel states; the phone view never scrolls sideways */
+.repo-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.repo-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background-color: var(--paper);
+  box-shadow: var(--ring);
+}
+
+.repo-row-main {
+  flex: 1 1 220px;
+  min-width: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}
+
+.repo-open-map {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 12px 14px;
+  border-radius: var(--radius-lg);
+  background-color: var(--stop-soft);
+  color: var(--stop-text);
+}
+
+.load-error-text,
+.assistant-error-text {
+  margin: 0;
+  font-weight: var(--font-weight-semibold);
+}
+
+.assistant-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+}
+
+.map-line {
+  min-width: 0;
+}
+
+.map-line-text,
+.map-updates li,
+.map-edit-error {
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 640px) {
+  .map-line {
+    padding-left: 0 !important; /* the indent would push long paths off a phone screen */
+  }
+
+  .map-line-head {
+    min-width: 0;
+  }
+
+  .map-head-actions {
+    flex-wrap: wrap;
   }
 }

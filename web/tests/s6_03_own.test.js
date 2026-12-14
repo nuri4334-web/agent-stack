@@ -77,7 +77,7 @@ describe('S6-03: repo map screen', () => {
 
   it('empty states', () => {
     assert.ok(render({ map: ok({ map_status: 'building', lines: [], updates: [] }) }).includes('Writing the repo map…'));
-    assert.ok(render({ map: ok({ map_status: 'none', lines: [], updates: [] }) }).includes('No repo map yet.'));
+    assert.ok(render({ map: ok({ map_status: 'none', lines: [], updates: [] }) }).includes('No map yet.'));
   });
 
   it('update texts', () => {
