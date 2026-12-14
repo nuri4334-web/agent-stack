@@ -800,7 +800,7 @@ rows sent in the last 24 hours (`NOTIFY_WINDOW_HOURS`):
 ```json
 {"notifications": [{"id": 7, "kind": "mentioned", "source": "slack", "label": "Deniz Aydın mentioned you in #dev",
                     "question": "#dev What did Deniz Aydın write to me?", "ref": "C123:1712345678.000100",
-                    "created_at": "2026-12-13T10:00:00+00:00"}],
+                    "created_at": "2026-12-13T10:00:00+00:00", "text": "@Ali Kaya can you look at the login page?"}],
  "suggestions": [ /* action objects of 9l, as in GET /api/actions */ ]}
 ```
 - `notifications`: not dismissed, of the caller, newest first, at most 30; each is checked again at read time with the same
@@ -809,6 +809,10 @@ rows sent in the last 24 hours (`NOTIFY_WINDOW_HOURS`):
   `<author> mentioned you in #<channel name>`.
 - `question` (new in S6-05; the screen puts it into the question box, it is never sent by itself): `task_assigned` →
   `@<project key> Summarize <item key> and tell me what I need to do.`; `mentioned` → `#<channel name> What did <author> write to me?`.
+- `text` (new in S6-07, S6-K30): `string | null`. `mentioned` → the message's stored `clean_text` (secrets already `[REDACTED]`) with
+  Slack mentions resolved to names as in a question, stripped, cut to 2000 characters (+ `…`); `task_assigned` → `null`.
+  Computed at read time after the same access check; nothing new is stored or logged. The label stays the fixed template.
+  The screen shows it as plain text, collapsed to 3 lines, with Show more / Show less when it is longer than 160 characters.
 - `suggestions`: the caller's `origin: "assistant"` actions that are `pending`, or `snoozed` on an earlier UTC day ("not now"
   hides a suggestion until the next day), not expired, newest first.
 

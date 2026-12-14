@@ -6,7 +6,7 @@ NOTIFY_WINDOW_HOURS. A notification is made only when the person may read the pl
 own, and the detector has passed it (a stored verdict, else a live one; no verdict = no notification, tried again
 next run). The words of a message never start anything: the server's rule alone does.
 
-What is stored and shown holds no text: the `label` and the `question` are fixed templates whose only variable parts
+What is stored holds no text; the `label` and the `question` are fixed templates whose only variable parts
 are an issue key, a project key, a channel name and a person's name. Nothing is written to the audit log, the
 `ai_calls` table or the server log by this module.
 """
@@ -20,13 +20,14 @@ from .. import settings
 from ..actions import api as action_api
 from ..actions import store as action_store
 from ..actions.checks import project_decision
-from ..data_selection.rules import author_name, decide_access
+from ..data_selection.rules import author_name, decide_access, resolve_slack_mentions
 from ..data_selection.selection import member_channel_ids, question_time_channels
 from ..database.detector_scan import stored_verdict
 from ..filters import injection
 
 NOTIFY_WINDOW_HOURS = 24
 FEED_NOTIFICATION_LIMIT = 30
+NOTIFICATION_TEXT_MAX = 2000  # S6-K30: the mention shows its message, cut to this many characters (+ "…")
 
 TASK_ASSIGNED = "task_assigned"
 MENTIONED = "mentioned"
@@ -227,11 +228,26 @@ def generate_notifications(
 
 # --- the feed --------------------------------------------------------------------------------------------------
 
+def _message_text(connection: sqlite3.Connection, clean_text: str | None, channels: list) -> str | None:
+    """The stored text (secrets already [REDACTED]) with Slack mentions as names, stripped and cut (S6-K30)."""
+    if not isinstance(clean_text, str):
+        return None
+    user_names = {
+        slack_id: author_name(real, display, slack_id)
+        for slack_id, real, display in connection.execute("SELECT slack_id, real_name, display_name FROM slack_users")
+    }
+    channel_names = {slack_id: name for slack_id, name, _ in channels}
+    text = resolve_slack_mentions(clean_text, user_names, channel_names).strip()
+    if len(text) > NOTIFICATION_TEXT_MAX:
+        text = text[:NOTIFICATION_TEXT_MAX] + "…"
+    return text or None
+
+
 def _display(
     connection: sqlite3.Connection, kind: str, ref: str, slack_id: str | None, jira_id: str | None,
     channels: list[tuple[str, str, str]], members: dict[str, frozenset[str]],
-) -> tuple[str, str] | None:
-    """(label, question) when the person may still read the place of the notification, else None."""
+) -> tuple[str, str, str | None] | None:
+    """(label, question, text) when the person may still read the place of the notification, else None."""
     if kind == TASK_ASSIGNED:
         for project_id, project_key in connection.execute(
             "SELECT i.project_id, p.project_key FROM jira_items i JOIN jira_projects p ON p.jira_id = i.project_id "
@@ -241,12 +257,13 @@ def _display(
                 return (
                     notification_label(kind, item_key=ref),
                     notification_question(kind, item_key=ref, project_key=project_key),
+                    None,
                 )
         return None
     if kind == MENTIONED:
         channel_id, _, ts = ref.partition(":")
         row = connection.execute(
-            "SELECT m.author_id, u.real_name, u.display_name FROM messages m "
+            "SELECT m.author_id, u.real_name, u.display_name, m.clean_text FROM messages m "
             "LEFT JOIN slack_users u ON u.slack_id = m.author_id WHERE m.channel_id = ? AND m.ts = ?", (channel_id, ts),
         ).fetchone()
         if row is None:
@@ -258,6 +275,7 @@ def _display(
         return (
             notification_label(kind, author=author, channel_name=name),
             notification_question(kind, author=author, channel_name=name),
+            _message_text(connection, row[3], channels),
         )
     return None
 
@@ -281,7 +299,7 @@ def feed_for(connection: sqlite3.Connection, person_id: int, now: Callable[[], d
             continue
         notifications.append({
             "id": row_id, "kind": kind, "source": source, "label": shown[0], "question": shown[1], "ref": ref,
-            "created_at": created_at,
+            "created_at": created_at, "text": shown[2],
         })
         if len(notifications) >= FEED_NOTIFICATION_LIMIT:
             break

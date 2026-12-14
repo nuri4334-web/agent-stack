@@ -5453,6 +5453,7 @@ button.tile-interactive.tile-warn.tile-selected {
 
 .assistant-item {
   display: flex;
+  flex-wrap: wrap;
   align-items: stretch;
   border-radius: var(--radius-lg);
   background-color: var(--paper);
@@ -5678,4 +5679,46 @@ button.tile-interactive.tile-warn.tile-selected {
   .map-head-actions {
     flex-wrap: wrap;
   }
+}
+
+/* S6-K30: the message of a mention, under the label (plain text, 3 lines until "Show more") */
+.assistant-item-body {
+  order: 3;
+  flex: 1 1 100%;
+  min-width: 0;
+  padding: 0 14px 12px 52px;
+}
+
+.assistant-item-text {
+  margin: 0;
+  color: var(--muted);
+  font-size: 14px;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  overflow: hidden;
+}
+
+.assistant-item-text.is-open {
+  display: block;
+  -webkit-line-clamp: unset;
+  line-clamp: unset;
+  overflow: visible;
+}
+
+.assistant-item-more {
+  margin-top: 4px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  font-size: 13px;
+  font-weight: var(--font-weight-semibold);
+  text-decoration: underline;
+  cursor: pointer;
 }

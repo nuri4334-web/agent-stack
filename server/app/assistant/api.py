@@ -27,6 +27,7 @@ class FeedNotification(BaseModel):
     question: str
     ref: str
     created_at: str
+    text: str | None = None
 
 
 class FeedResponse(BaseModel):

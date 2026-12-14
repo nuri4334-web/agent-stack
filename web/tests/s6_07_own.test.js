@@ -110,3 +110,32 @@ describe('S6-07: Activity log names', () => {
     assert.equal(a.formatActionKindLabel('github_pr'), 'Pull request');
   });
 });
+
+describe('S6-07: browser scenario file', () => {
+  it('exists, is mocked inside, reads no demo data and holds no real-looking secret', () => {
+    const script = fs.readFileSync('e2e/s6_07_github_flow.py', 'utf8');
+    assert.ok(fs.existsSync('e2e/README.md'));
+    assert.ok(script.includes('page.route') && script.includes('src/refunds/service.py') && script.includes('payments'));
+    assert.equal(/demo-data/.test(script.replace(/nothing is read from `demo-data\/`/g, '')), false);
+    for (const pattern of [/xox[bp]-/, /ATATT/, /AIza/, /ghp_/, /github_pat_/, /-----BEGIN/, /AKIA[0-9A-Z]{16}/]) {
+      assert.equal(pattern.test(script), false, String(pattern));
+    }
+  });
+});
+
+describe('S6-07 (S6-K30): the mention shows its message', () => {
+  it('helpers, preview limit and CSS clamp', async () => {
+    const a = (await runnerImport('./src/assistant.js')).module;
+    assert.equal(a.NOTIFICATION_TEXT_PREVIEW, 160);
+    assert.equal(a.notificationText({ text: 'hi' }), 'hi');
+    assert.equal(a.notificationText({ text: null }), '');
+    assert.equal(a.notificationText({}), '');
+    assert.equal(a.notificationTextIsLong('x'.repeat(160)), false);
+    assert.equal(a.notificationTextIsLong('x'.repeat(161)), true);
+    const css = fs.readFileSync('src/index.css', 'utf8');
+    assert.match(css, /\.assistant-item-text\s*\{[^}]*-webkit-line-clamp:\s*3/s);
+    const src = fs.readFileSync('src/components/Assistant.jsx', 'utf8');
+    assert.ok(src.includes('assistant-notification-text-') && src.includes('assistant-notification-more-'));
+    assert.equal(src.includes('dangerouslySetInnerHTML'), false);
+  });
+});

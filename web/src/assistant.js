@@ -16,3 +16,16 @@ export function badgeText(count) {
   if (n <= 0) return '';
   return n > 9 ? '9+' : String(n);
 }
+
+/** S6-K30: a mention shows its message; longer than this many characters it can be opened with "Show more". */
+export const NOTIFICATION_TEXT_PREVIEW = 160;
+
+/** The message text of a notification as a string ("" when there is none: tasks, old servers). */
+export function notificationText(notification) {
+  return typeof notification?.text === 'string' ? notification.text : '';
+}
+
+/** Whether the "Show more" button is needed. */
+export function notificationTextIsLong(text) {
+  return typeof text === 'string' && text.length > NOTIFICATION_TEXT_PREVIEW;
+}

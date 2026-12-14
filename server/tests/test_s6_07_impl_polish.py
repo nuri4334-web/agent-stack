@@ -43,3 +43,50 @@ def test_every_github_reason_code_has_a_text_in_the_activity_log():
              "MAP_LINE_REFUSED", "GITHUB_ERROR", "SOME_REPOS_FAILED"}
     for code in codes:
         assert re.search(rf"^  {code}: \{{", explain, re.MULTILINE), code
+
+
+# --- S6-K30: the mention carries the message -----------------------------------------------------------------
+
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+import pytest  # noqa: E402
+
+from tests.s6_06_impl_helpers import ALI_SLACK, DENIZ_SLACK, DEV, execute, person_id  # noqa: E402
+
+_NOW = datetime(2026, 12, 13, 12, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture
+def _jira(monkeypatch, fixture_accounts):
+    monkeypatch.setattr(settings, "ALLOWED_JIRA_PROJECTS", ["10001"])
+
+
+def _feed_items(text):
+    execute(
+        "INSERT INTO messages (channel_id, ts, author_id, sent_at, clean_text, is_suspicious, detector_score, "
+        "detector_rule_hit, detector_version) VALUES (?, '1712345678.000100', ?, ?, ?, 0, 0.1, NULL, NULL)",
+        (DEV, DENIZ_SLACK, (_NOW - timedelta(minutes=5)).isoformat(), text),
+    )
+    execute(
+        "INSERT INTO jira_items (project_id, item_key, kind, author_id, sent_at, clean_text, assignee_id) "
+        "VALUES ('10001', 'DEV-101', 'issue', 'acc-mert', ?, 'Fix it', 'acc-ali')", (_NOW.isoformat(),))
+    conn = connect(settings.DATABASE_PATH)
+    try:
+        notifications.generate_notifications(conn, _NOW)
+        return {n["kind"]: n for n in notifications.feed_for(conn, person_id("ali"), _NOW)["notifications"]}
+    finally:
+        conn.close()
+
+
+def test_mention_text_is_resolved_stripped_and_task_text_is_null(_jira):
+    items = _feed_items(f"  <@{ALI_SLACK}> please look at the plan [REDACTED]  ")
+    text = items["mentioned"]["text"]
+    assert text.startswith("@") and "<@" not in text and text.endswith("please look at the plan [REDACTED]")
+    assert items["task_assigned"]["text"] is None
+    assert items["mentioned"]["label"] == "Deniz Aydın mentioned you in #dev"
+
+
+def test_mention_text_is_cut_at_the_maximum(_jira):
+    items = _feed_items(f"<@{ALI_SLACK}> " + "x" * 3000)
+    text = items["mentioned"]["text"]
+    assert len(text) == notifications.NOTIFICATION_TEXT_MAX + 1 and text.endswith("…")

@@ -525,7 +525,11 @@ def test_k4_the_feed_calls_no_ai_and_has_no_text_in_labels(world, client_as, no_
     generate()
     r = client_as("ali").get(FEED)
     assert r.status_code == 200 and len(r.json()["notifications"]) == 2
-    assert MARKER not in r.text and "can you look" not in r.text
+    # S6-K30: only the `text` of a `mentioned` item carries the message; labels, questions and tasks never do
+    for n in r.json()["notifications"]:
+        assert MARKER not in n["label"] + n["question"] + str(n["ref"])
+        if n["kind"] == "task_assigned":
+            assert n["text"] is None
     assert no_ai == [] and ai.fake_call_count() == 0
     assert rows("SELECT count(*) FROM ai_calls")[0][0] == 0
 
@@ -575,7 +579,7 @@ def test_k4_the_feed_object_has_exactly_the_documented_fields(world, client_as):
     generate()
     body = feed(client_as("ali"))
     assert set(body) == {"notifications", "suggestions"}
-    assert set(body["notifications"][0]) == {"id", "kind", "source", "label", "question", "ref", "created_at"}
+    assert set(body["notifications"][0]) == {"id", "kind", "source", "label", "question", "ref", "created_at", "text"}
     assert isinstance(body["notifications"][0]["id"], int)
 
 

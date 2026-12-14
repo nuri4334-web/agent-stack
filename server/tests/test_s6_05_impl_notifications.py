@@ -90,7 +90,7 @@ def test_mention_creates_a_notification_and_label_has_no_text():
     assert item["kind"] == "mentioned" and item["source"] == "slack" and item["ref"] == f"{DEV}:{TS}"
     assert item["label"] == "Deniz Aydın mentioned you in #dev"
     assert item["question"] == "#dev What did Deniz Aydın write to me?"
-    assert "secret" not in json.dumps(item)
+    assert "secret" not in json.dumps([item["label"], item["question"]])  # S6-K30: only `text` carries the message
     assert _feed("ayse")["notifications"] == []
 
 
@@ -230,7 +230,7 @@ def test_feed_endpoint_shape(client_as):
     _issue("DEV-77", minutes=5)
     body = client_as("ali").get("/api/assistant/feed").json()
     assert set(body) == {"notifications", "suggestions"}
-    assert set(body["notifications"][0]) == {"id", "kind", "source", "label", "question", "ref", "created_at"}
+    assert set(body["notifications"][0]) == {"id", "kind", "source", "label", "question", "ref", "created_at", "text"}  # S6-K30
 
 
 def test_assistant_step_makes_notifications_without_github():
