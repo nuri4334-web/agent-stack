@@ -193,6 +193,7 @@ describe('Admin screen enhancements (KPI filters, MiniSteps tooltips, Stopped re
     it('SideNav lists Stopped requests under Monitoring and router maps /security/stopped', () => {
       assert.deepEqual(parseRoute('/security/stopped'), {
         page: 'security',
+        target: null,
         section: 'stopped',
         requestId: null,
         inviteToken: null,

@@ -25,6 +25,14 @@ Every request that goes to the AI passes through the security gateway. Only the 
    The channel lists (`ALLOWED_CHANNELS`, `BLOCKED_CHANNELS`) take Slack channel IDs, not names: see "Channel IDs" in [`server/README.md`](server/README.md).
 2. Server setup and the demo: see [`server/README.md`](server/README.md). Frontend setup: see [`web/README.md`](web/README.md).
 
+## Slack and Jira tabs
+
+The **Slack** and **Jira** tabs (top menu) show what the signed-in person may ask about, so they do not have to open Slack or
+Jira: channels and messages of the last 30 days (newest first, "Load older"), projects and tasks with their comments.
+Secrets stay `[REDACTED]`; a message the detector found suspicious is shown with a "Suspicious" label and without links.
+The tabs only read stored data (no AI call, no audit row). Writing (a Slack message, a new Jira task) goes through the same
+`/api/ask` command and **approval card** as in the chat; the tabs never write by themselves. See `docs/api-contract.md` section 9o.
+
 ## Security rules
 
 - A real key, password or personal information never goes into the repo.

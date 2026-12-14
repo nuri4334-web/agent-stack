@@ -1,0 +1,383 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { approveAction, askQuestion, getJiraItems, getJiraProjects, getPeopleHandles, refreshBrowse } from '../api';
+import ActionCard from '../components/ActionCard';
+import BrowseText from '../components/BrowseText';
+import Card from '../components/Card';
+import { BROWSE_TEXTS, jiraTaskCommand } from '../browse';
+import { formatLocalTime } from '../format';
+
+function SuspiciousBadge() {
+  return (
+    <span className="browse-badge" data-testid="suspicious-badge">
+      {BROWSE_TEXTS.suspicious}
+    </span>
+  );
+}
+
+/** One task opened: its text and comments (plain text; a link only where the detector found the text clean). */
+export function JiraItemDetail({ item }) {
+  if (!item) return null;
+  const comments = Array.isArray(item.comments) ? item.comments : [];
+  return (
+    <div className="browse-detail" data-testid={`jira-item-detail-${item.key}`}>
+      <div className="browse-body">
+        <BrowseText text={item.text} allowLinks={item.suspicious === false} />
+      </div>
+      {comments.length > 0 && (
+        <ul className="browse-list browse-comments">
+          {comments.map((comment, index) => (
+            <li key={`${comment.sent_at}-${index}`} className="browse-message" data-testid={`jira-comment-${index}`}>
+              <div className="browse-meta">
+                <span className="browse-author">{comment.author}</span>
+                <span className="browse-time">{formatLocalTime(comment.sent_at)}</span>
+                {comment.suspicious === true && <SuspiciousBadge />}
+              </div>
+              <div className="browse-body">
+                <BrowseText text={comment.text} allowLinks={comment.suspicious === false} />
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </div>
+  );
+}
+
+/** Tasks of a project, newest first; a click on a row opens it. */
+export function JiraItemList({ items = [], openKey = null, onOpen }) {
+  return (
+    <ul className="browse-list browse-items">
+      {items.map((item) => (
+        <li key={item.key} className="browse-item">
+          <button
+            type="button"
+            className="browse-item-row"
+            data-testid={`jira-item-${item.key}`}
+            aria-expanded={openKey === item.key}
+            onClick={() => onOpen?.(item.key)}
+          >
+            <span className="browse-item-key">{item.key}</span>
+            <span className="browse-item-title">{item.title}</span>
+            <span className="browse-item-status">{item.status || BROWSE_TEXTS.noStatus}</span>
+            <span className="browse-item-assignee">{item.assignee || BROWSE_TEXTS.unassigned}</span>
+            {item.suspicious === true && <SuspiciousBadge />}
+          </button>
+          {openKey === item.key && <JiraItemDetail item={item} />}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
+function isApproved(result) {
+  return result?.status === 'done' || result?.action?.status === 'done';
+}
+
+function JiraTabInner({ target, onSelectTarget, onSessionLost }) {
+  const [projects, setProjects] = useState(null);
+  const [projectsError, setProjectsError] = useState(false);
+  const [view, setView] = useState({ phase: target ? 'loading' : 'idle', items: [], nextBefore: null });
+  const [openKey, setOpenKey] = useState(null);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [formOpen, setFormOpen] = useState(false);
+  const [people, setPeople] = useState([]);
+  const [title, setTitle] = useState('');
+  const [assignee, setAssignee] = useState('');
+  const [sending, setSending] = useState(false);
+  const [proposed, setProposed] = useState(null);
+  const [note, setNote] = useState('');
+  const requestRef = useRef(0);
+
+  const lostSession = useCallback(
+    (err) => {
+      if (err?.status === 401) {
+        onSessionLost?.();
+        return true;
+      }
+      return false;
+    },
+    [onSessionLost],
+  );
+
+  const [listTick, setListTick] = useState(0);
+  const [pageTick, setPageTick] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    getJiraProjects().then(
+      (list) => {
+        if (!cancelled) setProjects(list);
+      },
+      (err) => {
+        if (!cancelled && !lostSession(err)) setProjectsError(true);
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [listTick, lostSession]);
+
+  const retryList = () => {
+    setProjectsError(false);
+    setListTick((tick) => tick + 1);
+  };
+
+  useEffect(() => {
+    if (!target) return undefined;
+    let cancelled = false;
+    getJiraItems(target).then(
+      (page) => {
+        if (cancelled) return;
+        requestRef.current += 1;
+        setView({ phase: 'ready', items: page.items, nextBefore: page.next_before });
+      },
+      (err) => {
+        if (cancelled || lostSession(err)) return;
+        requestRef.current += 1;
+        setView({ phase: err?.status === 404 ? 'notFound' : 'error', items: [], nextBefore: null });
+      },
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [target, pageTick, lostSession]);
+
+  // A reload by the person (retry, or after an approved action): show "Loading…" first.
+  const reload = () => {
+    setView({ phase: 'loading', items: [], nextBefore: null });
+    setPageTick((tick) => tick + 1);
+  };
+
+  const loadOlder = async () => {
+    if (!target || !view.nextBefore || loadingOlder) return;
+    const id = requestRef.current;
+    setLoadingOlder(true);
+    try {
+      const page = await getJiraItems(target, { before: view.nextBefore });
+      if (requestRef.current !== id) return;
+      setView((current) => ({
+        phase: 'ready',
+        items: [...current.items, ...page.items],
+        nextBefore: page.next_before,
+      }));
+    } catch (err) {
+      if (!lostSession(err)) setView((current) => ({ ...current, phase: 'error' }));
+    } finally {
+      setLoadingOlder(false);
+    }
+  };
+
+  const openForm = async () => {
+    setFormOpen(true);
+    try {
+      const handles = await getPeopleHandles();
+      setPeople(handles);
+      setAssignee((current) => current || handles[0]?.username || '');
+    } catch (err) {
+      lostSession(err);
+    }
+  };
+
+  const command = jiraTaskCommand(target, assignee, title);
+
+  const submit = async () => {
+    if (!command || sending) return;
+    setSending(true);
+    setNote('');
+    setProposed(null);
+    try {
+      const response = await askQuestion(command);
+      if (response?.status === 'action_proposed' && response.action && typeof response.action === 'object') {
+        setProposed(response.action);
+        setTitle('');
+        setFormOpen(false);
+      } else {
+        setNote(typeof response?.answer === 'string' ? response.answer : '');
+      }
+    } catch (err) {
+      if (!lostSession(err)) setNote(err?.message || BROWSE_TEXTS.loadError);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const approve = async (action) => {
+    const result = await approveAction(action.id);
+    if (isApproved(result)) {
+      try {
+        await refreshBrowse('jira', target);
+      } catch {
+        // A limit (429) or an error is ignored: the list is reloaded anyway.
+      }
+      reload();
+    }
+    return result;
+  };
+
+  const projectList = Array.isArray(projects) ? projects : [];
+
+  return (
+    <div className="browse-page" data-testid="jira-tab">
+      <aside className="browse-side">
+        <h2 className="browse-title">Jira</h2>
+        <ul className="browse-targets">
+          {projectList.map((project) => (
+            <li key={project.key}>
+              <button
+                type="button"
+                className={`browse-target ${project.key === target ? 'browse-target-active' : ''}`}
+                aria-current={project.key === target ? 'true' : undefined}
+                data-testid={`jira-project-${project.key}`}
+                onClick={() => onSelectTarget?.(project.key)}
+              >
+                {project.key}
+                {project.name ? <span className="browse-target-name"> {project.name}</span> : null}
+              </button>
+            </li>
+          ))}
+        </ul>
+        <select
+          className="browse-select"
+          aria-label="Project"
+          data-testid="jira-project-select"
+          value={target || ''}
+          onChange={(event) => event.target.value && onSelectTarget?.(event.target.value)}
+        >
+          <option value="">{BROWSE_TEXTS.chooseProject}</option>
+          {projectList.map((project) => (
+            <option key={project.key} value={project.key}>
+              {project.key}
+              {project.name ? ` ${project.name}` : ''}
+            </option>
+          ))}
+        </select>
+        {projects !== null && projectList.length === 0 && <p className="browse-note">{BROWSE_TEXTS.noProjects}</p>}
+        {projectsError && (
+          <p className="browse-note" role="alert">
+            {BROWSE_TEXTS.loadError}{' '}
+            <button type="button" className="link-button" onClick={retryList}>
+              {BROWSE_TEXTS.retry}
+            </button>
+          </p>
+        )}
+      </aside>
+
+      <Card className="browse-main">
+        {!target ? (
+          <p className="browse-note">{BROWSE_TEXTS.chooseProject}</p>
+        ) : (
+          <>
+            <div className="browse-head">
+              <h2 className="browse-title">{target}</h2>
+              {view.phase !== 'notFound' && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  data-testid="jira-new-task"
+                  onClick={openForm}
+                >
+                  {BROWSE_TEXTS.newTask}
+                </button>
+              )}
+            </div>
+            {formOpen && (
+              <div className="browse-compose browse-task-form">
+                <input
+                  type="text"
+                  className="browse-input"
+                  data-testid="jira-task-title"
+                  placeholder={BROWSE_TEXTS.taskTitlePlaceholder}
+                  aria-label={BROWSE_TEXTS.taskTitlePlaceholder}
+                  value={title}
+                  maxLength={500}
+                  onChange={(event) => setTitle(event.target.value)}
+                />
+                <select
+                  className="browse-select-inline"
+                  aria-label="Assignee"
+                  data-testid="jira-task-assignee"
+                  value={assignee}
+                  onChange={(event) => setAssignee(event.target.value)}
+                >
+                  {people.map((person) => (
+                    <option key={person.username} value={person.username}>
+                      +{person.username}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  className="btn-primary"
+                  data-testid="jira-task-submit"
+                  disabled={!command || sending}
+                  onClick={submit}
+                >
+                  {BROWSE_TEXTS.send}
+                </button>
+              </div>
+            )}
+            {note && (
+              <p className="browse-note" data-testid="jira-compose-note">
+                {note}
+              </p>
+            )}
+            {proposed && (
+              <div data-testid="jira-action">
+                <ActionCard
+                  action={proposed}
+                  variant="chat"
+                  onApprove={approve}
+                  onSessionLost={onSessionLost}
+                />
+              </div>
+            )}
+
+            {view.phase === 'loading' && <p className="browse-note">{BROWSE_TEXTS.loading}</p>}
+            {view.phase === 'notFound' && <p className="browse-note">{BROWSE_TEXTS.notFound}</p>}
+            {view.phase === 'error' && (
+              <p className="browse-note" role="alert">
+                {BROWSE_TEXTS.loadError}{' '}
+                <button
+                  type="button"
+                  className="link-button"
+                  data-testid="jira-retry"
+                  onClick={() => reload()}
+                >
+                  {BROWSE_TEXTS.retry}
+                </button>
+              </p>
+            )}
+            {view.phase === 'ready' && view.items.length === 0 && (
+              <p className="browse-note">{BROWSE_TEXTS.jiraEmpty}</p>
+            )}
+            {view.items.length > 0 && (
+              <JiraItemList
+                items={view.items}
+                openKey={openKey}
+                onOpen={(key) => setOpenKey((current) => (current === key ? null : key))}
+              />
+            )}
+            {view.nextBefore && (
+              <button
+                type="button"
+                className="btn-ghost btn-sm"
+                data-testid="jira-load-older"
+                disabled={loadingOlder}
+                onClick={loadOlder}
+              >
+                {BROWSE_TEXTS.loadOlder}
+              </button>
+            )}
+          </>
+        )}
+      </Card>
+    </div>
+  );
+}
+
+/** The tab of one project: a new project starts from a clean state (the key). */
+export default function JiraTab({ target = null, onSelectTarget, onSessionLost }) {
+  return (
+    <JiraTabInner key={target || ''} target={target} onSelectTarget={onSelectTarget} onSessionLost={onSessionLost} />
+  );
+}

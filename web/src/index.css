@@ -5722,3 +5722,208 @@ button.tile-interactive.tile-warn.tile-selected {
   text-decoration: underline;
   cursor: pointer;
 }
+
+/* --- S6-09: Slack and Jira tabs (theme variables only) --- */
+.browse-page {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr);
+  gap: 24px;
+  align-items: start;
+}
+
+.browse-side,
+.browse-main {
+  min-width: 0;
+}
+
+.browse-title {
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--ink);
+  margin-bottom: 12px;
+}
+
+.browse-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.browse-targets,
+.browse-list {
+  list-style: none;
+  display: grid;
+  gap: 6px;
+}
+
+.browse-select {
+  display: none;
+  width: 100%;
+  padding: 10px 12px;
+  background-color: var(--paper);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.browse-target {
+  width: 100%;
+  text-align: left;
+  padding: 8px 12px;
+  background: transparent;
+  color: var(--text);
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.browse-target:hover {
+  background-color: var(--mist);
+}
+
+.browse-target-active {
+  background-color: var(--mist);
+  border-color: var(--line);
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.browse-target-name,
+.browse-time,
+.browse-note,
+.browse-item-status,
+.browse-item-assignee {
+  color: var(--muted);
+}
+
+.browse-note {
+  margin: 12px 0;
+  font-size: 14px;
+}
+
+.browse-message,
+.browse-item {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.browse-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-size: 13px;
+}
+
+.browse-author {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.browse-body {
+  margin-top: 4px;
+  overflow-wrap: anywhere;
+}
+
+.browse-text {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.browse-badge {
+  display: inline-block;
+  padding: 1px 8px;
+  border-radius: 9999px;
+  font-size: 12px;
+  font-weight: 700;
+  background-color: var(--warn-soft);
+  color: var(--warn-text);
+}
+
+.browse-item-row {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto auto;
+  gap: 12px;
+  align-items: center;
+  width: 100%;
+  padding: 4px 0;
+  text-align: left;
+  background: transparent;
+  border: 0;
+  color: var(--text);
+  cursor: pointer;
+}
+
+.browse-item-key {
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.browse-item-title {
+  overflow-wrap: anywhere;
+}
+
+.browse-detail {
+  margin: 8px 0 4px 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+}
+
+.browse-compose {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: flex-end;
+  margin-top: 16px;
+}
+
+.browse-input {
+  flex: 1 1 240px;
+  min-width: 0;
+  padding: 10px 12px;
+  background-color: var(--paper);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+textarea.browse-input {
+  min-height: 72px;
+  resize: vertical;
+}
+
+.browse-select-inline {
+  padding: 10px 12px;
+  background-color: var(--paper);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+@media (max-width: 640px) {
+  .browse-page {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
+  }
+
+  .browse-targets {
+    display: none;
+  }
+
+  .browse-select {
+    display: block;
+  }
+
+  .browse-item-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
+  .browse-compose > * {
+    flex: 1 1 100%;
+    max-width: 100%;
+  }
+}

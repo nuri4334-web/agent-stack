@@ -334,6 +334,32 @@ def start_github_sync(*, now: Callable[[], datetime] = _utc_now) -> bool:
     return True
 
 
+def start_source_sync(source: str, *, now: Callable[[], datetime] = _utc_now) -> bool:
+    """One source (slack or jira) synced with trigger "command" in a background thread (S6-09 refresh). False when
+    another sync holds the lock: the running sync covers it. Never waits."""
+    global _admin_thread
+    if source not in ("slack", "jira"):
+        raise ValueError("Unknown source.")
+    if not _lock.acquire(blocking=False):
+        return False
+
+    def work() -> None:
+        try:
+            (slack_step if source == "slack" else jira_step)("command", now)
+        except Exception as error:
+            log.error("Source sync failed: %s", type(error).__name__)
+        finally:
+            _lock.release()
+
+    _admin_thread = threading.Thread(target=work, name=f"agentstack-{source}-sync", daemon=True)
+    try:
+        _admin_thread.start()
+    except Exception:
+        _lock.release()
+        raise
+    return True
+
+
 def start_repo_rebuild(repo_id: str, person_id: int | None, *, now: Callable[[], datetime] = _utc_now) -> bool:
     """The admin's "Rebuild" of one repository map (S6-03), in a background thread with its own connection. False when
     another sync holds the lock (nothing else happens). Uses only stored files, never GitHub. Never raises from the

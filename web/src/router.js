@@ -5,6 +5,8 @@
 //   /security/<section>        -> security (<section>)
 //   /security/requests/<id>    -> security request detail (<id>)
 //   /invite/<token>            -> invite (<token>)
+//   /slack, /slack/<name>      -> Slack tab (S6-09)
+//   /jira, /jira/<KEY>         -> Jira tab (S6-09)
 
 export const SECURITY_SECTIONS = [
   'overview',
@@ -35,26 +37,39 @@ export function parseRoute(pathname = '/') {
   const normalized = raw.replace(/\/+$/, '') || '/';
 
   if (normalized === '/' || normalized === '/chat' || normalized.endsWith('/preview.html')) {
-    return { page: 'chat', section: null, requestId: null, inviteToken: null };
+    return { page: 'chat', target: null, section: null, requestId: null, inviteToken: null };
+  }
+
+  const browseMatch = /^\/(slack|jira)(?:\/([^/]+))?$/.exec(normalized);
+  if (browseMatch) {
+    return {
+      page: browseMatch[1],
+      target: browseMatch[2] ? safeDecode(browseMatch[2]) : null,
+      section: null,
+      requestId: null,
+      inviteToken: null,
+    };
   }
 
   const inviteMatch = /^\/invite\/([^/]+)$/.exec(normalized);
   if (inviteMatch) {
     return {
       page: 'invite',
+      target: null,
       section: null,
       requestId: null,
       inviteToken: safeDecode(inviteMatch[1]),
     };
   }
   if (normalized === '/invite') {
-    return { page: 'invite', section: null, requestId: null, inviteToken: '' };
+    return { page: 'invite', target: null, section: null, requestId: null, inviteToken: '' };
   }
 
   const requestMatch = /^\/security\/requests\/([^/]+)$/.exec(normalized);
   if (requestMatch) {
     return {
       page: 'security',
+      target: null,
       section: 'request',
       requestId: safeDecode(requestMatch[1]),
       inviteToken: null,
@@ -62,21 +77,29 @@ export function parseRoute(pathname = '/') {
   }
 
   if (normalized === '/security') {
-    return { page: 'security', section: 'overview', requestId: null, inviteToken: null };
+    return { page: 'security', section: 'overview', target: null, requestId: null, inviteToken: null };
   }
 
   const sectionMatch = /^\/security\/([^/]+)$/.exec(normalized);
   if (sectionMatch) {
     const candidate = safeDecode(sectionMatch[1]);
     const section = SECURITY_SECTIONS.includes(candidate) ? candidate : 'overview';
-    return { page: 'security', section, requestId: null, inviteToken: null };
+    return { page: 'security', target: null, section, requestId: null, inviteToken: null };
   }
 
-  return { page: 'chat', section: null, requestId: null, inviteToken: null };
+  return { page: 'chat', target: null, section: null, requestId: null, inviteToken: null };
 }
 
 export function buildChatPath() {
   return '/';
+}
+
+export function buildSlackPath(name) {
+  return name ? `/slack/${encodeURIComponent(name)}` : '/slack';
+}
+
+export function buildJiraPath(key) {
+  return key ? `/jira/${encodeURIComponent(key)}` : '/jira';
 }
 
 export function buildSecurityPath(section = 'overview') {

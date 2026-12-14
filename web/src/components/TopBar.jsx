@@ -9,6 +9,8 @@ export function TopBar({
   activePage = 'chat',
   onSelectChat,
   onSelectSecurity,
+  onSelectSlack,
+  onSelectJira,
   onLogout,
   showAuthNav = true,
 }) {
@@ -59,6 +61,26 @@ export function TopBar({
             >
               <Icon name="chat" size={16} />
               Chat
+            </button>
+            <button
+              type="button"
+              className={`segment nav-link ${activePage === 'slack' ? 'segment-active active' : ''}`}
+              aria-current={activePage === 'slack' ? 'page' : undefined}
+              data-testid="nav-slack"
+              onClick={() => onSelectSlack?.()}
+            >
+              <Icon name="slack" size={16} />
+              Slack
+            </button>
+            <button
+              type="button"
+              className={`segment nav-link ${activePage === 'jira' ? 'segment-active active' : ''}`}
+              aria-current={activePage === 'jira' ? 'page' : undefined}
+              data-testid="nav-jira"
+              onClick={() => onSelectJira?.()}
+            >
+              <Icon name="hash" size={16} />
+              Jira
             </button>
             {isAdmin && (
               <button
