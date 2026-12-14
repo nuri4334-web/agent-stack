@@ -1027,6 +1027,16 @@ export async function getJiraItems(key, options = {}) {
   };
 }
 
+/** Status names an issue can move to now, read live from Jira (GET /api/jira/issues/{key}/transitions, v7 9p). */
+export async function getJiraTransitions(key) {
+  const data = await userGet(
+    `/api/jira/issues/${encodeURIComponent(key)}/transitions`,
+    'Could not load statuses.',
+  );
+  const list = Array.isArray(data?.transitions) ? data.transitions : [];
+  return list.filter((entry) => entry && typeof entry.name === 'string' && entry.name.trim() !== '');
+}
+
 /** Asks the server to sync one source now (POST /api/browse/refresh, v7 9o). Returns { started }. */
 export async function refreshBrowse(source, target) {
   let response;

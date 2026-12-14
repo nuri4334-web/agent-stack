@@ -19,6 +19,10 @@ export const BROWSE_TEXTS = {
   send: 'Send',
   composePlaceholder: 'Write a message…',
   taskTitlePlaceholder: 'Task title',
+  changeStatus: 'Change status',
+  addComment: 'Add comment',
+  commentPlaceholder: 'Write a comment…',
+  statusesError: 'Could not load statuses.',
 };
 
 const URL_PATTERN = /https?:\/\/\S+/gi;
@@ -66,4 +70,20 @@ export function jiraTaskCommand(key, username, title) {
   const person = typeof username === 'string' ? username.trim() : '';
   if (!project || !person || !body) return null;
   return `add a task for +${person} in @${project}: ${body}`;
+}
+
+/** The /api/ask command that moves a Jira task to a status; null when a part is missing. */
+export function jiraTransitionCommand(key, name) {
+  const issue = typeof key === 'string' ? key.trim() : '';
+  const status = typeof name === 'string' ? name.trim() : '';
+  if (!issue || !status) return null;
+  return `move ${issue} to ${status}`;
+}
+
+/** The /api/ask command that adds a comment to a Jira task; null when a part is missing. */
+export function jiraCommentCommand(key, text) {
+  const issue = typeof key === 'string' ? key.trim() : '';
+  const body = typeof text === 'string' ? text.trim() : '';
+  if (!issue || !body) return null;
+  return `comment on ${issue}: ${body}`;
 }

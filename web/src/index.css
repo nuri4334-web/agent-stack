@@ -5903,6 +5903,24 @@ textarea.browse-input {
   border-radius: var(--radius-lg);
 }
 
+.browse-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 8px 0 4px 12px;
+  padding-left: 12px;
+  border-left: 2px solid var(--line);
+  min-width: 0;
+}
+
+.browse-actions .browse-compose {
+  margin-top: 0;
+}
+
+.browse-actions .browse-select-inline {
+  max-width: 100%;
+}
+
 @media (max-width: 640px) {
   .browse-page {
     grid-template-columns: minmax(0, 1fr);
@@ -5925,5 +5943,10 @@ textarea.browse-input {
   .browse-compose > * {
     flex: 1 1 100%;
     max-width: 100%;
+  }
+
+  .browse-actions {
+    margin-left: 0;
+    padding-left: 8px;
   }
 }

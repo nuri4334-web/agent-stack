@@ -2,7 +2,8 @@
 
 The e-mail and the API token live only in the Basic auth header; they never go into a URL, a log, the screen or an
 error message. The body of an error answer is never read (it may echo request details): only the status code goes
-into JiraError. The only write is `create_issue`, called only by an approved action (S6-16). Tests never go to a real
+into JiraError. The only writes are `create_issue` (S6-16), `transition_issue` and `add_comment` (S6-10), called only by
+approved actions: there is no delete and no edit of a summary, a description or an assignee. Tests never go to a real
 Jira: they pass the transport of tests/fake_jira.FakeJira.
 """
 import re
@@ -26,9 +27,10 @@ MAX_PAGES = 1000
 
 # S6-14: "security" (an issue with a security level is never stored). A comment's "visibility" comes with every
 # comment answer by default (GET .../comment has no field list), so the comment request needs no change.
-ISSUE_FIELDS = ["summary", "description", "reporter", "creator", "created", "project", "assignee", "security"]
+ISSUE_FIELDS = ["summary", "description", "reporter", "creator", "created", "project", "assignee", "security", "status"]
 _ISSUE_REF = re.compile(r"[A-Z][A-Z0-9_]{0,19}-[0-9]{1,9}")
 _PROJECT_ID = re.compile(r"[0-9]{1,18}")
+_TRANSITION_ID = re.compile(r"[0-9]{1,10}")
 
 
 class JiraError(Exception):
@@ -56,6 +58,12 @@ class JiraClient(Protocol):
     def issue_types(self, project_id: str) -> list[dict]: ...
 
     def create_issue(self, fields: dict) -> dict: ...
+
+    def issue_transitions(self, issue_key: str) -> list[dict]: ...
+
+    def transition_issue(self, issue_key: str, transition_id: str) -> None: ...
+
+    def add_comment(self, issue_key: str, body: dict) -> dict: ...
 
 
 def _wait_seconds(retry_after: str | None) -> float:
@@ -114,6 +122,8 @@ class HttpxJiraClient:
                 continue
             if response.status_code not in expected:
                 raise JiraError(f"http_{response.status_code}")
+            if response.status_code == 204:  # no content: nothing to parse
+                return None
             try:
                 return response.json()
             except ValueError:
@@ -242,6 +252,36 @@ class HttpxJiraClient:
         if not isinstance(body, dict) or not isinstance(body.get("key"), str):
             raise JiraError("invalid_response")
         return body
+
+    # -- S6-10: status change and comment (the other two writes) -------------------------------------------------
+    def issue_transitions(self, issue_key: str) -> list[dict]:
+        """The transitions the account may do on this issue now ({id, name, to: {name}, ...})."""
+        if not _ISSUE_REF.fullmatch(str(issue_key)):
+            raise JiraError("invalid_issue_key")
+        body = self._request("GET", f"/rest/api/3/issue/{issue_key}/transitions")
+        transitions = body.get("transitions") if isinstance(body, dict) else None
+        if not isinstance(transitions, list):
+            raise JiraError("invalid_response")
+        return [t for t in transitions if isinstance(t, dict)]
+
+    def transition_issue(self, issue_key: str, transition_id: str) -> None:
+        """POST .../transitions with {"transition": {"id": ...}}; Jira answers 204. Only an approved action calls it."""
+        if not _ISSUE_REF.fullmatch(str(issue_key)):
+            raise JiraError("invalid_issue_key")
+        if not _TRANSITION_ID.fullmatch(str(transition_id)):
+            raise JiraError("invalid_transition_id")
+        path = f"/rest/api/3/issue/{issue_key}/transitions"
+        self._request("POST", path, body={"transition": {"id": str(transition_id)}}, expected=(204,))
+
+    def add_comment(self, issue_key: str, body: dict) -> dict:
+        """POST .../comment with {"body": <ADF document>} (no visibility, no other key); Jira answers 201."""
+        if not _ISSUE_REF.fullmatch(str(issue_key)):
+            raise JiraError("invalid_issue_key")
+        path = f"/rest/api/3/issue/{issue_key}/comment"
+        created = self._request("POST", path, body={"body": body}, expected=(201,))
+        if not isinstance(created, dict):
+            raise JiraError("invalid_response")
+        return created
 
     def close(self) -> None:
         self._http.close()

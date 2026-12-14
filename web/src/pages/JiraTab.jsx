@@ -3,6 +3,7 @@ import { approveAction, askQuestion, getJiraItems, getJiraProjects, getPeopleHan
 import ActionCard from '../components/ActionCard';
 import BrowseText from '../components/BrowseText';
 import Card from '../components/Card';
+import JiraItemActions from '../components/JiraItemActions';
 import { BROWSE_TEXTS, jiraTaskCommand } from '../browse';
 import { formatLocalTime } from '../format';
 
@@ -43,8 +44,8 @@ export function JiraItemDetail({ item }) {
   );
 }
 
-/** Tasks of a project, newest first; a click on a row opens it. */
-export function JiraItemList({ items = [], openKey = null, onOpen }) {
+/** Tasks of a project, newest first; a click on a row opens it (`renderActions(item)` goes under the opened one). */
+export function JiraItemList({ items = [], openKey = null, onOpen, renderActions }) {
   return (
     <ul className="browse-list browse-items">
       {items.map((item) => (
@@ -63,6 +64,7 @@ export function JiraItemList({ items = [], openKey = null, onOpen }) {
             {item.suspicious === true && <SuspiciousBadge />}
           </button>
           {openKey === item.key && <JiraItemDetail item={item} />}
+          {openKey === item.key && renderActions ? renderActions(item) : null}
         </li>
       ))}
     </ul>
@@ -355,6 +357,14 @@ function JiraTabInner({ target, onSelectTarget, onSessionLost }) {
                 items={view.items}
                 openKey={openKey}
                 onOpen={(key) => setOpenKey((current) => (current === key ? null : key))}
+                renderActions={(item) => (
+                  <JiraItemActions
+                    item={item}
+                    projectKey={target}
+                    onSessionLost={onSessionLost}
+                    onDone={() => setPageTick((tick) => tick + 1)}
+                  />
+                )}
               />
             )}
             {view.nextBefore && (

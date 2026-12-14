@@ -89,7 +89,7 @@ class SecuritySummary(BaseModel):
 
 # --- S6-15: actions (API contract v7, C3-C7). The card shows exactly what will be done; nothing happens before approval.
 
-ActionKind = Literal["jira_task", "slack_dm", "github_pr", "slack_post"]
+ActionKind = Literal["jira_task", "slack_dm", "github_pr", "slack_post", "jira_transition", "jira_comment"]
 ActionStatus = Literal["pending", "running", "done", "failed", "cancelled", "dismissed", "snoozed", "expired"]
 
 

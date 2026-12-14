@@ -12,6 +12,7 @@ How a command is read:
 - Words are matched case-insensitively with Turkish letters folded ("GÖREV AÇ" = "görev aç"), as whole words.
 """
 import re
+import unicodedata
 from dataclasses import dataclass
 from typing import Literal
 
@@ -20,7 +21,7 @@ from ..data_selection.jira import jira_targets_in_question
 from ..data_selection.rules import channels_in_question
 from ..database.rules import fold_text
 
-CommandKind = Literal["jira_task", "slack_dm", "slack_post"]
+CommandKind = Literal["jira_task", "slack_dm", "slack_post", "jira_transition", "jira_comment"]
 
 # "+" right before a user name: not right after a letter or a digit (any script) and not right after another "+".
 # The name runs on with the user name characters; a letter or digit right after it means it is a longer word
@@ -58,6 +59,15 @@ _POST_TARGET = re.compile(
     r"|#(?P<c>[\w-]+)['’](?:e|a|ye|ya)(?![\w])"
 )
 
+# S6-10 (F3): the two Jira update commands, matched on the whole (stripped) question, folded. The key and the names are
+# cut out of the original text by position, so a name keeps its capitals ("In Progress").
+_KEY = r"(?P<key>[a-z][a-z0-9_]{0,19}-[0-9]{1,9})"
+_JIRA_MOVE = re.compile(rf"move\s+{_KEY}\s+to\s+(?P<name>[^\r\n]+?)\s*", re.DOTALL)
+_JIRA_MOVE_TR = re.compile(rf"{_KEY}\s+durumunu\s+(?P<name>[^\r\n]+?)\s+yap", re.DOTALL)
+_JIRA_COMMENT = re.compile(rf"comment\s+on\s+{_KEY}\s*:(?P<text>.*)", re.DOTALL)
+_JIRA_COMMENT_TR = re.compile(rf"{_KEY}['’](?:e|a|ye|ya)\s+yorum\s+yaz\s*:(?P<text>.*)", re.DOTALL)
+TRANSITION_NAME_MAX = 60
+
 _QUOTES = {'"': '"', "“": "”"}
 
 
@@ -72,9 +82,14 @@ class Command:
     handle: str | None = None  # jira_task, slack_dm
     project_key: str | None = None  # jira_task
     channel: str | None = None  # slack_post: the channel name as "#name" reads it (folded, lower case)
+    issue_key: str | None = None  # jira_transition, jira_comment: the issue key, upper case
+    transition: str | None = None  # jira_transition: the status name as typed
 
-    def __repr__(self) -> str:  # the text never goes into a log line
-        return f"Command(kind={self.kind!r}, handle={self.handle!r}, project_key={self.project_key!r})"
+    def __repr__(self) -> str:  # neither the text nor the typed status name goes into a log line
+        return (
+            f"Command(kind={self.kind!r}, handle={self.handle!r}, project_key={self.project_key!r}, "
+            f"issue_key={self.issue_key!r})"
+        )
 
 
 def handles_in_question(text: str) -> list[str]:
@@ -118,6 +133,29 @@ def _post_target(folded_head: str) -> str | None:
     return names.pop() if len(names) == 1 else None
 
 
+def _parse_jira_update(question: str) -> Command | None:
+    """F3: `move KEY to NAME`, `KEY durumunu NAME yap`, `comment on KEY: TEXT`, `KEY'e yorum yaz: TEXT`; else None."""
+    whole = unicodedata.normalize("NFC", question).strip()
+    folded = fold_text(whole)
+    for pattern in (_JIRA_MOVE, _JIRA_MOVE_TR):
+        found = pattern.fullmatch(folded)
+        if found:
+            key = whole[slice(*found.span("key"))]
+            name = whole[slice(*found.span("name"))].strip()
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,19}-[0-9]{1,9}", key) and 1 <= len(name) <= TRANSITION_NAME_MAX:
+                return Command(kind="jira_transition", text="", issue_key=key.upper(), transition=name)
+            return None
+    for pattern in (_JIRA_COMMENT, _JIRA_COMMENT_TR):
+        found = pattern.fullmatch(folded)
+        if found:
+            key = whole[slice(*found.span("key"))]
+            if re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,19}-[0-9]{1,9}", key):
+                text = whole[slice(*found.span("text"))].strip()
+                return Command(kind="jira_comment", text=text, issue_key=key.upper())
+            return None
+    return None
+
+
 def parse_command(question: str) -> Command | None:
     """The action command in the question, or None (then the question runs exactly as in v6).
 
@@ -126,6 +164,9 @@ def parse_command(question: str) -> Command | None:
     - slack_post (F1): no handle, exactly one "#channel", one of SLACK_POST_VERBS and a target form
       ("to #dev", "in #dev", "#dev kanalına", "#dev'e").
     """
+    update = _parse_jira_update(question)  # S6-10: checked first, on the whole question
+    if update is not None:
+        return update
     head, text = split_command_text(question)
     if text is None:
         return None

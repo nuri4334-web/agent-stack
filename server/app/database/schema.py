@@ -21,16 +21,20 @@ S6-18 (schema 14): audit_events.output_cleaned: links + images the response chec
 the response_check row; a number, never a text).
 S6-04 (schema 15): suspicious_messages.source and detector_scores.source may be 'github' (a removed repository file).
 S6-26 (schema 16): audit_events.caution_count: messages sent to the AI with the caution note (a number, never a text).
-A schema 15 database is moved to 16 in place (one ALTER TABLE); any other older version must be set up again.
+S6-10 (schema 17): jira_items.status (the issue's status name; NULL for comments and unknown) and the action kinds
+'jira_transition' and 'jira_comment'.
+A schema 15 or 16 database is moved in place (ALTER TABLE; the actions table is rebuilt once for its kind list);
+any other older version must be set up again.
 Details: docs/data-model.md
 """
+import re
 import sqlite3
 from pathlib import Path
 
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 16
+SCHEMA_VERSION = 17
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -268,6 +272,7 @@ CREATE TABLE IF NOT EXISTS jira_items (
     detector_score    REAL CHECK (detector_score IS NULL OR (detector_score >= 0 AND detector_score <= 1)),
     detector_rule_hit INTEGER CHECK (detector_rule_hit IS NULL OR detector_rule_hit IN (0, 1)),
     detector_version  TEXT CHECK (detector_version IS NULL OR length(detector_version) BETWEEN 1 AND 100),
+    status         TEXT CHECK (status IS NULL OR (kind = 'issue' AND length(status) BETWEEN 1 AND 100)),
     UNIQUE (project_id, item_key)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS jira_items_project_sent_at ON jira_items (project_id, sent_at);
@@ -311,7 +316,8 @@ CREATE TABLE IF NOT EXISTS actions (
     id            TEXT PRIMARY KEY CHECK (length(id) = 32 AND id NOT GLOB '*[^0-9a-f]*'),
     created_at    TEXT NOT NULL,
     expires_at    TEXT NOT NULL,
-    kind          TEXT NOT NULL CHECK (kind IN ('jira_task', 'slack_dm', 'github_pr', 'slack_post')),
+    kind          TEXT NOT NULL CHECK (kind IN (
+                      'jira_task', 'slack_dm', 'github_pr', 'slack_post', 'jira_transition', 'jira_comment')),
     origin        TEXT NOT NULL CHECK (origin IN ('command', 'assistant')),
     requested_by  INTEGER REFERENCES people (id),
     approver_id   INTEGER NOT NULL REFERENCES people (id),
@@ -404,6 +410,12 @@ CREATE TABLE IF NOT EXISTS assistant_seen (
 """
 
 
+# S6-10: the actions table as SCHEMA_SQL defines it (used by the 16 -> 17 move, which rebuilds it once).
+_ACTIONS_TABLE_SQL = SCHEMA_SQL[
+    SCHEMA_SQL.index("CREATE TABLE IF NOT EXISTS actions ("):
+    SCHEMA_SQL.index(") STRICT;", SCHEMA_SQL.index("CREATE TABLE IF NOT EXISTS actions (")) + len(") STRICT;")
+]
+
 
 def connect(path: str | Path = settings.DATABASE_PATH) -> sqlite3.Connection:
     """Opens a connection and turns on foreign key checks. Tests pass ":memory:"."""
@@ -423,7 +435,34 @@ def connect(path: str | Path = settings.DATABASE_PATH) -> sqlite3.Connection:
 # COLUMN keeps every row; the new column goes last, as in SCHEMA_SQL, so a moved and a new database look the same.
 MIGRATIONS = {
     15: "ALTER TABLE audit_events ADD COLUMN caution_count INTEGER NOT NULL DEFAULT 0 CHECK (caution_count >= 0);",
+    # S6-10: the new column goes last. The actions table is rebuilt once because its kind CHECK gets two values (SQLite
+    # cannot change a CHECK in place); rows are copied as they are and nothing refers to the table.
+    16: """
+ALTER TABLE jira_items ADD COLUMN status TEXT CHECK (status IS NULL OR (kind = 'issue' AND length(status) BETWEEN 1 AND 100));
+ALTER TABLE actions RENAME TO actions_old;
+DROP INDEX IF EXISTS actions_approver_status;
+""" + _ACTIONS_TABLE_SQL + """
+INSERT INTO actions SELECT * FROM actions_old;
+DROP TABLE actions_old;
+CREATE INDEX IF NOT EXISTS actions_approver_status ON actions (approver_id, status);
+""",
 }
+
+
+_ADD_COLUMN = re.compile(r"\s*ALTER\s+TABLE\s+(\w+)\s+ADD\s+COLUMN\s+(\w+)\b", re.IGNORECASE)
+
+
+def _without_existing_columns(connection: sqlite3.Connection, script: str) -> str:
+    """The migration script without an ADD COLUMN whose column is already there (a database whose tables are newer
+    than its version number), so a move never stops on "duplicate column name"."""
+    kept = []
+    for statement in script.split(";"):
+        found = _ADD_COLUMN.match(statement)
+        if found and found.group(2) in [row[1] for row in connection.execute(f"PRAGMA table_info({found.group(1)})")]:
+            continue
+        if statement.strip():
+            kept.append(statement)
+    return ";\n".join(kept) + ";"
 
 
 def _migrate(connection: sqlite3.Connection, version: int) -> int:
@@ -431,7 +470,8 @@ def _migrate(connection: sqlite3.Connection, version: int) -> int:
     while version in MIGRATIONS and version < SCHEMA_VERSION:
         try:
             connection.executescript(
-                f"BEGIN IMMEDIATE;\n{MIGRATIONS[version]}\nPRAGMA user_version = {version + 1};\nCOMMIT;"
+                f"BEGIN IMMEDIATE;\n{_without_existing_columns(connection, MIGRATIONS[version])}\n"
+                f"PRAGMA user_version = {version + 1};\nCOMMIT;"
             )
         except sqlite3.Error:
             if connection.in_transaction:
