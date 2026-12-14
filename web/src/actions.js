@@ -10,6 +10,8 @@ const ACTION_TITLES = {
   jira_task: 'Add this task to Jira?',
   slack_dm: 'Send this Slack message?',
   slack_post: 'Post this to Slack?',
+  jira_transition: 'Change this Jira task?',
+  jira_comment: 'Add this comment in Jira?',
   github_pr: 'Open this pull request?',
 };
 
@@ -17,6 +19,8 @@ const ACTION_KIND_LABELS = {
   jira_task: 'Jira task',
   slack_dm: 'Slack DM',
   slack_post: 'Slack channel post',
+  jira_transition: 'Jira status change',
+  jira_comment: 'Jira comment',
   github_pr: 'Pull request',
 };
 
@@ -34,6 +38,8 @@ const WARNING_MESSAGES = {
   NOT_PROJECT_MEMBER: 'You do not have access to this Jira project.',
   CHANNEL_NOT_ALLOWED: 'This Slack channel is not open to the assistant.',
   NOT_CHANNEL_MEMBER: 'Your Slack account is not a member of this channel.',
+  UNKNOWN_TRANSITION: 'Jira does not offer this status for this task right now.',
+  ISSUE_NOT_FOUND: 'This task is not available.',
   NO_EXECUTOR: 'This action type is not enabled on the server yet.',
   TARGET_ERROR: 'The target service rejected the action or could not be reached.',
   NO_GITHUB_ACCOUNT: 'Connect your GitHub account first to perform this action.',
@@ -62,6 +68,8 @@ export function formatActionKindLabel(kind) {
 /** Approve CTA button label by action kind (S6-25 #1). */
 export function approveButtonLabel(kind) {
   if (kind === 'jira_task') return 'Yes, add it';
+  if (kind === 'jira_transition') return 'Yes, change it';
+  if (kind === 'jira_comment') return 'Yes, add it';
   if (kind === 'slack_dm' || kind === 'slack_post') return 'Yes, send it';
   if (kind === 'github_pr') return 'Yes, open a PR';
   return 'Yes, approve';
@@ -114,6 +122,12 @@ export function formatActionDoneSummary(kind, ref) {
   const cleanRef = typeof ref === 'string' ? ref.trim() : '';
   if (kind === 'jira_task') {
     return cleanRef ? `${cleanRef} created` : 'Task created';
+  }
+  if (kind === 'jira_transition') {
+    return cleanRef ? `${cleanRef} updated` : 'Task updated';
+  }
+  if (kind === 'jira_comment') {
+    return cleanRef ? `Comment added to ${cleanRef}` : 'Comment added';
   }
   if (kind === 'slack_dm' || kind === 'slack_post') {
     return cleanRef ? `Message sent (${cleanRef})` : 'Message sent';

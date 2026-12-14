@@ -16,6 +16,8 @@ GATEWAY_REASON_CODES = frozenset({
     "NO_TARGET", "NO_JIRA_ACCOUNT", "PROJECT_NOT_ALLOWED", "NOT_PROJECT_MEMBER", "NO_JIRA_DATA",
     # v7 (S6-02): the GitHub side.
     "NO_GITHUB_ACCOUNT", "REPO_NOT_ALLOWED", "NOT_REPO_COLLABORATOR", "NO_GITHUB_DATA",
+    # v7 (S6-10): the Jira status change and comment.
+    "UNKNOWN_TRANSITION", "ISSUE_NOT_FOUND", "TARGET_ERROR",
 })
 
 # Only these steps handle messages; the count of every other step is 0.

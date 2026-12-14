@@ -202,6 +202,10 @@ def issue_item(issue: object, project_id: str) -> tuple[dict | None, str | None]
     assignee_id, _ = _person(fields.get("assignee"))  # S6-16: only an assigned issue has the key
     if assignee_id is not None:
         row["assignee_id"] = assignee_id
+    status = fields.get("status")  # S6-10: the status name ("In Progress"); no key when it is missing
+    name = status.get("name") if isinstance(status, dict) else None
+    if isinstance(name, str) and name.strip():
+        row["status"] = name.strip()[:100]
     return row, None
 
 

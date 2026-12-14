@@ -286,6 +286,10 @@ describe('browse.js: BROWSE_TEXTS', () => {
       send: 'Send',
       composePlaceholder: 'Write a message…',
       taskTitlePlaceholder: 'Task title',
+      changeStatus: 'Change status', // S6-10: the four keys of interface §7
+      addComment: 'Add comment',
+      commentPlaceholder: 'Write a comment…',
+      statusesError: 'Could not load statuses.',
     });
   });
 });

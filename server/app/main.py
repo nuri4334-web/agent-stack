@@ -844,6 +844,14 @@ from .actions.jira_task import JiraTaskExecutor  # noqa: E402
 action_registry.register(JiraTaskExecutor())
 
 
+# --- S6-10 jira status change and comment ---
+from .actions import registry as jira_update_registry  # noqa: E402  (imported here so each card keeps to its own block)
+from .actions.jira_update import JiraCommentExecutor, JiraTransitionExecutor  # noqa: E402
+
+jira_update_registry.register(JiraTransitionExecutor())
+jira_update_registry.register(JiraCommentExecutor())
+
+
 # --- S6-17 slack message ---
 from .actions import registry as slack_action_registry  # noqa: E402  (imported here so each card keeps to its own block)
 from .actions.slack_dm import SlackDmExecutor  # noqa: E402
@@ -1151,3 +1159,35 @@ def browse_refresh(
         limited.headers["Retry-After"] = str(wait)
         return limited
     return JSONResponse(status_code=202, content={"started": sync_scheduler.start_source_sync(body.source)})
+
+
+# --- S6-10 Jira status names of one issue (F2) ---
+from .actions import checks as jira_update_checks  # noqa: E402  (imported here so each card keeps to its own block)
+from .actions import registry as jira_transitions_registry  # noqa: E402
+
+
+@app.get(
+    "/api/jira/issues/{key}/transitions",
+    responses={**_BROWSE_ERRORS, 502: {"model": ErrorResponse}},
+)
+def jira_issue_transitions(key: str, person: SignedInPerson = Depends(current_person)):
+    """The status names the person could move an issue to, read live from Jira (names only, no ids). No audit row,
+    no AI. The same rule as the `move` command: the project by the `@KEY` function and a synced issue, else 404."""
+    issue_key = key.strip().upper()
+    with _database() as connection:
+        reason = jira_update_checks.issue_decision(connection, issue_key, person.jira_account_id)[1]
+    if reason is not None or not jira_update_checks._ISSUE_KEY.fullmatch(issue_key):
+        return error_response(404, "NOT_FOUND", _BROWSE_NOT_FOUND)
+    executor = jira_transitions_registry.executor_for("jira_transition")
+    try:
+        if executor is None:
+            raise jira_transitions_registry.TargetError("no_executor")
+        found = executor.transitions(issue_key)
+    except Exception as error:  # only the type goes to the log: never a body, a token or a Jira text
+        log.warning("Jira transitions of an issue could not be read: %s", type(error).__name__)
+        return error_response(502, "TARGET_ERROR", "Could not reach Jira.")
+    names: list[str] = []
+    for transition in found:
+        if transition.name not in names:
+            names.append(transition.name)
+    return {"transitions": [{"name": name} for name in names]}

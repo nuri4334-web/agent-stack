@@ -548,8 +548,8 @@ def test_no_message_text_reaches_the_logs_or_the_event_rows(client_as, sent_to_a
 # =====================================================================================================================
 
 def test_the_schema_version_is_16():
-    assert SCHEMA_VERSION == 16
-    assert rows("PRAGMA user_version") == [(16,)]
+    assert SCHEMA_VERSION == 17  # S6-10 (approved): was 16
+    assert rows("PRAGMA user_version") == [(SCHEMA_VERSION,)]
 
 
 def test_the_column_exists_with_its_default_and_check():
@@ -601,7 +601,7 @@ def test_a_schema_15_database_is_refused_like_earlier_versions_or_migrated_witho
             assert "older than the code" in str(error)
             assert connection.execute("PRAGMA user_version").fetchone()[0] == 15  # nothing was half changed
             return
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION  # S6-10: was 16
         assert connection.execute(
             "SELECT request_id, suspicious_count, caution_count FROM audit_events").fetchall() == [("abcdef01", 2, 0)]
     finally:
@@ -614,7 +614,7 @@ def test_creating_the_tables_twice_changes_nothing(tmp_path):
     try:
         create_tables(connection)
         create_tables(connection)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 16
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION  # S6-10: was 16
         assert "caution_count" in [r[1] for r in connection.execute("PRAGMA table_info(audit_events)")]
     finally:
         connection.close()
@@ -628,7 +628,7 @@ def test_the_documents_name_the_note_the_setting_and_the_schema():
     contract = (ROOT / "docs" / "api-contract.md").read_text(encoding="utf-8")
     model_doc = (ROOT / "docs" / "data-model.md").read_text(encoding="utf-8")
     assert "CAUTION_MIN" in contract and NOTE_TEXT in contract and "security.caution" in contract
-    assert "caution_count" in model_doc and "**16**" in model_doc
+    assert "caution_count" in model_doc and f"**{SCHEMA_VERSION}**" in model_doc  # S6-10: was "**16**"
 
 
 # =====================================================================================================================

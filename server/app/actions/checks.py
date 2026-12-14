@@ -18,6 +18,7 @@ from ..data_selection.rules import AccessDecision, decide_access
 from ..data_selection.selection import member_channel_ids, question_time_channels
 from ..database.rules import ALLOWED
 from ..filters.api import mask_secrets
+from . import registry
 from .commands import Command
 
 TITLE_MAX = 200  # jira_task title (C3)
@@ -28,6 +29,8 @@ CARD_TITLES = {
     "slack_dm": "Send this Slack message?",
     "github_pr": "Open this pull request?",
     "slack_post": "Post this to Slack?",
+    "jira_transition": "Change this Jira task?",
+    "jira_comment": "Add this comment in Jira?",
 }
 
 # Reason codes (C9; F1 for slack_post). The access codes of v6 (NOT_PROJECT_MEMBER, CHANNEL_NOT_ALLOWED,
@@ -43,6 +46,10 @@ NO_JIRA_ACCOUNT = "NO_JIRA_ACCOUNT"
 NO_SLACK_ACCOUNT = "NO_SLACK_ACCOUNT"
 CHANNEL_NOT_ALLOWED = "CHANNEL_NOT_ALLOWED"
 NOT_CHANNEL_MEMBER = "NOT_CHANNEL_MEMBER"
+UNKNOWN_TRANSITION = "UNKNOWN_TRANSITION"  # S6-10
+ISSUE_NOT_FOUND = "ISSUE_NOT_FOUND"  # S6-10
+TARGET_ERROR = "TARGET_ERROR"  # S6-10: only as a card warning (Jira could not be asked)
+_ISSUE_KEY = re.compile(r"[A-Z][A-Z0-9_]{0,19}-[0-9]{1,9}")
 
 
 @dataclass(frozen=True)
@@ -250,6 +257,125 @@ def recheck_slack_post(conn: sqlite3.Connection, payload: Mapping[str, object], 
     return _recheck_text(payload.get("text"), None)
 
 
+# --- jira_transition, jira_comment (S6-10, F3) -----------------------------------------------------------------------
+
+def issue_decision(
+    conn: sqlite3.Connection, issue_key: str, jira_account_id: str | None,
+) -> tuple[str | None, str | None]:
+    """(project id, reason) for an issue key: may this Jira account act on the issue (C3a, F3)?
+
+    The project is decided by the very function of an "@KEY" question (blocked always wins). The issue must be a synced
+    row of that project (a restricted or security-level issue is never stored, so it is "not found" here).
+    A reason means refusal: the caller gives the plain no_access answer and never asks Jira.
+    """
+    if not jira_account_id:
+        return None, NO_JIRA_ACCOUNT
+    project_key = issue_key.rpartition("-")[0]
+    decision = project_decision(conn, project_key, jira_account_id)
+    if decision.reason_code:
+        return None, decision.reason_code
+    if len(decision.channel_ids) != 1:
+        return None, PROJECT_NOT_ALLOWED
+    project_id = decision.channel_ids[0]
+    row = conn.execute(
+        "SELECT 1 FROM jira_items WHERE project_id = ? AND item_key = ? AND kind = 'issue'", (project_id, issue_key),
+    ).fetchone()
+    if row is None:
+        return project_id, ISSUE_NOT_FOUND
+    return project_id, None
+
+
+def comment_text(username: str, text: str) -> str:
+    """The exact comment text that is added (F3)."""
+    return f"Comment from {username} via Agent Stack: {text}"
+
+
+def propose_jira_transition(conn: sqlite3.Connection, asker: SignedInPerson, command: Command) -> Proposal:
+    key = command.issue_key or ""
+    project_id, reason = issue_decision(conn, key, asker.jira_account_id)
+    if reason or project_id is None:
+        return Proposal(kind="jira_transition", no_access=reason or PROJECT_NOT_ALLOWED)
+    typed = (command.transition or "").strip()
+    row = conn.execute(
+        "SELECT status FROM jira_items WHERE project_id = ? AND item_key = ? AND kind = 'issue'", (project_id, key),
+    ).fetchone()
+    from_status = row[0] if row and isinstance(row[0], str) and row[0] else None
+    executor = registry.executor_for("jira_transition")
+    try:
+        if executor is None:
+            raise registry.TargetError("no_executor")
+        transitions = executor.transitions(key)
+    except Exception:  # Jira is not configured or failed: the card cannot be approved (the cause is not shown)
+        return Proposal(
+            kind="jira_transition", fields=[("Task", key), ("From", from_status or "Unknown"), ("To", typed)],
+            warnings=[TARGET_ERROR],
+        )
+    match = next((t for t in transitions if t.name.strip().casefold() == typed.casefold()), None)
+    if match is None:
+        return Proposal(
+            kind="jira_transition", fields=[("Task", key), ("From", from_status or "Unknown"), ("To", typed)],
+            warnings=[UNKNOWN_TRANSITION],
+        )
+    payload: dict[str, object] = {
+        "project_id": project_id, "project_key": key.rpartition("-")[0], "issue_key": key,
+        "transition_name": match.name, "to_status": match.to_name, "from_status": from_status,
+    }
+    return Proposal(kind="jira_transition", fields=card_fields("jira_transition", payload), payload=payload)
+
+
+def _recheck_issue(conn: sqlite3.Connection, payload: Mapping[str, object], approver: SignedInPerson) -> str | None:
+    """F3 again, by project **id**: the key in jira_projects now must still decide to that id, the issue row is there."""
+    if not approver.jira_account_id:
+        return NO_JIRA_ACCOUNT
+    project_id, issue_key = payload.get("project_id"), payload.get("issue_key")
+    if not isinstance(project_id, str) or not isinstance(issue_key, str) or not _ISSUE_KEY.fullmatch(issue_key):
+        return ISSUE_NOT_FOUND
+    key = _project_key_of(conn, project_id)
+    if key is None:
+        return PROJECT_NOT_ALLOWED
+    decision = project_decision(conn, key, approver.jira_account_id)
+    if decision.reason_code:
+        return decision.reason_code
+    if decision.channel_ids != (project_id,):
+        return PROJECT_NOT_ALLOWED
+    if issue_key.rpartition("-")[0] != key:
+        return ISSUE_NOT_FOUND
+    row = conn.execute(
+        "SELECT 1 FROM jira_items WHERE project_id = ? AND item_key = ? AND kind = 'issue'", (project_id, issue_key),
+    ).fetchone()
+    return None if row else ISSUE_NOT_FOUND
+
+
+def recheck_jira_transition(
+    conn: sqlite3.Connection, payload: Mapping[str, object], approver: SignedInPerson,
+) -> str | None:
+    reason = _recheck_issue(conn, payload, approver)
+    if reason:
+        return reason
+    name = payload.get("transition_name")
+    return None if isinstance(name, str) and name.strip() else UNKNOWN_TRANSITION
+
+
+def propose_jira_comment(conn: sqlite3.Connection, asker: SignedInPerson, command: Command) -> Proposal:
+    key = command.issue_key or ""
+    project_id, reason = issue_decision(conn, key, asker.jira_account_id)
+    if reason or project_id is None:
+        return Proposal(kind="jira_comment", no_access=reason or PROJECT_NOT_ALLOWED)
+    text, warnings, counts = text_warnings(command.text, MESSAGE_MAX)
+    payload: dict[str, object] = {
+        "project_id": project_id, "project_key": key.rpartition("-")[0], "issue_key": key, "text": text,
+        "username": asker.username,  # only for the card text when a stored action is listed; the executor reads people
+    }
+    return Proposal(
+        kind="jira_comment", fields=card_fields("jira_comment", payload), payload=payload,
+        warnings=warnings, secret_counts=counts,
+    )
+
+
+def recheck_jira_comment(conn: sqlite3.Connection, payload: Mapping[str, object], approver: SignedInPerson) -> str | None:
+    return _recheck_issue(conn, payload, approver) or _recheck_text(payload.get("text"), MESSAGE_MAX)
+
+
 # --- shared --------------------------------------------------------------------------------------------------------
 
 def _recheck_text(text: object, limit: int | None) -> str | None:
@@ -272,12 +398,16 @@ PROPOSERS: dict[str, Callable[[sqlite3.Connection, SignedInPerson, Command], Pro
     "jira_task": propose_jira_task,
     "slack_dm": propose_slack_dm,
     "slack_post": propose_slack_post,
+    "jira_transition": propose_jira_transition,
+    "jira_comment": propose_jira_comment,
 }
 
 RECHECKS: dict[str, Callable[[sqlite3.Connection, Mapping[str, object], SignedInPerson], str | None]] = {
     "jira_task": recheck_jira_task,
     "slack_dm": recheck_slack_dm,
     "slack_post": recheck_slack_post,
+    "jira_transition": recheck_jira_transition,
+    "jira_comment": recheck_jira_comment,
 }
 
 
@@ -308,6 +438,10 @@ def card_fields(kind: str, payload: Mapping[str, object]) -> list[tuple[str, str
         return [("To", text("recipient_username")), ("Message", text("text"))]
     if kind == "slack_post":
         return [("Channel", f"#{text('channel_name')}"), ("Message", text("text"))]
+    if kind == "jira_transition":
+        return [("Task", text("issue_key")), ("From", text("from_status") or "Unknown"), ("To", text("transition_name"))]
+    if kind == "jira_comment":
+        return [("Task", text("issue_key")), ("Comment", comment_text(text("username"), text("text")))]
     # github_pr and later kinds: the creator writes the card rows into the payload (Nuri's cards).
     rows = payload.get("fields")
     if isinstance(rows, list):

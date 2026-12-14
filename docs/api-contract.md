@@ -47,6 +47,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Code fix suggestion and the `github_pr` executor (9m C5 suggestion part, C6, C7): after each sync the server proposes a pull request for a bug report (an `origin: "assistant"` action of kind `github_pr` with a `diff`), the approved action opens a branch, one file change and a pull request on GitHub; reason codes `NO_WRITE_PERMISSION`, `FILE_CHANGED`, `PATCH_NOT_APPLICABLE`, `RISKY_CHANGE`; audit step `assistant`; a `TargetError` in an executor's recheck is a `502 TARGET_ERROR` (9l); no schema change (stays 15) | **S6-06** |
 | Assistant feed (9m C5 feed part): after each sync the server makes notifications (`task_assigned`, `mentioned`) without AI; `GET /api/assistant/feed` (notifications with a fixed `label` and a new `question`, plus the waiting assistant suggestions), `POST /api/assistant/notifications/{id}/dismiss`; the robot panel on the screen; no schema change (stays 16) | **S6-05** |
 | The detector uses Musa's Sprint 6 model (`detector-s6`) at threshold `0.98`; `GET /api/admin/detector` shows `"threshold": 0.98`; the detector version changes, so every stored verdict is re-scanned by the next sync | **S6-08** |
+| Jira status change and comment (9p): `move DEV-11 to In Progress`, `comment on DEV-11: …` (and Turkish forms), the `jira_transition` / `jira_comment` cards and executors, `GET /api/jira/issues/{key}/transitions`, `jira_items.status`; reason codes `UNKNOWN_TRANSITION`, `ISSUE_NOT_FOUND`; schema 17 | **S6-10** |
 
 Until a task is merged, the server behaves as in the rows above it. Example: before S2-03, `POST /api/ask` works without a session. Before S3-08, `security` has no `alarm` field and the events have no `masked_kinds` and `alarm` fields: the frontend treats a missing `alarm` as `false` and a missing `masked_kinds` as `{}`.
 
@@ -929,7 +930,7 @@ Never returned: ids, e-mail addresses, scores, secret counts, unmasked text. A p
 - Same `limit`. `before`: an ISO-8601 time with an offset (naive or invalid → `422`). Issues of the last 30 days, newest first.
 - `200 {"project": {"key"}, "items": [{"key", "title", "text", "author", "sent_at", "status", "assignee", "suspicious", "masked",
   "comments": [{"author", "sent_at", "text", "suspicious", "masked"}]}], "next_before": "<sent_at>" | null}`.
-  `title` is the first line of the stored text, `text` the rest. `status` is `null` until the Jira status is synced (S6-10).
+  `title` is the first line of the stored text, `text` the rest. `status` is the Jira status name (S6-10), `null` until the sync wrote it.
   `comments`: the newest 50 of the 30 days, oldest first.
 
 ### `POST /api/browse/refresh`
@@ -940,6 +941,41 @@ Never returned: ids, e-mail addresses, scores, secret counts, unmasked text. A p
   when another sync is running (it covers the request).
 
 The tabs write only through `/api/ask` commands (`post to #dev: …`, `add a task for +ali in @DEV: …`) and the approval card (9l).
+
+## 9p. Jira status and comment (v7 F3, S6-10)
+
+**In effect from:** S6-10. Schema 17: `jira_items.status`; the Jira sync writes the status name of each issue; the action kinds
+`jira_transition` and `jira_comment`. Nothing is written to Jira without an approved card (9l); the AI is never called on these paths.
+
+### Commands in `POST /api/ask` (no AI; checked before the other commands, on the whole question)
+- Status: `move DEV-11 to In Progress` / `DEV-11 durumunu In Progress yap` → `jira_transition`. The status name is 1–60 characters, one line.
+- Comment: `comment on DEV-11: <text>` / `DEV-11'e yorum yaz: <text>` (also `'a`, `'ye`, `'ya`) → `jira_comment`; the text is everything after the first `:` (1–1000 characters).
+- The key is case-insensitive and stored upper case. Anything else is read as before.
+
+### Checks (C3a) when the command is read and again at approval
+- The asker has a linked Jira account, the project of the key is decided by the same function as an `@KEY` question (allowed by id, blocked always wins,
+  the account may browse it) and the issue is a synced issue of that project. Otherwise the v6 `no_access` body (no card, Jira is not called).
+  At approval everything is checked again from the database by the project id of the card; a failure is `409 ACTION_STALE` with the reason
+  (`NO_JIRA_ACCOUNT`, `PROJECT_NOT_ALLOWED`, `NOT_PROJECT_MEMBER`, `ISSUE_NOT_FOUND`, `SECRET_IN_ACTION`, `NO_TITLE`, `UNKNOWN_TRANSITION`) and Jira is not called.
+- `jira_transition`: the name must match (case-insensitively) one of the issue's transitions, read live from Jira. No match → card with `can_approve: false`
+  and warning `UNKNOWN_TRANSITION`; Jira not reachable or not configured → warning `TARGET_ERROR`. Nothing is stored in either case.
+- `jira_comment`: a secret in the text → `can_approve: false`, `SECRET_IN_ACTION`, `security.alarm: true` (the secret is never stored); empty or longer than 1000 → `NO_TITLE`.
+
+### Cards
+| Kind | Title | Fields |
+|---|---|---|
+| `jira_transition` | `Change this Jira task?` | `Task` (`DEV-11`), `From` (the stored status or `Unknown`), `To` (Jira's name of the transition) |
+| `jira_comment` | `Add this comment in Jira?` | `Task`, `Comment` (`Comment from <username> via Agent Stack: <text>`) |
+
+Approval: the transition is looked up live again by name, then exactly one `POST /rest/api/3/issue/{key}/transitions` (answer 204); the stored status
+changes at once. A comment is one `POST /rest/api/3/issue/{key}/comment` with an ADF document (one paragraph per line, **no** `visibility`; answer 201).
+Result `ref` = the issue key, `url` = `<JIRA_BASE_URL>/browse/<KEY>`. A Jira error (also at the live lookup) → action `failed`, `502 TARGET_ERROR`;
+no body, token or Jira text reaches a log or a response. Never: delete, edit a summary / description / assignee, set a comment visibility.
+
+### `GET /api/jira/issues/{key}/transitions`
+Session required (`401`). Read only: no AI, no audit row. The issue must pass the access rule above, else `404 NOT_FOUND` (`"Not found."`, the same body for every refusal).
+`200 {"transitions": [{"name": "In Progress"}, ...]}` read live from Jira (Jira's order, names only, no ids, no duplicates).
+Jira failed or is not configured → `502 TARGET_ERROR` (`"Could not reach Jira."`).
 
 ## 10. Errors — every error has the same format
 
@@ -1001,6 +1037,9 @@ The frontend may show the `error.message` text to the user; messages never conta
 | `REPO_NOT_ALLOWED` | authorization | (v7, S6-02) The repository does not exist, is not `allowed`, is blocked, or GitHub is off. |
 | `NOT_REPO_COLLABORATOR` | authorization | (v7, S6-02) The person's GitHub account is not a collaborator of the repository. |
 | `NO_GITHUB_DATA` | data_selection / sanitization | (v7, S6-02; S6-04) The question names only repositories and no file was selected (no match, unknown folder), or every selected file was removed by the security check. The answer is "No files were found for this question.". |
+| `UNKNOWN_TRANSITION` | action | (v7, S6-10) The status name is not one of the issue's live transitions (card warning, or the recheck at approval). |
+| `ISSUE_NOT_FOUND` | authorization / action | (v7, S6-10) The issue is not a synced issue of the project the person may ask about (restricted and security-level issues are never synced). |
+| `TARGET_ERROR` | action | (v7, S6-10) Jira could not be asked while the status card was made (card warning), or an approved action failed at the service (section 10). |
 
 **Repo map (v7, S6-03).** The audit step `repo_map` (one row per update, rebuild and admin edit; counts only) uses
 `decision` `ok` / `error` / `stopped` and the `reason_code` values `AI_ERROR`, `GITHUB_ERROR`, `ERROR`, `DAILY_LIMIT`
@@ -1016,6 +1055,8 @@ The frontend may show the `error.message` text to the user; messages never conta
 - `TARGET_ERROR` (S6-15): Slack or Jira returned an error or did not answer. `ISSUE_TYPE_MISSING` (S6-16): the project
   has no issue type named `JIRA_TASK_ISSUE_TYPE`.
 - `NOT_FOUND`, `ACTION_NOT_PENDING`, `ACTION_EXPIRED` (S6-15): an approve / cancel that did nothing.
+- `UNKNOWN_TRANSITION`, `ISSUE_NOT_FOUND` (S6-10, section 9p): the status name is not one of the issue's live transitions; the issue is not a synced issue
+  of a project the person may ask about. `TARGET_ERROR` is also a card warning of a status card (Jira could not be asked).
 
 The reason codes of Slack sync are in `docs/data-model.md`. From schema version 4 (S2-02) the step column also accepts login and logout; the login endpoint writes these events from S2-03, the gateway writes its step events from S2-04. `CHANNEL_NOT_ALLOWED` normally comes from `authorization`; `data_selection` checks the channel again as a second layer (e.g. a setting changed between the two steps). If a question names several channels, the first refused name gives the code; for each name the channel rule comes before membership, and `NO_SLACK_ACCOUNT` comes before both. An unexpected error has no code: the step is `stopped` with `reason_code` `null`. A secret in the question does not stop the request, so it has no reason code: it is shown by `alarm` (section 9, from S3-08).
 
@@ -1031,7 +1072,7 @@ The reason codes of Slack sync are in `docs/data-model.md`. From schema version 
   "action_proposed"` with the `action` object (absent in every other answer, so v6 answers are unchanged), list /
   approve / cancel, the admin list, schema 10 (`actions`, audit step `action`), errors `ACTION_NOT_PENDING`,
   `ACTION_EXPIRED`, `ACTION_STALE`, `TARGET_ERROR` and the reason codes of section 11. S6-16: the `jira_task` executor,
-  `ISSUE_TYPE_MISSING`, `jira_items.assignee_id`. S6-17: the `slack_dm` executor, the `slack_post` command and
+  `ISSUE_TYPE_MISSING`, `jira_items.assignee_id`. S6-10: Jira status change and comment (9p), `jira_items.status`, schema 17. S6-17: the `slack_dm` executor, the `slack_post` command and
   executor, `CHANNEL_NOT_ALLOWED` / `NOT_CHANNEL_MEMBER` as action reasons.
   S6-02: schema 13 (`github` as `oauth_states.provider` and `sync_runs.source`), `repo:` targets and the repository access
   rule, `github_linked`, Connect GitHub, `GET /api/github/repos` and `/folders`, the admin repository list / add /

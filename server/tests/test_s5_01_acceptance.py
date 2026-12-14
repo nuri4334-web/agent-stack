@@ -69,7 +69,8 @@ NEW_TABLES = {
     "jira_project_access": {"project_id", "account_id", "updated_at"},
     "jira_items": {"id", "project_id", "item_key", "kind", "author_id", "sent_at", "clean_text", "is_suspicious",
                    "secret_counts", "assignee_id",  # assignee_id: S6-16
-                   "detector_score", "detector_rule_hit", "detector_version"},  # S6-11
+                   "detector_score", "detector_rule_hit", "detector_version",  # S6-11
+                   "status"},  # S6-10
     "sync_runs": {"id", "source", "trigger", "started_at", "finished_at", "result", "error_kind", "ok_count",
                   "failed_count"},
     "detector_scores": {"id", "request_id", "created_at", "source", "channel_name", "score", "rule_hit", "removed"},

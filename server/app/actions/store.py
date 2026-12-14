@@ -16,7 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 
-KINDS = frozenset({"jira_task", "slack_dm", "github_pr", "slack_post"})
+KINDS = frozenset({"jira_task", "slack_dm", "github_pr", "slack_post", "jira_transition", "jira_comment"})
 ORIGINS = frozenset({"command", "assistant"})
 OPEN_STATUSES = ("pending", "snoozed")
 TERMINAL_STATUSES = frozenset({"done", "failed", "cancelled", "dismissed", "expired"})

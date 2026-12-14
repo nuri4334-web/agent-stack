@@ -321,7 +321,6 @@ def test_start_source_sync_runs_step_and_reports_busy(monkeypatch):
 
 
 def test_status_column_is_read_when_present(client_as, jira_clean):
-    _run("ALTER TABLE jira_items ADD COLUMN status TEXT")
     _issue("DEV-1", 10, "T")
     _run("UPDATE jira_items SET status = 'In Progress'")
     assert _items(client_as("ali")).json()["items"][0]["status"] == "In Progress"
