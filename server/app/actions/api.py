@@ -59,7 +59,7 @@ def action_view(row: store.ActionRow, *, warnings: list[str] | None = None) -> A
     diff = row.payload.get("diff") if row.kind == "github_pr" else None
     return ActionView(
         id=row.id, kind=row.kind, origin=row.origin, status=row.status, created_at=row.created_at,
-        expires_at=row.expires_at, title=checks.CARD_TITLES[row.kind],
+        expires_at=row.expires_at, title=checks.card_title(row.kind, row.origin),
         fields=[ActionField(label=label, value=value) for label, value in checks.card_fields(row.kind, row.payload)],
         diff=ActionDiff.model_validate(diff) if isinstance(diff, dict) and diff else None,
         warnings=list(warnings or []), can_approve=row.status in store.OPEN_STATUSES and not store.is_expired(row),

@@ -33,6 +33,16 @@ CARD_TITLES = {
     "jira_comment": "Add this comment in Jira?",
 }
 
+ASSISTANT_JIRA_TASK_TITLE = "Create a Jira task for this bug and assign it to you?"  # S6-05b
+
+
+def card_title(kind: str, origin: str) -> str:
+    """The card title: an assistant-made jira_task asks differently from a command-made one."""
+    if kind == "jira_task" and origin == "assistant":
+        return ASSISTANT_JIRA_TASK_TITLE
+    return CARD_TITLES[kind]
+
+
 # Reason codes (C9; F1 for slack_post). The access codes of v6 (NOT_PROJECT_MEMBER, CHANNEL_NOT_ALLOWED,
 # NOT_CHANNEL_MEMBER) come from the shared decision functions unchanged.
 UNKNOWN_PERSON = "UNKNOWN_PERSON"

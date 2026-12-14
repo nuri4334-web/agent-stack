@@ -133,7 +133,7 @@ def test_k1_the_card_shows_project_assignee_title(client_as, world):
     run()
     cards = feed_cards()
     task = next(c for c in cards if c["kind"] == "jira_task")
-    assert task["title"] == "Add this task to Jira?" and task["origin"] == "assistant" and task["can_approve"] is True
+    assert task["title"] == "Create a Jira task for this bug and assign it to you?" and task["origin"] == "assistant" and task["can_approve"] is True
     assert task["fields"] == [
         {"label": "Project", "value": "DEV"}, {"label": "Assignee", "value": "ayse"},
         {"label": "Title", "value": REPORT},
@@ -499,3 +499,22 @@ def test_no_text_in_the_audit_log_or_the_server_log(world, caplog):
     run()
     blob = json.dumps(rows("SELECT * FROM audit_events"), default=str) + caplog.text
     assert REPORT not in blob
+
+
+def test_card_title_of_an_assistant_jira_task_differs_from_a_command_one(client_as, world):
+    from app.actions import checks
+    assert checks.card_title("jira_task", "assistant") == "Create a Jira task for this bug and assign it to you?"
+    assert checks.card_title("jira_task", "command") == "Add this task to Jira?"
+    assert checks.card_title("slack_dm", "assistant") == "Send this Slack message?"
+    run()
+    (action_id, *_), = jira_tasks()
+    listed = client_as("ayse").get("/api/actions?status=all").json()["actions"]
+    # the list endpoint (GET /api/actions) uses the same title (expiry uses the real clock: read through the view)
+    from app.actions import api as action_api
+    c = connect(settings.DATABASE_PATH)
+    try:
+        view = action_api.action_view(store.get_action(c, action_id))
+    finally:
+        c.close()
+    assert view.title == "Create a Jira task for this bug and assign it to you?"
+    assert isinstance(listed, list)
