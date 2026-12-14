@@ -65,7 +65,7 @@ def test_r2_only_where_and_from_whom(client_as, sent_to_ai):
     assert not any(PLACEHOLDER.search(item["author"]) for item in removed), "the author must be the real name"
 
 
-def test_r3_no_text_and_no_id_of_a_removed_message(client_as, sent_to_ai):
+def test_r3_text_is_shown_and_no_id_of_a_removed_message(client_as, sent_to_ai):
     # S5-17: the text is shown on purpose (it was "never the text" before); the message id still never is.
     data = _ask(client_as("ali"), "#dev'i özetle").json()
     raw = json.dumps(data, ensure_ascii=False)
