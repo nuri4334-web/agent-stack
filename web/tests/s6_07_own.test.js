@@ -116,7 +116,7 @@ describe('S6-07: browser scenario file', () => {
     const script = fs.readFileSync('e2e/s6_07_github_flow.py', 'utf8');
     assert.ok(fs.existsSync('e2e/README.md'));
     assert.ok(script.includes('page.route') && script.includes('src/refunds/service.py') && script.includes('payments'));
-    assert.equal(/demo-data/.test(script.replace(/nothing is read from `demo-data\/`/g, '')), false);
+    assert.equal(/demo[-_]data/i.test(script), false);
     for (const pattern of [/xox[bp]-/, /ATATT/, /AIza/, /ghp_/, /github_pat_/, /-----BEGIN/, /AKIA[0-9A-Z]{16}/]) {
       assert.equal(pattern.test(script), false, String(pattern));
     }
@@ -137,5 +137,19 @@ describe('S6-07 (S6-K30): the mention shows its message', () => {
     const src = fs.readFileSync('src/components/Assistant.jsx', 'utf8');
     assert.ok(src.includes('assistant-notification-text-') && src.includes('assistant-notification-more-'));
     assert.equal(src.includes('dangerouslySetInnerHTML'), false);
+  });
+});
+
+describe('S6-07 review round 1', () => {
+  it('the repo map shows Loading… while loading or idle, without a retry handler too', async () => {
+    const map = (await runnerImport('./src/pages/security/RepoMap.jsx')).module;
+    for (const status of ['loading', 'idle']) {
+      const html = renderToStaticMarkup(React.createElement(map.RepoMapView, { repo: { full_name: 'a/b' }, map: { status } }));
+      assert.ok(html.includes('Loading…'), status);
+    }
+  });
+  it('blank notification text is no text', async () => {
+    const a = (await runnerImport('./src/assistant.js')).module;
+    for (const text of ['', '   \n', null, undefined, 5]) assert.equal(a.notificationText({ text }), '');
   });
 });

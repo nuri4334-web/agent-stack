@@ -28,11 +28,9 @@ export function ResourceState({ resource, what, children, onRetry, retryTestId }
   if (!resource || resource.status === 'loading' || resource.status === 'idle') {
     return (
       <div className="skeleton-stack" aria-busy="true" aria-label={`Loading ${what}`}>
-        {onRetry && (
-          <p className="mini-muted" data-testid="loading-text">
-            {LOADING_TEXT}
-          </p>
-        )}
+        <p className="mini-muted" data-testid="loading-text">
+          {LOADING_TEXT}
+        </p>
         <span className="skeleton" />
         <span className="skeleton" />
         <span className="skeleton skeleton-short" />

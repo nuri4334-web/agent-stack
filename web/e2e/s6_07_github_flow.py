@@ -2,7 +2,7 @@
 """S6-07 browser scenario: add a repository -> the map is ready -> a `repo:` question -> a code suggestion -> Cancel.
 
 Runs against the Vite dev server. Every /api call is answered by a mock inside this script with invented data
-(repo `payments`, file `src/refunds/service.py`); no server, no GitHub, no AI, nothing is read from `demo-data/`.
+(repo `payments`, file `src/refunds/service.py`); no server, no GitHub, no AI, no repository data files are read.
 
     python3 web/e2e/s6_07_github_flow.py --base-url http://localhost:5173
 

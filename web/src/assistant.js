@@ -22,7 +22,7 @@ export const NOTIFICATION_TEXT_PREVIEW = 160;
 
 /** The message text of a notification as a string ("" when there is none: tasks, old servers). */
 export function notificationText(notification) {
-  return typeof notification?.text === 'string' ? notification.text : '';
+  return typeof notification?.text === 'string' && notification.text.trim() !== '' ? notification.text : '';
 }
 
 /** Whether the "Show more" button is needed. */
