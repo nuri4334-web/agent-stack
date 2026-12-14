@@ -57,9 +57,9 @@ def notification_question(
     channel_name: str | None = None,
 ) -> str:
     if kind == TASK_ASSIGNED:
-        return f"@{project_key} What do I need to do for {item_key}?"
+        return f"@{project_key} Summarize {item_key} and tell me what I need to do."
     if kind == MENTIONED:
-        return f"#{channel_name} What did {author} ask me?"
+        return f"#{channel_name} What did {author} write to me?"
     raise ValueError("Unknown notification kind.")
 
 

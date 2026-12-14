@@ -638,7 +638,11 @@ export function Chat({
       highlightedIndex: safeHighlightedIndex,
       source: activeSource,
     });
-    if (!decision.handled) return;
+    if (!decision.handled) {
+      // Tab in an empty list: close the picker, let the browser move the focus (S6-07).
+      if (decision.action === 'close') setPickerDismissed(true);
+      return;
+    }
 
     e.preventDefault();
     if (decision.action === 'close') {

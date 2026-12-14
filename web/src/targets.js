@@ -59,8 +59,9 @@ export function filterRepos(items, query = '') {
 }
 
 /**
- * Filters folder paths (`["src/", "src/refunds/"]`) by the typed part after `/`, case-insensitively:
- * prefix match on the path first, then contains, each group in the given order.
+ * Filters folder paths (`["src/", "src/refunds/"]`) by the typed part after `/`, case-insensitively, in three
+ * groups (each keeps the given order; an item is only in its first matching group):
+ * (a) the last folder name of the path starts with it, (b) the path starts with it, (c) the path contains it.
  */
 export function filterFolders(items, query = '') {
   const list = Array.isArray(items)
@@ -68,14 +69,18 @@ export function filterFolders(items, query = '') {
     : [];
   const needle = (typeof query === 'string' ? query : '').trim().toLowerCase();
   if (!needle) return list;
+  const lastName = [];
   const starts = [];
   const contains = [];
   for (const item of list) {
     const path = item.toLowerCase();
-    if (path.startsWith(needle)) starts.push(item);
+    const segments = path.split('/').filter(Boolean);
+    const last = segments.length > 0 ? segments[segments.length - 1] : '';
+    if (last.startsWith(needle)) lastName.push(item);
+    else if (path.startsWith(needle)) starts.push(item);
     else if (path.includes(needle)) contains.push(item);
   }
-  return [...starts, ...contains];
+  return [...lastName, ...starts, ...contains];
 }
 
 /**
@@ -633,7 +638,8 @@ export function applyTargetSelection(
 /**
  * Pure keyboard decision helper for the target picker (S6-24 #2, K1, K2, K5, K7):
  * - Closed picker (`!open`) or `Shift+Tab` -> `{ handled: false }` (normal browser focus / form behavior).
- * - Open picker: `ArrowDown` / `ArrowUp` wrap, `Tab` and `Enter` select the highlighted item, `Escape` closes.
+ * - Open picker: `ArrowDown` / `ArrowUp` wrap, `Tab` and `Enter` select the highlighted item, `Escape` closes;
+ *   `Tab` with an empty list closes it without handling the key (`{ handled: false, action: 'close' }`).
  */
 export function resolveTargetPickerKey(
   key,
@@ -653,7 +659,8 @@ export function resolveTargetPickerKey(
       return { handled: false };
     }
     if (list.length === 0) {
-      return { handled: true, action: 'noop' };
+      // Nothing to pick: the picker closes and the browser moves the focus on (S6-07).
+      return { handled: false, action: 'close' };
     }
     const item = list[safeIndex];
     const value = resolveInsertedValue(source, item);

@@ -66,7 +66,7 @@ def test_task_assigned_for_the_assignee_only():
     assert _all() == [(person_id("ali"), "task_assigned", "jira", "DEV-101", 0)]
     feed = _feed("ali")
     assert feed["notifications"][0]["label"] == "You have a new task: DEV-101"
-    assert feed["notifications"][0]["question"] == "@DEV What do I need to do for DEV-101?"
+    assert feed["notifications"][0]["question"] == "@DEV Summarize DEV-101 and tell me what I need to do."
     assert _feed("ayse")["notifications"] == []
 
 
@@ -89,7 +89,7 @@ def test_mention_creates_a_notification_and_label_has_no_text():
     item = _feed("ali")["notifications"][0]
     assert item["kind"] == "mentioned" and item["source"] == "slack" and item["ref"] == f"{DEV}:{TS}"
     assert item["label"] == "Deniz Aydın mentioned you in #dev"
-    assert item["question"] == "#dev What did Deniz Aydın ask me?"
+    assert item["question"] == "#dev What did Deniz Aydın write to me?"
     assert "secret" not in json.dumps(item)
     assert _feed("ayse")["notifications"] == []
 

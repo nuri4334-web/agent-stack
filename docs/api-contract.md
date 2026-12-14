@@ -799,7 +799,7 @@ rows sent in the last 24 hours (`NOTIFY_WINDOW_HOURS`):
 `GET /api/assistant/feed` → `200`:
 ```json
 {"notifications": [{"id": 7, "kind": "mentioned", "source": "slack", "label": "Deniz Aydın mentioned you in #dev",
-                    "question": "#dev What did Deniz Aydın ask me?", "ref": "C123:1712345678.000100",
+                    "question": "#dev What did Deniz Aydın write to me?", "ref": "C123:1712345678.000100",
                     "created_at": "2026-12-13T10:00:00+00:00"}],
  "suggestions": [ /* action objects of 9l, as in GET /api/actions */ ]}
 ```
@@ -808,7 +808,7 @@ rows sent in the last 24 hours (`NOTIFY_WINDOW_HOURS`):
 - `label` (fixed templates, no message text): `task_assigned` → `You have a new task: <item key>`; `mentioned` →
   `<author> mentioned you in #<channel name>`.
 - `question` (new in S6-05; the screen puts it into the question box, it is never sent by itself): `task_assigned` →
-  `@<project key> What do I need to do for <item key>?`; `mentioned` → `#<channel name> What did <author> ask me?`.
+  `@<project key> Summarize <item key> and tell me what I need to do.`; `mentioned` → `#<channel name> What did <author> write to me?`.
 - `suggestions`: the caller's `origin: "assistant"` actions that are `pending`, or `snoozed` on an earlier UTC day ("not now"
   hides a suggestion until the next day), not expired, newest first.
 
