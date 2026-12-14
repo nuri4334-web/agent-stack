@@ -1040,8 +1040,8 @@ def test_audit_rows_and_the_log_carry_no_file_text_or_path(world, sent_to_ai, ca
 # =====================================================================================================================
 
 def test_schema_version_is_15_and_the_database_carries_it():
-    assert SCHEMA_VERSION == 16  # S6-26 made it 16
-    assert rows("PRAGMA user_version") == [(16,)]
+    assert SCHEMA_VERSION == 17  # S6-10 17; S6-26 made it 16
+    assert rows("PRAGMA user_version") == [(SCHEMA_VERSION,)]
 
 
 def test_schema_a_version_14_database_is_refused(tmp_path):
@@ -1094,7 +1094,7 @@ def _doc(name):
 
 def test_docs_data_model_says_version_15_and_github_sources():
     text = _doc("data-model.md")
-    assert "current version is **16**" in text  # S6-26 made it 16
+    assert f"current version is **{SCHEMA_VERSION}**" in text  # S6-26 made it 16
     assert "S6-04" in text and "`github`" in text  # manager: the doc writes code values in backticks
 
 

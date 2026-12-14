@@ -120,7 +120,7 @@ describe('browse.js command builders', () => {
 describe('api.js getJiraTransitions', () => {
   it('reads the names and encodes the key', async () => {
     const { getJiraTransitions, ApiError } = await load('api.js');
-    const requests = installFetch((entry) => response(200, { transitions: [{ name: 'Done' }, { name: '' }, null, { id: 1 }] }));
+    const requests = installFetch(() => response(200, { transitions: [{ name: 'Done' }, { name: '' }, null, { id: 1 }] }));
     assert.deepEqual(await getJiraTransitions('A/B'), [{ name: 'Done' }]);
     assert.equal(requests[0].pathname, '/api/jira/issues/A%2FB/transitions');
     cleanups.pop()();
@@ -217,7 +217,7 @@ describe('JiraItemActions', () => {
   });
 
   it('a 401 on the statuses calls onSessionLost', async () => {
-    const { calls } = await mount((entry) => response(401, { error: { code: 'UNAUTHENTICATED', message: 'Please sign in.' } }));
+    const { calls } = await mount(() => response(401, { error: { code: 'UNAUTHENTICATED', message: 'Please sign in.' } }));
     assert.ok(calls.lost >= 1);
   });
 

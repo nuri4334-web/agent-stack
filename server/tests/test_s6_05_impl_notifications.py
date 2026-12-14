@@ -204,7 +204,7 @@ def test_suggestions_pending_snoozed_rule_and_other_people():
 
 def test_endpoints(client_as, anonymous_client):
     _issue("DEV-301")
-    _run(datetime.now(timezone.utc))
+    _run(NOW)  # S6-10: was the real clock (time bomb)
     ali = client_as("ali")
     assert anonymous_client().get("/api/assistant/feed").status_code == 401
     assert anonymous_client().post("/api/assistant/notifications/1/dismiss").status_code == 401
