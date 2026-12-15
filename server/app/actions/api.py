@@ -59,7 +59,7 @@ def action_view(row: store.ActionRow, *, warnings: list[str] | None = None) -> A
     diff = row.payload.get("diff") if row.kind == "github_pr" else None
     return ActionView(
         id=row.id, kind=row.kind, origin=row.origin, status=row.status, created_at=row.created_at,
-        expires_at=row.expires_at, title=checks.CARD_TITLES[row.kind],
+        expires_at=row.expires_at, title=checks.card_title(row.kind, row.origin),
         fields=[ActionField(label=label, value=value) for label, value in checks.card_fields(row.kind, row.payload)],
         diff=ActionDiff.model_validate(diff) if isinstance(diff, dict) and diff else None,
         warnings=list(warnings or []), can_approve=row.status in store.OPEN_STATUSES and not store.is_expired(row),
@@ -139,6 +139,19 @@ def _target_failed(conn: sqlite3.Connection, row: store.ActionRow, person: Signe
     return _error(502, TARGET_ERROR)
 
 
+def _assistant_followup(conn: sqlite3.Connection, row: store.ActionRow, result_ref: str) -> None:
+    """S6-05b: after an assistant pull request is done, the assistant may suggest a Slack message (a new pending
+    action; nothing is sent). A failure here never changes the approval's answer: it is logged by its type only."""
+    if row.kind != "github_pr" or row.origin != "assistant":
+        return
+    try:
+        from ..assistant import followups  # here: the assistant package imports this module
+
+        followups.suggest_slack_dm_after_pr(conn, row, result_ref, store.utc_now())
+    except Exception as error:
+        log.error("Assistant follow-up failed: %s", type(error).__name__)
+
+
 def approve(conn: sqlite3.Connection, action_id: str, person: SignedInPerson) -> Outcome:
     """C5. `person` is the session's person, read from the database on this request."""
     row, refused = _own_open_action(conn, action_id, person)
@@ -181,6 +194,7 @@ def approve(conn: sqlite3.Connection, action_id: str, person: SignedInPerson) ->
 
     store.finish(conn, row.id, "done", result_ref=result.ref[:200], result_url=(result.url or None) and result.url[:500])
     _audit(conn, row.id, person.id, "ok", None)
+    _assistant_followup(conn, row, result.ref)
     done = store.get_action(conn, row.id)
     return Outcome(200, {"action": list_item(done).model_dump()})
 

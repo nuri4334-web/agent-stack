@@ -33,7 +33,7 @@ from ..filters.api import Vault, mask_secrets
 from ..filters.names import turkish_lower
 from ..filters.output import clean_answer
 from ..github_connector.client import GitHubClient
-from . import risk
+from . import followups, risk
 
 log = logging.getLogger("agentstack")
 
@@ -94,6 +94,7 @@ class CodeFixRunResult:
     considered: int  # triggers that reached the limits step with a file and a person
     created: int  # suggestions (actions) created
     ai_calls: int
+    tasks: int = 0  # S6-05b: Jira task suggestions created
 
 
 @dataclass(frozen=True)
@@ -478,7 +479,7 @@ def _payload(match: FileMatch, trigger: Trigger, fix: FixAnswer, masked_explanat
 class _Run:
     def __init__(self, connection: sqlite3.Connection, now: Callable[[], datetime] | datetime, client):
         self.connection, self._now, self.client = connection, now, client
-        self.considered = self.created = self.ai_calls = 0
+        self.considered = self.created = self.ai_calls = self.tasks = 0
 
     def now(self) -> datetime:
         return _moment(self._now)
@@ -492,6 +493,18 @@ class _Run:
         if person_id is None:
             return
         self.considered += 1
+        self._suggest_fix(trigger, match, person_id)
+        if trigger.source == "slack" and settings.ASSISTANT_JIRA_PROJECT:
+            # S6-05b: a Slack bug report without a similar task also gets a Jira task suggestion (no AI call).
+            # The trigger already passed the grey zone rule (collect_triggers); it counts toward the daily limit.
+            if followups.suggest_jira_task(
+                connection, trigger_ref=trigger.ref, report_text=trigger.readable_text, person_id=person_id,
+                now=self.now(),
+            ):
+                self.tasks += 1
+
+    def _suggest_fix(self, trigger: Trigger, match: FileMatch, person_id: int) -> None:
+        connection = self.connection
         if _was_seen(connection, trigger.ref, person_id) is not False:
             return  # this report was handled for this person: silently
         now = self.now()
@@ -603,4 +616,4 @@ def run_code_fix_suggestions(
             run.process(trigger)
         except Exception as error:
             log.error("Assistant: a trigger failed (%s)", type(error).__name__)
-    return CodeFixRunResult(considered=run.considered, created=run.created, ai_calls=run.ai_calls)
+    return CodeFixRunResult(considered=run.considered, created=run.created, ai_calls=run.ai_calls, tasks=run.tasks)
