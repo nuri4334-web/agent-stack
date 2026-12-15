@@ -363,6 +363,7 @@ describe('S6-22: Preview held-back sample texts and web cleanup invariants', () 
         Object.keys(pkg.devDependencies || {}).sort(),
         [
           '@eslint/js',
+          '@playwright/test',
           '@types/react',
           '@types/react-dom',
           '@vitejs/plugin-react',

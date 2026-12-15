@@ -2382,6 +2382,7 @@ describe('S5-07: Security screens (admin) — v6 endpoints, views, and security 
       );
       const allowedDevDeps = new Set([
         '@eslint/js',
+        '@playwright/test',
         '@types/react',
         '@types/react-dom',
         '@vitejs/plugin-react',

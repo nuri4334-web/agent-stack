@@ -1912,6 +1912,7 @@ describe('S5-06: User screens — login, invite, connect Slack/Jira, and chat', 
         Object.keys(pkg.devDependencies || {}).sort(),
         [
           '@eslint/js',
+          '@playwright/test',
           '@types/react',
           '@types/react-dom',
           '@vitejs/plugin-react',
@@ -1921,7 +1922,7 @@ describe('S5-06: User screens — login, invite, connect Slack/Jira, and chat', 
           'globals',
           'vite',
         ],
-        'No new devDependencies may be added to web/package.json',
+        'No new devDependencies may be added to web/package.json (except @playwright/test from S6-23)',
       );
 
       // Required pure logic files exist and stay React/JSX-free

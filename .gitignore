@@ -29,6 +29,7 @@ server/models/
 node_modules/
 web/dist/
 web/build/
+web/e2e-results/
 npm-debug.log*
 
 # --- Editor and system ---
