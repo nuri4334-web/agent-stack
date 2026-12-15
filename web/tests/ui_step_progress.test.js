@@ -893,6 +893,7 @@ describe('Sequential waiting step-progress (s5-ui-step-progress)', () => {
         Object.keys(pkg.devDependencies || {}).sort(),
         [
           '@eslint/js',
+          '@playwright/test',
           '@types/react',
           '@types/react-dom',
           '@vitejs/plugin-react',
@@ -902,7 +903,7 @@ describe('Sequential waiting step-progress (s5-ui-step-progress)', () => {
           'globals',
           'vite',
         ],
-        'web/package.json devDependencies must remain untouched',
+        'web/package.json devDependencies must allow only authorized packages',
       );
     });
 

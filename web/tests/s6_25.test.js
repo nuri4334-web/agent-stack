@@ -1737,6 +1737,7 @@ describe('S6-25: Action approval card (Jira, Slack, PR) and admin Security "Acti
         Object.keys(pkg.devDependencies || {}).sort(),
         [
           '@eslint/js',
+          '@playwright/test',
           '@types/react',
           '@types/react-dom',
           '@vitejs/plugin-react',
@@ -1746,7 +1747,7 @@ describe('S6-25: Action approval card (Jira, Slack, PR) and admin Security "Acti
           'globals',
           'vite',
         ],
-        'No new devDependencies may be added to web/package.json',
+        'No unauthorized devDependencies may be added to web/package.json',
       );
 
       // 3. App.jsx stays under 200 lines

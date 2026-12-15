@@ -650,8 +650,15 @@ describe('S6-07 card item 3: the browser scenario script', () => {
   it('test_4_the_script_is_not_part_of_npm_test_and_adds_no_library', () => {
     const pkg = JSON.parse(fs.readFileSync(path.join(WEB_DIR, 'package.json'), 'utf8'));
     assert.equal(pkg.scripts.test, 'node --test tests/*.test.js');
-    const names = Object.keys({ ...pkg.dependencies, ...pkg.devDependencies });
-    assert.ok(!names.some((n) => /playwright/i.test(n)), 'no npm playwright (S6-23 is not merged)');
+    assert.ok(
+      !Object.keys(pkg.dependencies || {}).some((n) => /playwright/i.test(n)),
+      'no playwright in runtime dependencies',
+    );
+    const devPlaywright = Object.keys(pkg.devDependencies || {}).filter((n) => /playwright/i.test(n));
+    assert.ok(
+      devPlaywright.every((n) => n === '@playwright/test'),
+      'only @playwright/test is allowed in devDependencies (S6-23)',
+    );
     for (const entry of fs.existsSync(path.join(WEB_DIR, 'e2e')) ? fs.readdirSync(path.join(WEB_DIR, 'e2e')) : []) {
       assert.ok(!/\.test\.js$/.test(entry), 'nothing in web/e2e runs under node --test');
     }

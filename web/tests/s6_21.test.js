@@ -1215,6 +1215,7 @@ describe('S6-21: Four Sprint 5 review screen fixes (Flagged dedup, Slack entitie
         Object.keys(pkg.devDependencies || {}).sort(),
         [
           '@eslint/js',
+          '@playwright/test',
           '@types/react',
           '@types/react-dom',
           '@vitejs/plugin-react',

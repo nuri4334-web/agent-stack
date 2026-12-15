@@ -839,6 +839,7 @@ describe('S5-05: UI foundation, accepted design, dark theme, and modular compone
         Object.keys(pkg.devDependencies || {}).sort(),
         [
           '@eslint/js',
+          '@playwright/test',
           '@types/react',
           '@types/react-dom',
           '@vitejs/plugin-react',
@@ -848,7 +849,7 @@ describe('S5-05: UI foundation, accepted design, dark theme, and modular compone
           'globals',
           'vite',
         ],
-        'No new devDependencies may be added to web/package.json',
+        'No new devDependencies may be added to web/package.json (except @playwright/test from S6-23)',
       );
 
       assert.equal(pkg.scripts?.lint, 'eslint .');

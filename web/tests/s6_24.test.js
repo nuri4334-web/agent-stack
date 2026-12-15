@@ -1648,6 +1648,7 @@ describe('S6-24: Target picker — Tab completion, + people handles, and extensi
         Object.keys(pkg.devDependencies || {}).sort(),
         [
           '@eslint/js',
+          '@playwright/test',
           '@types/react',
           '@types/react-dom',
           '@vitejs/plugin-react',
@@ -1657,7 +1658,7 @@ describe('S6-24: Target picker — Tab completion, + people handles, and extensi
           'globals',
           'vite',
         ],
-        'No new devDependencies may be added to web/package.json',
+        'No unauthorized devDependencies may be added to web/package.json',
       );
 
       // 2. targets.js stays pure JS (no React/JSX imports, no window/document globals) and keeps S5-06 exports
