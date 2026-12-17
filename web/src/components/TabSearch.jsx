@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { searchTab } from '../api';
 import { BROWSE_TEXTS, SEARCH_TEXTS, searchQuery, searchResultKey } from '../browse';
 import { formatLocalTime } from '../format';
+import Icon from '../Icon';
 import BrowseText from './BrowseText';
 
 /** One search result as a button (plain text only: text nodes, no HTML, no link). */
@@ -57,7 +58,7 @@ export function SearchResultRow({ tab, result, onPick }) {
     );
   }
   return (
-    <button type="button" className="browse-item-row tab-search-result" onClick={() => onPick?.(result)}>
+    <button type="button" className="tab-search-result" onClick={() => onPick?.(result)}>
       {body}
     </button>
   );
@@ -103,10 +104,11 @@ export default function TabSearch({ tab, onPick, onSessionLost }) {
   const { phase, results, truncated } = state;
   return (
     <div className="tab-search" data-testid={`${tab}-search`}>
-      <div className="browse-compose" role="search">
+      <div className="tab-search-box" role="search">
+        <Icon name="search" size={18} />
         <input
           type="text"
-          className="browse-input"
+          className="tab-search-input"
           data-testid={`${tab}-search-input`}
           placeholder={SEARCH_TEXTS.placeholder}
           aria-label={SEARCH_TEXTS.search}
@@ -120,14 +122,16 @@ export default function TabSearch({ tab, onPick, onSessionLost }) {
             }
           }}
         />
-        <button type="button" className="btn-primary" data-testid={`${tab}-search-submit`} onClick={submit}>
-          {SEARCH_TEXTS.search}
-        </button>
         {phase !== 'idle' && (
-          <button type="button" className="btn-ghost" data-testid={`${tab}-search-clear`} onClick={clear}>
-            {SEARCH_TEXTS.clear}
+          <button type="button" className="tab-search-icon-btn" data-testid={`${tab}-search-clear`} onClick={clear}>
+            <Icon name="x" size={16} />
+            <span className="sr-only">{SEARCH_TEXTS.clear}</span>
           </button>
         )}
+        <button type="button" className="tab-search-go" data-testid={`${tab}-search-submit`} onClick={submit}>
+          <Icon name="arrowRight" size={16} />
+          <span className="sr-only">{SEARCH_TEXTS.search}</span>
+        </button>
       </div>
       {phase === 'loading' && <p className="browse-note">{SEARCH_TEXTS.searching}</p>}
       {phase === 'short' && <p className="browse-note">{SEARCH_TEXTS.tooShort}</p>}

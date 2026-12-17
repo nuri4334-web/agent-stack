@@ -1,11 +1,16 @@
 import { useEffect, useRef, useState } from 'react';
 import { askQuestion } from '../api';
+import { appendRepoToken, appendTrigger, buildSuggestions, repoNames, suggestionFill } from '../chatSources';
+import { CHAT_TEXTS } from '../redesignTexts';
+import Mascot from '../components/Mascot';
+import PageShell from '../components/PageShell';
+import SourcesMenu from '../components/SourcesMenu';
+import { InitialAvatar, ProviderIcon } from '../ui';
 import Icon from '../Icon';
 import ActionCard from '../components/ActionCard';
 import Badge from '../components/Badge';
 import Banner from '../components/Banner';
 import Button from '../components/Button';
-import Card from '../components/Card';
 import ConnectCard from '../components/ConnectCard';
 import ErrorBox from '../components/ErrorBox';
 import StepTrack from '../components/StepTrack';
@@ -388,6 +393,8 @@ export function Chat({
   const [cursorPos, setCursorPos] = useState(startCursor);
   const [pickerDismissed, setPickerDismissed] = useState(false);
   const [highlightedIndex, setHighlightedIndex] = useState(0);
+  const [sourceMenuOpen, setSourceMenuOpen] = useState(false);
+  const howRef = useRef(null);
 
   const requestNonce = questionRequest && typeof questionRequest === 'object' ? questionRequest.nonce : null;
   if (requestNonce !== null && requestNonce !== undefined && requestNonce !== handledNonce) {
@@ -649,6 +656,32 @@ export function Chat({
     questionInputRef.current?.focus?.();
   };
 
+  // Puts `nextValue` in the question box with the cursor at its end (used by Sources, ready-made questions, triggers).
+  const putInQuestionBox = (nextValue, { openPicker = false } = {}) => {
+    const nextCursor = nextValue.length;
+    cursorPosRef.current = nextCursor;
+    pendingSelectionRef.current = nextCursor;
+    setQuestion(nextValue);
+    setCursorPos(nextCursor);
+    setPickerDismissed(!openPicker);
+    setHighlightedIndex(0);
+    questionInputRef.current?.focus?.();
+  };
+
+  // A click in the Sources menu only adds the target to the question box (nothing is sent).
+  const handlePickSource = (kind, value) => {
+    if (kind === 'github') putInQuestionBox(appendRepoToken(question, value));
+    else handlePickTargetChip(kind, value);
+  };
+
+  // A ready-made question fills the box; it is never sent by itself.
+  const handlePickSuggestion = (card) => putInQuestionBox(suggestionFill(card));
+
+  const handleInsertTrigger = (trigger) => {
+    setSourceMenuOpen(false);
+    putInQuestionBox(appendTrigger(question, trigger), { openPicker: true });
+  };
+
   const handleQuestionKeyDown = (e) => {
     const decision = resolveTargetPickerKey(e.key, {
       open: isPickerOpen,
@@ -725,69 +758,85 @@ export function Chat({
       : sentBubble.text;
   const errorSteps = errorInfo ? stepsFromResponse(null, errorInfo) : [];
 
+  const isEmptyThread = !displayedQuestion && !typing && !errorInfo && !answerData;
+  const repoList = repoNames(effectiveRepos);
+  const suggestions = currentUser
+    ? buildSuggestions({ channels: effectiveChannels, projects: effectiveProjects, repos: repoList })
+    : [];
+  const sourcesLoaded = {
+    slack: Boolean(sourceState['#']?.loaded),
+    jira: Boolean(sourceState['@']?.loaded),
+    github: Boolean(sourceState['repo:']?.loaded),
+  };
+  const firstName = String(currentUser?.name || currentUser?.username || '')
+    .trim()
+    .split(/\s+/)[0];
+
+  const sidebar = (
+    <SourcesMenu
+      channels={effectiveChannels}
+      projects={effectiveProjects}
+      repos={repoList}
+      loaded={sourcesLoaded}
+      onPick={handlePickSource}
+    />
+  );
+
   return (
-    <div className="chat-layout">
-      <section className="chat-hero">
-        <h1>Ask about your team&apos;s Slack and Jira</h1>
-        <p className="page-lead">
-          Answers come only from channels and projects you can see. Secrets and personal data are
-          hidden before the AI reads anything.
-        </p>
-      </section>
+    <PageShell sidebar={sidebar} sidebarLabel={CHAT_TEXTS.sourcesLabel} className="chat-shell">
+      <div className="chat-layout">
+        <h1 className="sr-only">{CHAT_TEXTS.pageTitle}</h1>
 
-      <ConnectCard
-        currentUser={currentUser}
-        notice={connectNotice}
-        onDismissNotice={() => setConnectNotice(null)}
-      />
+        <ConnectCard
+          currentUser={currentUser}
+          notice={connectNotice}
+          onDismissNotice={() => setConnectNotice(null)}
+        />
 
-      <Card variant="large" className="chat-card">
-        {!displayedQuestion && !typing && !errorInfo && !answerData && (
-          <div className="chat-empty">
-            <span className="chat-empty-icon" aria-hidden="true">
-              <Icon name="chat" size={28} />
-            </span>
-            <p>
-              Try <span className="example">What happened in #dev this week?</span> or{' '}
-              <span className="example">Open tasks in @DEV</span>
-            </p>
-          </div>
-        )}
-
-        {displayedQuestion && (
-          <div className="question-row">
-            <span className="question-bubble">
-              <MaskedText text={displayedQuestion} />
-            </span>
-          </div>
-        )}
-
-        {typing && <StepTrack waiting />}
-
-        {errorInfo && !typing && (
-          <>
-            <ErrorBox code={errorInfo.code} message={errorInfo.message} />
-            {errorSteps.length > 0 && (
-              <section className="answer-section">
-                <h4>Safety checks</h4>
-                <StepTrack steps={errorSteps} variant="journey" />
-              </section>
+        {isEmptyThread ? (
+          <section className="chat-welcome" data-testid="chat-welcome">
+            <Mascot pose="wave" size={170} />
+            <h2 className="chat-greeting">{CHAT_TEXTS.greeting(firstName)}</h2>
+          </section>
+        ) : (
+          <section className="chat-thread" aria-label={CHAT_TEXTS.threadLabel}>
+            {displayedQuestion && (
+              <div className="question-row">
+                <span className="question-bubble">
+                  <MaskedText text={displayedQuestion} />
+                </span>
+                <InitialAvatar name={currentUser?.name || currentUser?.username || ''} />
+              </div>
             )}
-          </>
+
+            {typing && <StepTrack waiting />}
+
+            {errorInfo && !typing && (
+              <>
+                <ErrorBox code={errorInfo.code} message={errorInfo.message} />
+                {errorSteps.length > 0 && (
+                  <section className="answer-section">
+                    <h4>Safety checks</h4>
+                    <StepTrack steps={errorSteps} variant="journey" />
+                  </section>
+                )}
+              </>
+            )}
+
+            {answerData && !typing && (
+              <ChatAnswerView
+                answerData={answerData}
+                isAdmin={isAdmin}
+                channels={effectiveChannels}
+                projects={effectiveProjects}
+                onPickTarget={handlePickTargetChip}
+                onSessionLost={onSessionLost}
+              />
+            )}
+          </section>
         )}
 
-        {answerData && !typing && (
-          <ChatAnswerView
-            answerData={answerData}
-            isAdmin={isAdmin}
-            channels={effectiveChannels}
-            projects={effectiveProjects}
-            onPickTarget={handlePickTargetChip}
-            onSessionLost={onSessionLost}
-          />
-        )}
-
-        <form className="input-row" onSubmit={sendQuestion}>
+        <form className="input-row composer" onSubmit={sendQuestion}>
           <div className="question-input-wrapper">
             <div
               className="question-highlight-layer"
@@ -839,9 +888,40 @@ export function Chat({
               onSelect={handleSelectTarget}
             />
           </div>
-          <Button type="submit" variant="primary" icon="send" className="btn-send" disabled={typing}>
-            Send
-          </Button>
+          <div className="composer-bar">
+            <div className="composer-source">
+              <button
+                type="button"
+                className="composer-source-btn"
+                aria-haspopup="true"
+                aria-expanded={sourceMenuOpen}
+                data-testid="composer-source-btn"
+                onClick={() => setSourceMenuOpen((open) => !open)}
+              >
+                {CHAT_TEXTS.pickSource}
+                <Icon name="chevronDown" size={16} />
+              </button>
+              {sourceMenuOpen && (
+                <ul className="composer-source-menu" aria-label={CHAT_TEXTS.pickSource}>
+                  {[
+                    ['slack', '#', CHAT_TEXTS.pickSlack],
+                    ['jira', '@', CHAT_TEXTS.pickJira],
+                    ['github', 'repo:', CHAT_TEXTS.pickGithub],
+                  ].map(([provider, trigger, label]) => (
+                    <li key={provider}>
+                      <button type="button" onClick={() => handleInsertTrigger(trigger)}>
+                        <ProviderIcon provider={provider} size={18} />
+                        {label}
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+            <Button type="submit" variant="primary" icon="send" className="btn-send" disabled={typing}>
+              {CHAT_TEXTS.sendLabel}
+            </Button>
+          </div>
         </form>
 
         <p className="channel-picker-hint" data-testid="channel-picker-hint">
@@ -854,10 +934,42 @@ export function Chat({
             still send it, but unrecognized channels or projects get no access.
           </p>
         )}
-      </Card>
 
-      <HowItWorks />
-    </div>
+        {isEmptyThread && suggestions.length > 0 && (
+          <ul className="suggestion-grid" aria-label={CHAT_TEXTS.suggestionsLabel} data-testid="chat-suggestions">
+            {suggestions.map((card) => (
+              <li key={card.id}>
+                <button type="button" className="suggestion-card" data-testid={`chat-suggestion-${card.provider}`} onClick={() => handlePickSuggestion(card)}>
+                  <span className="suggestion-top">
+                    <ProviderIcon provider={card.provider} size={20} />
+                    <span className="suggestion-provider">{CHAT_TEXTS[`group${card.provider[0].toUpperCase()}${card.provider.slice(1)}`]}</span>
+                    <Icon name="arrowUpRight" size={18} className="suggestion-arrow" />
+                  </span>
+                  <span className="suggestion-title">{card.title}</span>
+                  <span className="suggestion-text">{card.text}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        )}
+
+        <div className="info-strip" data-testid="chat-info-strip">
+          <Icon name="shieldCheck" size={22} />
+          <span className="info-strip-text">{CHAT_TEXTS.infoMasked}</span>
+          <button
+            type="button"
+            className="info-strip-link"
+            onClick={() => howRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })}
+          >
+            {CHAT_TEXTS.infoLink}
+          </button>
+        </div>
+
+        <div ref={howRef}>
+          <HowItWorks />
+        </div>
+      </div>
+    </PageShell>
   );
 }
 

@@ -3,6 +3,7 @@ import { getCurrentUser, logout } from './api';
 import Assistant from './components/Assistant';
 import Card from './components/Card';
 import Spinner from './components/Spinner';
+import { useAssistantBell } from './useAssistantBell';
 import TopBar from './components/TopBar';
 import Chat, { ChatAnswerView } from './pages/Chat';
 import Invite from './pages/Invite';
@@ -32,6 +33,7 @@ export default function App() {
   const [checkingSession, setCheckingSession] = useState(true);
   const [loginNotice, setLoginNotice] = useState({ message: '', code: '' });
   const [route, setRoute] = useState(() => parseRoute(getCurrentPathname()));
+  const bell = useAssistantBell();
 
   // S6-05: a notification of the robot puts a ready question into the question box (it is never sent by itself).
   const [questionRequest, setQuestionRequest] = useState(null);
@@ -108,23 +110,20 @@ export default function App() {
   }, [navigate]);
 
   const handleInviteAccepted = useCallback(async () => {
-    try {
-      const user = await getCurrentUser();
-      setCurrentUser(user || null);
-    } catch {
-      setCurrentUser(null);
-    }
+    setCurrentUser((await getCurrentUser().catch(() => null)) || null);
     setLoginNotice({ message: '', code: '' });
     replaceUrl(buildChatPath());
     setRoute(parseRoute(buildChatPath()));
   }, []);
 
   const isInvite = route.page === 'invite';
+  const authed = !isInvite && Boolean(currentUser);
   const showLogin = !isInvite && !currentUser;
-  const showSecurity = !isInvite && Boolean(currentUser) && route.page === 'security';
-  const showSlack = !isInvite && Boolean(currentUser) && route.page === 'slack';
-  const showJira = !isInvite && Boolean(currentUser) && route.page === 'jira';
-  const showGithub = !isInvite && Boolean(currentUser) && route.page === 'github';
+  const showSecurity = authed && route.page === 'security';
+  const showSlack = authed && route.page === 'slack';
+  const showJira = authed && route.page === 'jira';
+  const showGithub = authed && route.page === 'github';
+  const isChatShell = authed && !showSecurity && !showSlack && !showJira && !showGithub;
   const activeNav = showSecurity ? 'security' : (showSlack && 'slack') || (showJira && 'jira') || (showGithub && 'github') || 'chat';
 
   return (
@@ -139,9 +138,10 @@ export default function App() {
         onSelectJira={() => navigate(buildJiraPath())}
         onSelectGithub={() => navigate(buildGithubPath())}
         onLogout={handleLogout}
+        bell={bell}
       />
 
-      <main className={`container ${showSecurity ? 'container-wide' : ''}`}>
+      <main className={`container ${showSecurity || isChatShell || showSlack || showJira || showGithub ? 'container-wide' : ''}`}>
         {isInvite ? (
           <Invite
             token={route.inviteToken}
@@ -172,10 +172,10 @@ export default function App() {
             onSessionLost={handleSessionLost}
           />
         ) : showSlack ? (
-          <SlackTab target={route.target} onSelectTarget={(n) => navigate(buildSlackPath(n))} onSessionLost={handleSessionLost} />
+          <SlackTab target={route.target} onSelectTarget={(n) => navigate(buildSlackPath(n))} onSessionLost={handleSessionLost} onAskQuestion={handleAskQuestion} />
         ) : showJira ? (
-          <JiraTab target={route.target} onSelectTarget={(k) => navigate(buildJiraPath(k))} onSessionLost={handleSessionLost} />
-        ) : showGithub ? <GitHubTab target={route.target} onSelectTarget={(n) => navigate(buildGithubPath(n))} onSessionLost={handleSessionLost} /> : (
+          <JiraTab target={route.target} onSelectTarget={(k) => navigate(buildJiraPath(k))} onSessionLost={handleSessionLost} currentUser={currentUser} onAskQuestion={handleAskQuestion} />
+        ) : showGithub ? <GitHubTab target={route.target} onSelectTarget={(n) => navigate(buildGithubPath(n))} onSessionLost={handleSessionLost} onAskQuestion={handleAskQuestion} /> : (
           <Chat
             currentUser={currentUser}
             onSessionLost={handleSessionLost}
@@ -189,6 +189,7 @@ export default function App() {
           currentUser={currentUser}
           onAskQuestion={handleAskQuestion}
           onSessionLost={handleSessionLost}
+          bell={bell}
         />
       ) : null}
     </div>

@@ -2,26 +2,16 @@ import { useEffect, useState } from 'react';
 import { login } from '../api';
 import Icon from '../Icon';
 import Button from '../components/Button';
-import Card from '../components/Card';
+import AuthShell from '../components/AuthShell';
 import ErrorBox from '../components/ErrorBox';
 import Input from '../components/Input';
+import PasswordField from '../components/PasswordField';
+import { AUTH_TEXTS } from '../redesignTexts';
 
 const LOGIN_POINTS = [
-  {
-    icon: 'lock',
-    title: 'Only what you may see',
-    text: 'Answers come only from channels and projects you can see.',
-  },
-  {
-    icon: 'eyeOff',
-    title: 'Secrets never reach the AI',
-    text: 'Keys, passwords and personal data are hidden first.',
-  },
-  {
-    icon: 'shieldCheck',
-    title: 'Seven checks, every time',
-    text: 'Each Slack and Jira question is checked before and after the AI.',
-  },
+  { icon: 'lock', text: 'Answers come only from channels and projects you can see.' },
+  { icon: 'eyeOff', text: 'Keys, passwords and personal data are hidden before the AI reads anything.' },
+  { icon: 'shieldCheck', text: 'Each question is checked seven times, before and after the AI.' },
 ];
 
 /** Login error card: the server message plus a plain-language explanation. */
@@ -108,85 +98,70 @@ export function Login({
   };
 
   return (
-    <div className="login-layout">
-      <section className="login-hero">
-        <h1>
-          Ask your team.
-          <br />
-          <span className="lime">Safely.</span>
-        </h1>
-        <p className="login-lead">
-          An assistant that answers from your team&apos;s Slack and Jira, and never shows you, or
-          the AI, more than it should.
-        </p>
-        <ul className="login-points">
-          {LOGIN_POINTS.map((point, idx) => (
-            <li key={point.title} style={{ '--i': idx }}>
-              <span className="login-point-icon" aria-hidden="true">
-                <Icon name={point.icon} size={20} />
-              </span>
-              <span>
-                <strong>{point.title}</strong>
-                <span>{point.text}</span>
-              </span>
+    <AuthShell
+      pose="shield"
+      className="login-page"
+      footer={
+        <ul className="auth-points" aria-label="How Agent Stack protects you">
+          {LOGIN_POINTS.map((point) => (
+            <li key={point.icon}>
+              <Icon name={point.icon} size={16} />
+              <span>{point.text}</span>
             </li>
           ))}
         </ul>
-      </section>
+      }
+    >
+      <h1 className="auth-title">{AUTH_TEXTS.loginTitle}</h1>
+      <p className="auth-lead">{AUTH_TEXTS.loginLead}</p>
 
-      <Card variant="large" className="login-card">
-        <h2>Sign In</h2>
-        <p className="section-note">Sign in with your Agent Stack account to continue.</p>
+      <LoginNotice
+        message={displayedError}
+        code={displayedErrorCode}
+        lockoutSecondsLeft={lockoutSecondsLeft}
+      />
 
-        <LoginNotice
-          message={displayedError}
-          code={displayedErrorCode}
-          lockoutSecondsLeft={lockoutSecondsLeft}
+      <form onSubmit={handleSubmit} className="login-form">
+        <Input
+          id="login-username"
+          label="Username"
+          type="text"
+          autoComplete="username"
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          disabled={loginBusy || isLockedOut}
+          required
         />
 
-        <form onSubmit={handleSubmit} className="login-form">
-          <Input
-            id="login-username"
-            label="Username"
-            type="text"
-            autoComplete="username"
-            value={username}
-            onChange={(e) => setUsername(e.target.value)}
-            disabled={loginBusy || isLockedOut}
-            required
-          />
+        <PasswordField
+          id="login-password"
+          label="Password"
+          autoComplete="current-password"
+          value={password}
+          onChange={(e) => setPassword(e.target.value)}
+          disabled={loginBusy || isLockedOut}
+          required
+        />
 
-          <Input
-            id="login-password"
-            label="Password"
-            type="password"
-            autoComplete="current-password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            disabled={loginBusy || isLockedOut}
-            required
-          />
+        <Button
+          type="submit"
+          variant="primary"
+          block
+          disabled={loginBusy || isLockedOut || !username.trim() || !password}
+        >
+          {isLockedOut
+            ? `Locked (${lockoutSecondsLeft}s)`
+            : loginBusy
+              ? 'Signing in…'
+              : 'Sign In'}
+        </Button>
+      </form>
 
-          <Button
-            type="submit"
-            variant="primary"
-            block
-            disabled={loginBusy || isLockedOut || !username.trim() || !password}
-          >
-            {isLockedOut
-              ? `Locked (${lockoutSecondsLeft}s)`
-              : loginBusy
-                ? 'Signing in…'
-                : 'Sign In'}
-          </Button>
-        </form>
-
-        <p className="section-note small-print">
-          <Icon name="lock" size={14} /> You stay signed in for at most 8 hours. After 5 wrong
-          passwords in 15 minutes, sign-in pauses for a while to stop people guessing.
-        </p>
-      </Card>
-    </div>
+      <p className="auth-note">
+        <Icon name="lock" size={14} /> You stay signed in for at most 8 hours. After 5 wrong
+        passwords in 15 minutes, sign-in pauses for a while to stop people guessing.
+      </p>
+    </AuthShell>
   );
 }
 

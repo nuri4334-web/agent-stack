@@ -3,27 +3,37 @@ import { approveAction, askQuestion, getChannels, getSlackMessages, refreshBrows
 import ActionCard from '../components/ActionCard';
 import BrowseText from '../components/BrowseText';
 import Card from '../components/Card';
+import Mascot from '../components/Mascot';
+import PageShell from '../components/PageShell';
 import TabSearch from '../components/TabSearch';
 import { BROWSE_TEXTS, slackPostCommand } from '../browse';
 import { formatLocalTime } from '../format';
+import Icon from '../Icon';
+import { SLACK_TEXTS } from '../redesignTexts';
+import { InitialAvatar, ProviderIcon, SideMenuGroup } from '../ui';
+
+const MESSAGE_MAX = 1000; // the same limit as the server (and the text box)
 
 /** Messages of a channel, newest first (plain text; a link only in a message found clean). */
 export function SlackMessageList({ messages = [] }) {
   return (
-    <ul className="browse-list browse-messages">
+    <ul className="browse-list browse-messages slack-messages">
       {messages.map((message) => (
-        <li key={message.ts} className="browse-message" data-testid={`slack-message-${message.ts}`}>
-          <div className="browse-meta">
-            <span className="browse-author">{message.author}</span>
-            <span className="browse-time">{formatLocalTime(message.sent_at)}</span>
-            {message.suspicious === true && (
-              <span className="browse-badge" data-testid="suspicious-badge">
-                {BROWSE_TEXTS.suspicious}
-              </span>
-            )}
-          </div>
-          <div className="browse-body">
-            <BrowseText text={message.text} allowLinks={message.suspicious === false} />
+        <li key={message.ts} className="browse-message slack-message" data-testid={`slack-message-${message.ts}`}>
+          <InitialAvatar name={message.author} />
+          <div className="slack-message-main">
+            <div className="browse-meta">
+              <span className="browse-author">{message.author}</span>
+              <span className="browse-time">{formatLocalTime(message.sent_at)}</span>
+              {message.suspicious === true && (
+                <span className="browse-badge" data-testid="suspicious-badge">
+                  {BROWSE_TEXTS.suspicious}
+                </span>
+              )}
+            </div>
+            <div className="browse-body">
+              <BrowseText text={message.text} allowLinks={message.suspicious === false} />
+            </div>
           </div>
         </li>
       ))}
@@ -35,7 +45,7 @@ function isApproved(result) {
   return result?.status === 'done' || result?.action?.status === 'done';
 }
 
-function SlackTabInner({ target, onSelectTarget, onSessionLost }) {
+function SlackTabInner({ target, onSelectTarget, onSessionLost, onAskQuestion }) {
   const [channels, setChannels] = useState(null);
   const [channelsError, setChannelsError] = useState(false);
   const [view, setView] = useState({ phase: target ? 'loading' : 'idle', messages: [], nextBefore: null });
@@ -44,6 +54,8 @@ function SlackTabInner({ target, onSelectTarget, onSessionLost }) {
   const [sending, setSending] = useState(false);
   const [proposed, setProposed] = useState(null);
   const [note, setNote] = useState('');
+  const [askDraft, setAskDraft] = useState('');
+  const [asideSignal, setAsideSignal] = useState(0);
   const requestRef = useRef(0);
 
   const lostSession = useCallback(
@@ -135,6 +147,7 @@ function SlackTabInner({ target, onSelectTarget, onSessionLost }) {
       const response = await askQuestion(command);
       if (response?.status === 'action_proposed' && response.action && typeof response.action === 'object') {
         setProposed(response.action);
+        setAsideSignal((n) => n + 1);
         setDraft('');
       } else {
         setNote(typeof response?.answer === 'string' ? response.answer : '');
@@ -161,135 +174,227 @@ function SlackTabInner({ target, onSelectTarget, onSessionLost }) {
 
   const channelList = Array.isArray(channels) ? channels : [];
 
-  return (
-    <div className="browse-page" data-testid="slack-tab">
-      <aside className="browse-side">
-        <h2 className="browse-title">Slack</h2>
-        <ul className="browse-targets">
-          {channelList.map((channel) => (
-            <li key={channel.name}>
-              <button
-                type="button"
-                className={`browse-target ${channel.name === target ? 'browse-target-active' : ''}`}
-                aria-current={channel.name === target ? 'true' : undefined}
-                data-testid={`slack-channel-${channel.name}`}
-                onClick={() => onSelectTarget?.(channel.name)}
-              >
-                #{channel.name}
-              </button>
-            </li>
-          ))}
-        </ul>
-        <select
-          className="browse-select"
-          aria-label="Channel"
-          data-testid="slack-channel-select"
-          value={target || ''}
-          onChange={(event) => event.target.value && onSelectTarget?.(event.target.value)}
-        >
-          <option value="">{BROWSE_TEXTS.chooseChannel}</option>
-          {channelList.map((channel) => (
-            <option key={channel.name} value={channel.name}>
-              #{channel.name}
-            </option>
-          ))}
-        </select>
-        {channels !== null && channelList.length === 0 && <p className="browse-note">{BROWSE_TEXTS.noChannels}</p>}
-        {channelsError && (
-          <p className="browse-note" role="alert">
-            {BROWSE_TEXTS.loadError}{' '}
-            <button type="button" className="link-button" onClick={retryList}>
-              {BROWSE_TEXTS.retry}
+  const ask = (text) => {
+    const body = typeof text === 'string' ? text.trim() : '';
+    if (!target || !body) return;
+    onAskQuestion?.(`#${target} ${body}`);
+  };
+
+  const sidebar = (
+    <>
+      <h2 className="side-heading shell-title">
+        <ProviderIcon provider="slack" size={26} />
+        Slack
+      </h2>
+      <TabSearch tab="slack" onPick={(result) => onSelectTarget?.(result.channel)} onSessionLost={onSessionLost} />
+      <SideMenuGroup
+        title={SLACK_TEXTS.channelsTitle}
+        ariaLabel={SLACK_TEXTS.channelsLabel}
+        className="browse-targets"
+        items={channelList.map((channel) => ({
+          id: channel.name,
+          label: channel.name,
+          leading: <Icon name="hash" size={18} />,
+          active: channel.name === target,
+          onSelect: () => onSelectTarget?.(channel.name),
+          attrs: { 'data-testid': `slack-channel-${channel.name}` },
+        }))}
+      />
+      <select
+        className="browse-select"
+        aria-label="Channel"
+        data-testid="slack-channel-select"
+        value={target || ''}
+        onChange={(event) => event.target.value && onSelectTarget?.(event.target.value)}
+      >
+        <option value="">{BROWSE_TEXTS.chooseChannel}</option>
+        {channelList.map((channel) => (
+          <option key={channel.name} value={channel.name}>
+            #{channel.name}
+          </option>
+        ))}
+      </select>
+      {channels !== null && channelList.length === 0 && <p className="browse-note">{BROWSE_TEXTS.noChannels}</p>}
+      {channelsError && (
+        <p className="browse-note" role="alert">
+          {BROWSE_TEXTS.loadError}{' '}
+          <button type="button" className="link-button" onClick={retryList}>
+            {BROWSE_TEXTS.retry}
+          </button>
+        </p>
+      )}
+    </>
+  );
+
+  const aside = (
+    <>
+      <div className="aside-head">
+        <Mascot pose="shield" size={56} />
+        <div>
+          <h2 className="aside-title">{SLACK_TEXTS.assistantLabel}</h2>
+          <p className="aside-sub">{proposed ? SLACK_TEXTS.pendingTitle : SLACK_TEXTS.pendingNone}</p>
+        </div>
+      </div>
+      {proposed && (
+        <div data-testid="slack-action" className="aside-action">
+          <ActionCard action={proposed} variant="chat" onApprove={approve} onSessionLost={onSessionLost} />
+        </div>
+      )}
+      {target && (
+        <section className="aside-card" aria-label={SLACK_TEXTS.askTitle}>
+          <h3 className="aside-card-title">{SLACK_TEXTS.askTitle}</h3>
+          <p className="aside-card-note">{SLACK_TEXTS.askHint}</p>
+          <ul className="ask-list">
+            {SLACK_TEXTS.askSuggestions.map((text) => (
+              <li key={text}>
+                <button type="button" className="ask-suggestion" data-testid="slack-ask-suggestion" onClick={() => ask(text)}>
+                  <Icon name="chat" size={18} />
+                  <span>{text}</span>
+                  <Icon name="arrowRight" size={16} />
+                </button>
+              </li>
+            ))}
+          </ul>
+          <div className="ask-box">
+            <input
+              type="text"
+              className="ask-input"
+              data-testid="slack-ask-input"
+              placeholder={SLACK_TEXTS.askPlaceholder}
+              aria-label={SLACK_TEXTS.askPlaceholder}
+              value={askDraft}
+              maxLength={300}
+              onChange={(event) => setAskDraft(event.target.value)}
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault();
+                  ask(askDraft);
+                }
+              }}
+            />
+            <button
+              type="button"
+              className="ask-go"
+              data-testid="slack-ask-go"
+              disabled={askDraft.trim() === ''}
+              onClick={() => ask(askDraft)}
+            >
+              <Icon name="arrowRight" size={16} />
+              <span className="sr-only">{SLACK_TEXTS.askButton}</span>
             </button>
-          </p>
-        )}
-      </aside>
+          </div>
+        </section>
+      )}
+    </>
+  );
 
-      <Card className="browse-main">
-        <TabSearch tab="slack" onPick={(result) => onSelectTarget?.(result.channel)} onSessionLost={onSessionLost} />
-        {!target ? (
-          <p className="browse-note">{BROWSE_TEXTS.chooseChannel}</p>
-        ) : (
-          <>
-            <h2 className="browse-title">#{target}</h2>
-            {view.phase === 'loading' && <p className="browse-note">{BROWSE_TEXTS.loading}</p>}
-            {view.phase === 'notFound' && <p className="browse-note">{BROWSE_TEXTS.notFound}</p>}
-            {view.phase === 'error' && (
-              <p className="browse-note" role="alert">
-                {BROWSE_TEXTS.loadError}{' '}
-                <button
-                  type="button"
-                  className="link-button"
-                  data-testid="slack-retry"
-                  onClick={() => reload()}
-                >
-                  {BROWSE_TEXTS.retry}
-                </button>
-              </p>
-            )}
-            {view.phase === 'ready' && view.messages.length === 0 && (
-              <p className="browse-note">{BROWSE_TEXTS.slackEmpty}</p>
-            )}
-            {view.messages.length > 0 && <SlackMessageList messages={view.messages} />}
-            {view.nextBefore && (
-              <button
-                type="button"
-                className="btn-ghost btn-sm"
-                data-testid="slack-load-older"
-                disabled={loadingOlder}
-                onClick={loadOlder}
-              >
-                {BROWSE_TEXTS.loadOlder}
-              </button>
-            )}
-
-            {view.phase !== 'notFound' && (
-              <div className="browse-compose">
-                <textarea
-                  className="browse-input"
-                  data-testid="slack-compose-input"
-                  placeholder={BROWSE_TEXTS.composePlaceholder}
-                  aria-label={BROWSE_TEXTS.composePlaceholder}
-                  value={draft}
-                  maxLength={1000}
-                  onChange={(event) => setDraft(event.target.value)}
-                />
-                <button
-                  type="button"
-                  className="btn-primary"
-                  data-testid="slack-compose-send"
-                  disabled={draft.trim() === '' || sending}
-                  onClick={send}
-                >
-                  {BROWSE_TEXTS.send}
+  return (
+    <div data-testid="slack-tab">
+      <PageShell
+        sidebar={sidebar}
+        aside={aside}
+        sidebarLabel={SLACK_TEXTS.channelsLabel}
+        asideLabel={SLACK_TEXTS.assistantLabel}
+        asideSignal={asideSignal}
+        className="browse-shell"
+      >
+        <Card className="browse-main slack-main">
+          {!target ? (
+            <div className="browse-empty">
+              <Mascot pose="wave" size={120} />
+              <h2 className="browse-title">{SLACK_TEXTS.pickTitle}</h2>
+              <p className="browse-note">{BROWSE_TEXTS.chooseChannel}</p>
+            </div>
+          ) : (
+            <>
+              <div className="browse-head">
+                <h2 className="browse-title">
+                  <span className="browse-hash" aria-hidden="true">#</span>
+                  {target}
+                </h2>
+                <button type="button" className="btn-ghost btn-sm" data-testid="slack-refresh" onClick={() => reload()}>
+                  <Icon name="refresh" size={16} />
+                  {SLACK_TEXTS.refresh}
                 </button>
               </div>
-            )}
-            {note && (
-              <p className="browse-note" data-testid="slack-compose-note">
-                {note}
-              </p>
-            )}
-            {proposed && (
-              <div data-testid="slack-action">
-                <ActionCard
-                  action={proposed}
-                  variant="chat"
-                  onApprove={approve}
-                  onSessionLost={onSessionLost}
-                />
-              </div>
-            )}
-          </>
-        )}
-      </Card>
+              {view.phase === 'loading' && <p className="browse-note">{BROWSE_TEXTS.loading}</p>}
+              {view.phase === 'notFound' && <p className="browse-note">{BROWSE_TEXTS.notFound}</p>}
+              {view.phase === 'error' && (
+                <p className="browse-note" role="alert">
+                  {BROWSE_TEXTS.loadError}{' '}
+                  <button type="button" className="link-button" data-testid="slack-retry" onClick={() => reload()}>
+                    {BROWSE_TEXTS.retry}
+                  </button>
+                </p>
+              )}
+              {view.nextBefore && (
+                <button
+                  type="button"
+                  className="load-older-bar"
+                  data-testid="slack-load-older"
+                  disabled={loadingOlder}
+                  onClick={loadOlder}
+                >
+                  <Icon name="arrowUp" size={16} />
+                  {BROWSE_TEXTS.loadOlder}
+                </button>
+              )}
+              {view.phase === 'ready' && view.messages.length === 0 && (
+                <p className="browse-note">{BROWSE_TEXTS.slackEmpty}</p>
+              )}
+              {view.messages.length > 0 && <SlackMessageList messages={view.messages} />}
+
+              {view.phase !== 'notFound' && (
+                <div className="slack-compose">
+                  <textarea
+                    className="slack-compose-input"
+                    data-testid="slack-compose-input"
+                    placeholder={BROWSE_TEXTS.composePlaceholder}
+                    aria-label={BROWSE_TEXTS.composePlaceholder}
+                    value={draft}
+                    maxLength={MESSAGE_MAX}
+                    onChange={(event) => setDraft(event.target.value)}
+                  />
+                  <div className="slack-compose-bar">
+                    <span className="slack-compose-count" aria-live="off">
+                      {draft.length} / {MESSAGE_MAX}
+                    </span>
+                    <button
+                      type="button"
+                      className="btn-primary btn-sm"
+                      data-testid="slack-compose-send"
+                      disabled={draft.trim() === '' || sending}
+                      onClick={send}
+                    >
+                      <Icon name="send" size={16} />
+                      {BROWSE_TEXTS.send}
+                    </button>
+                  </div>
+                </div>
+              )}
+              <p className="browse-note slack-compose-hint">{SLACK_TEXTS.composeHint}</p>
+              {note && (
+                <p className="browse-note" data-testid="slack-compose-note">
+                  {note}
+                </p>
+              )}
+            </>
+          )}
+        </Card>
+      </PageShell>
     </div>
   );
 }
 
 /** The tab of one channel: a new channel starts from a clean state (the key). */
-export default function SlackTab({ target = null, onSelectTarget, onSessionLost }) {
+export default function SlackTab({ target = null, onSelectTarget, onSessionLost, onAskQuestion }) {
   return (
-    <SlackTabInner key={target || ''} target={target} onSelectTarget={onSelectTarget} onSessionLost={onSessionLost} />
+    <SlackTabInner
+      key={target || ''}
+      target={target}
+      onSelectTarget={onSelectTarget}
+      onSessionLost={onSessionLost}
+      onAskQuestion={onAskQuestion}
+    />
   );
 }

@@ -53,8 +53,11 @@ export function RobotIcon({ size = 40 }) {
  *
  * Every text from the server is rendered as plain text (no HTML, no auto-link). Nothing is stored in the browser.
  */
-export default function Assistant({ currentUser, onAskQuestion, onSessionLost }) {
-  const [open, setOpen] = useState(false);
+export default function Assistant({ currentUser, onAskQuestion, onSessionLost, bell = null }) {
+  // With `bell` (S6-30) the top-bar bell opens the same panel and shows the same count; the floating robot stays.
+  const [innerOpen, setInnerOpen] = useState(false);
+  const open = bell ? bell.open : innerOpen;
+  const setOpen = bell ? bell.setOpen : setInnerOpen;
   const [feed, setFeed] = useState(EMPTY_FEED);
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState('');
@@ -112,7 +115,7 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
     setOpen(false);
     setKept({});
     setExpanded({});
-  }, []);
+  }, [setOpen]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -172,9 +175,23 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost })
   const count = feedCount(feed);
   const badge = badgeText(count);
   const empty = notifications.length === 0 && shownSuggestions.length === 0;
+  const bellRef = useRef(bell);
+  useEffect(() => {
+    bellRef.current = bell;
+  });
+  useEffect(() => {
+    bellRef.current?.setCount(count);
+  }, [count]);
+  useEffect(
+    () => () => {
+      bellRef.current?.setCount(0);
+      bellRef.current?.setOpen(false);
+    },
+    [],
+  );
 
   return (
-    <div className="assistant" data-testid="assistant">
+    <div className={bell ? 'assistant assistant-bell' : 'assistant'} data-testid="assistant">
       {open && (
         <section
           className="assistant-panel"
