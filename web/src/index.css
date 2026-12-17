@@ -6032,10 +6032,11 @@ textarea.browse-input {
   user-select: none;
 }
 
-.github-file-editor {
+/* textarea.browse-input sets min-height 72px; this selector is more specific so the editor is tall */
+textarea.browse-input.github-file-editor {
   display: block;
   width: 100%;
-  min-height: 320px;
+  min-height: max(320px, 60vh);
   white-space: pre;
   overflow: auto;
   font-size: 13px;
@@ -6049,8 +6050,8 @@ textarea.browse-input {
     font-size: 12px;
   }
 
-  .github-file-editor {
-    min-height: 240px;
+  textarea.browse-input.github-file-editor {
+    min-height: max(240px, 50vh);
     font-size: 12px;
   }
 
