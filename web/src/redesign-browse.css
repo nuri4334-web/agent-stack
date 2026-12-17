@@ -1,0 +1,615 @@
+/* S6-30 phases 3-4: Slack and Jira tabs, and the search box (TabSearch) in the new look. Theme variables only. */
+
+/* ---- Shared by the two tabs -------------------------------------------------------------- */
+
+.browse-shell .shell-title,
+.shell-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-bottom: 14px;
+}
+
+/* On a phone (max 640 px) the drawer shows the select instead of the list (rules in index.css); style only here. */
+.shell-side .browse-select {
+  width: 100%;
+  margin-top: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background-color: var(--surface-field);
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.browse-targets.side-group {
+  padding-top: 4px;
+}
+
+.browse-main.card {
+  padding: 24px;
+  border-radius: var(--radius-card-lg);
+  border: 1px solid var(--border-soft);
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-card);
+}
+
+.browse-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
+.browse-head .browse-title {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 0;
+  font-size: 28px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+}
+
+.browse-hash {
+  margin-right: 2px;
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.browse-empty {
+  display: grid;
+  justify-items: center;
+  gap: 4px;
+  padding: 32px 8px;
+  text-align: center;
+}
+
+.browse-empty .browse-title {
+  margin-bottom: 0;
+}
+
+.browse-main .browse-note {
+  color: var(--muted);
+}
+
+.browse-main .btn-ghost.btn-sm,
+.browse-main .btn-primary.btn-sm {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.side-foot {
+  display: grid;
+  justify-items: center;
+  gap: 10px;
+  margin-top: 20px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.side-views .side-group-title {
+  font-size: 15px;
+}
+
+.aside-card-note {
+  margin: 4px 0 0;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+/* ---- Search box (TabSearch) --------------------------------------------------------------- */
+
+.tab-search {
+  margin-bottom: 16px;
+}
+
+.tab-search-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 44px;
+  padding: 0 6px 0 14px;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  background-color: var(--surface-field);
+  color: var(--muted);
+}
+
+.tab-search-box:focus-within {
+  border-color: var(--forest);
+  box-shadow: 0 0 0 3px var(--lime-ring);
+}
+
+.tab-search-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 15px;
+  outline: none;
+}
+
+.tab-search-icon-btn,
+.tab-search-go {
+  display: grid;
+  place-items: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 10px;
+  cursor: pointer;
+}
+
+.tab-search-icon-btn {
+  background: transparent;
+  color: var(--muted);
+}
+
+.tab-search-icon-btn:hover {
+  background-color: var(--surface-hover);
+  color: var(--ink);
+}
+
+.tab-search-go {
+  background-color: var(--lime);
+  color: var(--on-lime);
+}
+
+.tab-search-go:hover {
+  background-color: var(--lime-hover, var(--lime));
+  filter: brightness(0.96);
+}
+
+.tab-search-icon-btn:focus-visible,
+.tab-search-go:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 2px;
+}
+
+.tab-search .browse-note {
+  margin: 10px 2px 0;
+  font-size: 13px;
+}
+
+.tab-search-results {
+  display: grid;
+  gap: 6px;
+  max-height: 340px;
+  margin-top: 10px;
+  padding: 6px;
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  background-color: var(--surface-soft);
+}
+
+.tab-search-results > li {
+  padding: 0;
+  border: none;
+}
+
+.tab-search-result {
+  display: grid;
+  gap: 4px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid transparent;
+  border-radius: 10px;
+  background-color: var(--surface-card);
+  color: var(--text);
+  text-align: left;
+  font-size: 14px;
+  cursor: pointer;
+  overflow-wrap: anywhere;
+}
+
+.tab-search-result:hover {
+  border-color: var(--forest);
+  background-color: var(--lime-soft);
+}
+
+.tab-search-result:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: 1px;
+}
+
+.tab-search-result .browse-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 8px;
+}
+
+.tab-search-result .browse-body {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+}
+
+.tab-search-result .browse-item-status {
+  color: var(--muted);
+  font-size: 13px;
+}
+
+/* ---- Slack ---------------------------------------------------------------------------------- */
+
+.slack-messages {
+  display: grid;
+  gap: 4px;
+  margin: 16px 0;
+}
+
+.slack-message {
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 0;
+  border-bottom: none;
+}
+
+.slack-message-main {
+  min-width: 0;
+  flex: 1;
+}
+
+.slack-message .browse-author {
+  font-size: 16px;
+}
+
+.slack-message .browse-time {
+  color: var(--muted);
+}
+
+.slack-message .browse-body {
+  margin-top: 2px;
+  color: var(--text);
+  line-height: 1.5;
+}
+
+.load-older-bar {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  width: 100%;
+  padding: 10px 14px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background-color: var(--surface-soft);
+  color: var(--ink);
+  font-size: 15px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.load-older-bar:hover:not(:disabled) {
+  border-color: var(--forest);
+}
+
+.load-older-bar:disabled {
+  opacity: 0.6;
+  cursor: default;
+}
+
+.slack-compose {
+  margin-top: 16px;
+  border: 1px solid var(--border-strong);
+  border-radius: 16px;
+  background-color: var(--surface-field);
+}
+
+.slack-compose:focus-within {
+  border-color: var(--forest);
+  box-shadow: 0 0 0 3px var(--lime-ring);
+}
+
+.slack-compose-input {
+  display: block;
+  width: 100%;
+  min-height: 84px;
+  padding: 14px 16px 6px;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 15px;
+  resize: vertical;
+  outline: none;
+}
+
+.slack-compose-bar {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 14px;
+  padding: 8px 10px 10px 16px;
+  border-top: 1px solid var(--border-soft);
+}
+
+.slack-compose-count {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.slack-compose-hint {
+  margin: 8px 2px 0;
+  font-size: 13px;
+}
+
+/* Right panel */
+
+.aside-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-bottom: 16px;
+}
+
+.aside-title {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 800;
+}
+
+.aside-sub {
+  margin: 2px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.aside-action {
+  margin-bottom: 16px;
+}
+
+.aside-card {
+  padding: 16px;
+  border: 1px solid var(--border-soft);
+  border-radius: 14px;
+  background-color: var(--surface-card);
+}
+
+.aside-card-title {
+  margin: 0;
+  font-size: 18px;
+  font-weight: 800;
+}
+
+.ask-list {
+  display: grid;
+  gap: 8px;
+  margin: 12px 0;
+  list-style: none;
+}
+
+.ask-suggestion {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 10px 12px;
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  background-color: var(--surface-field);
+  color: var(--ink);
+  font-size: 14px;
+  text-align: left;
+  cursor: pointer;
+}
+
+.ask-suggestion span {
+  flex: 1;
+  min-width: 0;
+}
+
+.ask-suggestion:hover {
+  border-color: var(--forest);
+  background-color: var(--lime-soft);
+}
+
+.ask-box {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 42px;
+  padding: 0 5px 0 12px;
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  background-color: var(--surface-field);
+}
+
+.ask-box:focus-within {
+  border-color: var(--forest);
+  box-shadow: 0 0 0 3px var(--lime-ring);
+}
+
+.ask-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-size: 14px;
+  outline: none;
+}
+
+.ask-go {
+  display: grid;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  border: none;
+  border-radius: 9px;
+  background-color: var(--lime);
+  color: var(--on-lime);
+  cursor: pointer;
+}
+
+.ask-go:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+
+/* ---- Jira ----------------------------------------------------------------------------------- */
+
+.stat-row {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+  margin-bottom: 16px;
+}
+
+.jira-head .status-pill {
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.jira-rows {
+  display: grid;
+  gap: 0;
+  margin-top: 8px;
+}
+
+.jira-row-head,
+.jira-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 150px 190px;
+  align-items: center;
+  gap: 16px;
+}
+
+.jira-row-head {
+  padding: 8px 12px;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--muted);
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.jira-row-item {
+  padding: 0;
+  border-bottom: 1px solid var(--border-soft);
+}
+
+.jira-row {
+  width: 100%;
+  padding: 12px;
+  border: none;
+  border-radius: 10px;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+}
+
+.jira-row:hover {
+  background-color: var(--surface-hover);
+}
+
+.jira-row:focus-visible {
+  outline: 2px solid var(--forest);
+  outline-offset: -2px;
+}
+
+.jira-row-task {
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  min-width: 0;
+}
+
+.jira-row-task .browse-item-key {
+  color: var(--muted);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.jira-row-task .browse-item-title {
+  color: var(--ink);
+  font-weight: 600;
+  min-width: 0;
+}
+
+.jira-row-assignee {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.browse-item-assignee {
+  color: var(--muted);
+}
+
+.jira-row-item .browse-detail,
+.jira-row-item .browse-actions {
+  margin-left: 12px;
+  margin-right: 12px;
+}
+
+.jira-foot {
+  margin: 14px 2px 8px;
+}
+
+/* ---- Narrow screens ------------------------------------------------------------------------- */
+
+@media (max-width: 720px) {
+  .stat-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+
+  .jira-row-head {
+    display: none;
+  }
+
+  .jira-row {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 8px 12px;
+  }
+
+  .jira-row-task {
+    grid-column: 1 / -1;
+  }
+
+  .browse-main.card {
+    padding: 16px;
+  }
+
+  .browse-head .browse-title {
+    font-size: 24px;
+  }
+
+  .slack-compose-bar {
+    justify-content: space-between;
+  }
+}
+
+/* The approval card in the narrow right panel: label above value */
+.aside-action .action-field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+}
+
+.aside-action .action-card-fields {
+  gap: 10px;
+}
+
+.aside-action .action-card-buttons {
+  flex-wrap: wrap;
+}

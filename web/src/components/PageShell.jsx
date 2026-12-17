@@ -6,7 +6,7 @@ import Icon from '../Icon';
  * On narrow screens the side menu and the right panel become drawers that a button opens.
  *
  * Props: `sidebar` (node), `aside` (node), `sidebarLabel`, `asideLabel` (button and landmark names),
- * `className`, `children` (the main column). Nothing here fetches or stores data.
+ * `asideSignal` (a counter; when it grows the right panel opens on narrow screens), `className`, `children` (the main column). Nothing here fetches or stores data.
  */
 export default function PageShell({
   sidebar = null,
@@ -14,14 +14,22 @@ export default function PageShell({
   sidebarLabel = 'Menu',
   asideLabel = 'Details',
   className = '',
+  asideSignal = 0,
   children,
   ...rest
 }) {
   const [drawer, setDrawer] = useState(null); // null | 'side' | 'aside'
   const baseId = useId();
 
+  // A screen can raise `asideSignal` (a counter) to open the right panel on a narrow screen (e.g. a new approval card).
+  const [signalSeen, setSignalSeen] = useState(asideSignal);
+  if (asideSignal !== signalSeen) {
+    setSignalSeen(asideSignal);
+    if (asideSignal) setDrawer('aside');
+  }
+
   useEffect(() => {
-    if (!drawer) return undefined;
+    if (!drawer || typeof document === 'undefined') return undefined;
     const onKey = (event) => {
       if (event.key === 'Escape') setDrawer(null);
     };

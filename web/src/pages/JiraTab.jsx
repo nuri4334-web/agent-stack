@@ -4,9 +4,15 @@ import ActionCard from '../components/ActionCard';
 import BrowseText from '../components/BrowseText';
 import Card from '../components/Card';
 import JiraItemActions from '../components/JiraItemActions';
+import Mascot from '../components/Mascot';
+import PageShell from '../components/PageShell';
 import TabSearch from '../components/TabSearch';
 import { BROWSE_TEXTS, jiraTaskCommand } from '../browse';
 import { formatLocalTime } from '../format';
+import Icon from '../Icon';
+import { countViews, filterItems, statusTone } from '../jiraView';
+import { JIRA_TEXTS } from '../redesignTexts';
+import { InitialAvatar, ProviderIcon, SideMenuGroup, StatCard, StatusPill } from '../ui';
 
 function SuspiciousBadge() {
   return (
@@ -48,21 +54,35 @@ export function JiraItemDetail({ item }) {
 /** Tasks of a project, newest first; a click on a row opens it (`renderActions(item)` goes under the opened one). */
 export function JiraItemList({ items = [], openKey = null, onOpen, renderActions }) {
   return (
-    <ul className="browse-list browse-items">
+    <ul className="browse-list browse-items jira-rows">
+      <li className="jira-row-head" aria-hidden="true">
+        <span>{JIRA_TEXTS.colTask}</span>
+        <span>{JIRA_TEXTS.colStatus}</span>
+        <span>{JIRA_TEXTS.colAssignee}</span>
+      </li>
       {items.map((item) => (
-        <li key={item.key} className="browse-item">
+        <li key={item.key} className="browse-item jira-row-item">
           <button
             type="button"
-            className="browse-item-row"
+            className="jira-row"
             data-testid={`jira-item-${item.key}`}
             aria-expanded={openKey === item.key}
             onClick={() => onOpen?.(item.key)}
           >
-            <span className="browse-item-key">{item.key}</span>
-            <span className="browse-item-title">{item.title}</span>
-            <span className="browse-item-status">{item.status || BROWSE_TEXTS.noStatus}</span>
-            <span className="browse-item-assignee">{item.assignee || BROWSE_TEXTS.unassigned}</span>
-            {item.suspicious === true && <SuspiciousBadge />}
+            <span className="jira-row-task">
+              <span className="browse-item-key">{item.key}</span>
+              <span className="browse-item-title">{item.title}</span>
+              {item.suspicious === true && <SuspiciousBadge />}
+            </span>
+            <span className="jira-row-status">
+              <StatusPill tone={statusTone(item.status)}>{item.status || BROWSE_TEXTS.noStatus}</StatusPill>
+            </span>
+            <span className="jira-row-assignee">
+              {item.assignee ? <InitialAvatar name={item.assignee} size="sm" /> : null}
+              <span className={item.assignee ? 'browse-item-assignee-name' : 'browse-item-assignee'}>
+                {item.assignee || BROWSE_TEXTS.unassigned}
+              </span>
+            </span>
           </button>
           {openKey === item.key && <JiraItemDetail item={item} />}
           {openKey === item.key && renderActions ? renderActions(item) : null}
@@ -76,10 +96,13 @@ function isApproved(result) {
   return result?.status === 'done' || result?.action?.status === 'done';
 }
 
-function JiraTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult, onSessionLost }) {
+function JiraTabInner({ target: targetProp, jump, onJumpDone, onSelectTarget, onPickResult, onSessionLost, currentUser, onAskQuestion }) {
   const [projects, setProjects] = useState(null);
   const [projectsError, setProjectsError] = useState(false);
-  const [view, setView] = useState({ phase: target ? 'loading' : 'idle', items: [], nextBefore: null });
+  const [autoKey, setAutoKey] = useState(null); // the only project, chosen for the person when the address names none
+  const target = targetProp || autoKey;
+  const [viewFilter, setViewFilter] = useState('all');
+  const [view, setView] = useState({ phase: targetProp ? 'loading' : 'idle', items: [], nextBefore: null });
   const [openKey, setOpenKey] = useState(null);
   const [loadingOlder, setLoadingOlder] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
@@ -111,7 +134,12 @@ function JiraTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult, 
     let cancelled = false;
     getJiraProjects().then(
       (list) => {
-        if (!cancelled) setProjects(list);
+        if (cancelled) return;
+        setProjects(list);
+        if (!targetProp && Array.isArray(list) && list.length === 1 && list[0]?.key) {
+          setView({ phase: 'loading', items: [], nextBefore: null });
+          setAutoKey(list[0].key);
+        }
       },
       (err) => {
         if (!cancelled && !lostSession(err)) setProjectsError(true);
@@ -120,7 +148,7 @@ function JiraTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult, 
     return () => {
       cancelled = true;
     };
-  }, [listTick, lostSession]);
+  }, [listTick, lostSession, targetProp]);
 
   const retryList = () => {
     setProjectsError(false);
@@ -179,6 +207,7 @@ function JiraTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult, 
   if (found && jumpSeen !== jumpN) {
     setJumpSeen(jumpN);
     setOpenKey(jumpKey);
+    setViewFilter('all'); // the task must be visible
   }
   const exhausted = jumpKey !== null && view.phase === 'ready' && !found && !view.nextBefore;
   useEffect(() => {
@@ -238,177 +267,220 @@ function JiraTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult, 
   };
 
   const projectList = Array.isArray(projects) ? projects : [];
+  const project = projectList.find((entry) => entry.key === target) || null;
+  const counts = countViews(view.items, currentUser);
+  const shownItems = filterItems(view.items, viewFilter, currentUser);
+  const viewItems = [
+    { id: 'all', label: JIRA_TEXTS.viewAll, icon: 'list' },
+    { id: 'mine', label: JIRA_TEXTS.viewMine, icon: 'user' },
+    { id: 'unassigned', label: JIRA_TEXTS.viewUnassigned, icon: 'users' },
+  ].map((entry) => ({
+    ...entry,
+    count: counts[entry.id],
+    active: viewFilter === entry.id,
+    onSelect: () => setViewFilter(entry.id),
+    attrs: { 'data-testid': `jira-view-${entry.id}`, title: `${counts[entry.id]} loaded` },
+  }));
+
+  const sidebar = (
+    <>
+      <h2 className="side-heading shell-title">
+        <ProviderIcon provider="jira" size={26} />
+        Jira
+      </h2>
+      <SideMenuGroup
+        title={JIRA_TEXTS.projectsTitle}
+        ariaLabel={JIRA_TEXTS.projectsLabel}
+        className="browse-targets"
+        items={projectList.map((entry) => ({
+          id: entry.key,
+          label: entry.name || entry.key,
+          leading: <ProviderIcon provider="jira" size={18} />,
+          count: entry.name ? entry.key : undefined,
+          active: entry.key === target,
+          onSelect: () => onSelectTarget?.(entry.key),
+          attrs: { 'data-testid': `jira-project-${entry.key}` },
+        }))}
+      />
+      <select
+        className="browse-select"
+        aria-label="Project"
+        data-testid="jira-project-select"
+        value={target || ''}
+        onChange={(event) => event.target.value && onSelectTarget?.(event.target.value)}
+      >
+        <option value="">{BROWSE_TEXTS.chooseProject}</option>
+        {projectList.map((entry) => (
+          <option key={entry.key} value={entry.key}>
+            {entry.key}
+            {entry.name ? ` ${entry.name}` : ''}
+          </option>
+        ))}
+      </select>
+      {projects !== null && projectList.length === 0 && <p className="browse-note">{BROWSE_TEXTS.noProjects}</p>}
+      {projectsError && (
+        <p className="browse-note" role="alert">
+          {BROWSE_TEXTS.loadError}{' '}
+          <button type="button" className="link-button" onClick={retryList}>
+            {BROWSE_TEXTS.retry}
+          </button>
+        </p>
+      )}
+      {target && view.phase === 'ready' && (
+        <SideMenuGroup title={JIRA_TEXTS.viewsTitle} items={viewItems} className="side-views" />
+      )}
+      {target && view.phase === 'ready' && <p className="aside-card-note">{JIRA_TEXTS.viewsNote}</p>}
+      {target && (
+        <div className="side-foot">
+          <Mascot pose="wave" size={96} />
+          <button type="button" className="btn-ghost btn-sm" data-testid="jira-ask-project" onClick={() => onAskQuestion?.(`@${target} `)}>
+            <Icon name="chat" size={16} />
+            {JIRA_TEXTS.askButton}
+          </button>
+        </div>
+      )}
+    </>
+  );
 
   return (
-    <div className="browse-page" data-testid="jira-tab">
-      <aside className="browse-side">
-        <h2 className="browse-title">Jira</h2>
-        <ul className="browse-targets">
-          {projectList.map((project) => (
-            <li key={project.key}>
-              <button
-                type="button"
-                className={`browse-target ${project.key === target ? 'browse-target-active' : ''}`}
-                aria-current={project.key === target ? 'true' : undefined}
-                data-testid={`jira-project-${project.key}`}
-                onClick={() => onSelectTarget?.(project.key)}
-              >
-                {project.key}
-                {project.name ? <span className="browse-target-name"> {project.name}</span> : null}
-              </button>
-            </li>
-          ))}
-        </ul>
-        <select
-          className="browse-select"
-          aria-label="Project"
-          data-testid="jira-project-select"
-          value={target || ''}
-          onChange={(event) => event.target.value && onSelectTarget?.(event.target.value)}
-        >
-          <option value="">{BROWSE_TEXTS.chooseProject}</option>
-          {projectList.map((project) => (
-            <option key={project.key} value={project.key}>
-              {project.key}
-              {project.name ? ` ${project.name}` : ''}
-            </option>
-          ))}
-        </select>
-        {projects !== null && projectList.length === 0 && <p className="browse-note">{BROWSE_TEXTS.noProjects}</p>}
-        {projectsError && (
-          <p className="browse-note" role="alert">
-            {BROWSE_TEXTS.loadError}{' '}
-            <button type="button" className="link-button" onClick={retryList}>
-              {BROWSE_TEXTS.retry}
-            </button>
-          </p>
-        )}
-      </aside>
-
-      <Card className="browse-main">
-        <TabSearch tab="jira" onPick={onPickResult} onSessionLost={onSessionLost} />
+    <div data-testid="jira-tab">
+      <PageShell sidebar={sidebar} sidebarLabel={JIRA_TEXTS.projectsLabel} className="browse-shell">
         {!target ? (
-          <p className="browse-note">{BROWSE_TEXTS.chooseProject}</p>
+          <Card className="browse-main">
+            <TabSearch tab="jira" onPick={onPickResult} onSessionLost={onSessionLost} />
+            <div className="browse-empty">
+              <Mascot pose="wave" size={120} />
+              <h2 className="browse-title">{JIRA_TEXTS.pickTitle}</h2>
+              <p className="browse-note">{BROWSE_TEXTS.chooseProject}</p>
+            </div>
+          </Card>
         ) : (
           <>
-            <div className="browse-head">
-              <h2 className="browse-title">{target}</h2>
+            <div className="browse-head jira-head">
+              <h2 className="browse-title">
+                {project?.name || target}
+                <StatusPill tone="neutral">{target}</StatusPill>
+              </h2>
               {view.phase !== 'notFound' && (
-                <button
-                  type="button"
-                  className="btn-ghost btn-sm"
-                  data-testid="jira-new-task"
-                  onClick={openForm}
-                >
+                <button type="button" className="btn-primary" data-testid="jira-new-task" onClick={openForm}>
+                  <Icon name="plus" size={18} />
                   {BROWSE_TEXTS.newTask}
                 </button>
               )}
             </div>
-            {formOpen && (
-              <div className="browse-compose browse-task-form">
-                <input
-                  type="text"
-                  className="browse-input"
-                  data-testid="jira-task-title"
-                  placeholder={BROWSE_TEXTS.taskTitlePlaceholder}
-                  aria-label={BROWSE_TEXTS.taskTitlePlaceholder}
-                  value={title}
-                  maxLength={500}
-                  onChange={(event) => setTitle(event.target.value)}
-                />
-                <select
-                  className="browse-select-inline"
-                  aria-label="Assignee"
-                  data-testid="jira-task-assignee"
-                  value={assignee}
-                  onChange={(event) => setAssignee(event.target.value)}
-                >
-                  {people.map((person) => (
-                    <option key={person.username} value={person.username}>
-                      +{person.username}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  className="btn-primary"
-                  data-testid="jira-task-submit"
-                  disabled={!command || sending}
-                  onClick={submit}
-                >
-                  {BROWSE_TEXTS.send}
-                </button>
+            {view.phase === 'ready' && (
+              <div className="stat-row" data-testid="jira-stats">
+                <StatCard icon="layers" tone="violet" label={JIRA_TEXTS.statTotal} value={counts.all} hint={JIRA_TEXTS.statHint} />
+                <StatCard icon="user" tone="lime" label={JIRA_TEXTS.statMine} value={counts.mine} hint={JIRA_TEXTS.statHint} />
+                <StatCard icon="users" tone="warn" label={JIRA_TEXTS.statUnassigned} value={counts.unassigned} hint={JIRA_TEXTS.statHint} />
               </div>
             )}
-            {note && (
-              <p className="browse-note" data-testid="jira-compose-note">
-                {note}
-              </p>
-            )}
-            {proposed && (
-              <div data-testid="jira-action">
-                <ActionCard
-                  action={proposed}
-                  variant="chat"
-                  onApprove={approve}
-                  onSessionLost={onSessionLost}
-                />
-              </div>
-            )}
-
-            {view.phase === 'loading' && <p className="browse-note">{BROWSE_TEXTS.loading}</p>}
-            {view.phase === 'notFound' && <p className="browse-note">{BROWSE_TEXTS.notFound}</p>}
-            {view.phase === 'error' && (
-              <p className="browse-note" role="alert">
-                {BROWSE_TEXTS.loadError}{' '}
-                <button
-                  type="button"
-                  className="link-button"
-                  data-testid="jira-retry"
-                  onClick={() => reload()}
-                >
-                  {BROWSE_TEXTS.retry}
-                </button>
-              </p>
-            )}
-            {view.phase === 'ready' && view.items.length === 0 && (
-              <p className="browse-note">{BROWSE_TEXTS.jiraEmpty}</p>
-            )}
-            {view.items.length > 0 && (
-              <JiraItemList
-                items={view.items}
-                openKey={openKey}
-                onOpen={(key) => setOpenKey((current) => (current === key ? null : key))}
-                renderActions={(item) => (
-                  <JiraItemActions
-                    item={item}
-                    projectKey={target}
-                    onSessionLost={onSessionLost}
-                    onDone={() => setPageTick((tick) => tick + 1)}
+            <Card className="browse-main jira-main">
+              <TabSearch tab="jira" onPick={onPickResult} onSessionLost={onSessionLost} />
+              {formOpen && (
+                <div className="browse-compose browse-task-form">
+                  <input
+                    type="text"
+                    className="browse-input"
+                    data-testid="jira-task-title"
+                    placeholder={BROWSE_TEXTS.taskTitlePlaceholder}
+                    aria-label={BROWSE_TEXTS.taskTitlePlaceholder}
+                    value={title}
+                    maxLength={500}
+                    onChange={(event) => setTitle(event.target.value)}
                   />
-                )}
-              />
-            )}
-            {view.nextBefore && (
-              <button
-                type="button"
-                className="btn-ghost btn-sm"
-                data-testid="jira-load-older"
-                disabled={loadingOlder}
-                onClick={loadOlder}
-              >
-                {BROWSE_TEXTS.loadOlder}
-              </button>
-            )}
+                  <select
+                    className="browse-select-inline"
+                    aria-label="Assignee"
+                    data-testid="jira-task-assignee"
+                    value={assignee}
+                    onChange={(event) => setAssignee(event.target.value)}
+                  >
+                    {people.map((person) => (
+                      <option key={person.username} value={person.username}>
+                        +{person.username}
+                      </option>
+                    ))}
+                  </select>
+                  <button
+                    type="button"
+                    className="btn-primary"
+                    data-testid="jira-task-submit"
+                    disabled={!command || sending}
+                    onClick={submit}
+                  >
+                    {BROWSE_TEXTS.send}
+                  </button>
+                </div>
+              )}
+              {note && (
+                <p className="browse-note" data-testid="jira-compose-note">
+                  {note}
+                </p>
+              )}
+              {proposed && (
+                <div data-testid="jira-action">
+                  <ActionCard action={proposed} variant="chat" onApprove={approve} onSessionLost={onSessionLost} />
+                </div>
+              )}
+
+              {view.phase === 'loading' && <p className="browse-note">{BROWSE_TEXTS.loading}</p>}
+              {view.phase === 'notFound' && <p className="browse-note">{BROWSE_TEXTS.notFound}</p>}
+              {view.phase === 'error' && (
+                <p className="browse-note" role="alert">
+                  {BROWSE_TEXTS.loadError}{' '}
+                  <button type="button" className="link-button" data-testid="jira-retry" onClick={() => reload()}>
+                    {BROWSE_TEXTS.retry}
+                  </button>
+                </p>
+              )}
+              {view.phase === 'ready' && view.items.length === 0 && <p className="browse-note">{BROWSE_TEXTS.jiraEmpty}</p>}
+              {view.items.length > 0 && shownItems.length === 0 && (
+                <p className="browse-note" data-testid="jira-view-empty">
+                  {JIRA_TEXTS.emptyView}
+                </p>
+              )}
+              {shownItems.length > 0 && (
+                <JiraItemList
+                  items={shownItems}
+                  openKey={openKey}
+                  onOpen={(key) => setOpenKey((current) => (current === key ? null : key))}
+                  renderActions={(item) => (
+                    <JiraItemActions
+                      item={item}
+                      projectKey={target}
+                      onSessionLost={onSessionLost}
+                      onDone={() => setPageTick((tick) => tick + 1)}
+                    />
+                  )}
+                />
+              )}
+              {view.items.length > 0 && (
+                <p className="browse-note jira-foot" data-testid="jira-shown">
+                  {JIRA_TEXTS.shown(shownItems.length, view.items.length)}
+                </p>
+              )}
+              {view.nextBefore && (
+                <button
+                  type="button"
+                  className="btn-ghost btn-sm"
+                  data-testid="jira-load-older"
+                  disabled={loadingOlder}
+                  onClick={loadOlder}
+                >
+                  {BROWSE_TEXTS.loadOlder}
+                </button>
+              )}
+            </Card>
           </>
         )}
-      </Card>
+      </PageShell>
     </div>
   );
 }
 
 /** The tab of one project: a new project starts from a clean state (the key). */
-export default function JiraTab({ target = null, onSelectTarget, onSessionLost }) {
+export default function JiraTab({ target = null, onSelectTarget, onSessionLost, currentUser = null, onAskQuestion }) {
   const [jump, setJump] = useState(null); // the task a search result points to (kept while the tab is rebuilt)
   const counter = useRef(0);
   const pick = (result) => {
@@ -425,6 +497,8 @@ export default function JiraTab({ target = null, onSelectTarget, onSessionLost }
       onSelectTarget={onSelectTarget}
       onPickResult={pick}
       onSessionLost={onSessionLost}
+      currentUser={currentUser}
+      onAskQuestion={onAskQuestion}
     />
   );
 }

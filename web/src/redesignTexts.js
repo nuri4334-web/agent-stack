@@ -43,3 +43,43 @@ export const AUTH_TEXTS = {
   passwordRule: 'At least 12 characters.',
   inviteOnce: 'This invite link works only once.',
 };
+
+/** Texts of the Slack tab (S6-30 phase 3). */
+export const SLACK_TEXTS = {
+  channelsTitle: 'Channels',
+  channelsLabel: 'Channels',
+  assistantLabel: 'Assistant',
+  refresh: 'Refresh',
+  composeLabel: 'Message',
+  composeHint: 'You will see a preview and approve it before anything is sent.',
+  pendingTitle: 'Waiting for your approval',
+  pendingNone: 'Nothing is waiting for your approval.',
+  askTitle: 'Ask this channel',
+  askHint: 'Fills the question box in Chat. Nothing is sent until you press Send there.',
+  askPlaceholder: 'Ask about this channel…',
+  askButton: 'Ask',
+  askSuggestions: ['What was discussed today?', 'Summarize the last week.'],
+  pickTitle: 'Pick a channel',
+};
+
+/** Texts of the Jira tab (S6-30 phase 4). Every number counts only the tasks loaded so far. */
+export const JIRA_TEXTS = {
+  projectsTitle: 'Projects',
+  projectsLabel: 'Projects',
+  viewsTitle: 'Views',
+  viewsNote: 'Counts show loaded tasks only.',
+  viewAll: 'All tasks',
+  viewMine: 'Assigned to me',
+  viewUnassigned: 'Unassigned',
+  statTotal: 'Loaded tasks',
+  statMine: 'Assigned to me',
+  statUnassigned: 'Unassigned',
+  statHint: 'loaded so far',
+  colTask: 'Task',
+  colStatus: 'Status',
+  colAssignee: 'Assignee',
+  emptyView: 'No loaded tasks in this view.',
+  shown: (shown, loaded) => (shown === loaded ? `Showing ${loaded} loaded tasks` : `Showing ${shown} of ${loaded} loaded tasks`),
+  askButton: 'Ask about this project',
+  pickTitle: 'Pick a project',
+};
