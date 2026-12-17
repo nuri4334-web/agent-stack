@@ -117,7 +117,7 @@
   --radius-largecards: 28px;
 
   /* Semantic surfaces & text (Light) */
-  --canvas: #f4f6f1;
+  --canvas: #f6f8f4;
   --paper: var(--color-paper);
   --fog: var(--color-fog);
   --mist: var(--color-linen-mist);
@@ -186,6 +186,45 @@
   --grid: #e8ebe6;
   --baseline: #c9cec6;
 
+
+  /* S6-30 redesign: layout, surfaces, brand tints (see web/design/REDESIGN-NOTES.md) */
+  --topbar-height: 68px;
+  --sidebar-width: 260px;
+  --aside-width: 320px;
+  --space-1: 8px;
+  --space-2: 16px;
+  --space-3: 24px;
+  --space-4: 32px;
+  --radius-card-lg: 16px;
+  --surface-card: #ffffff;
+  --surface-field: #ffffff;
+  --surface-soft: #f0f4ec;
+  --surface-hover: #eef6e6;
+  --border-soft: rgba(14, 15, 12, 0.1);
+  --border-strong: rgba(14, 15, 12, 0.22);
+  --shadow-card: 0 1px 2px rgba(14, 15, 12, 0.04), 0 8px 24px rgba(14, 15, 12, 0.05);
+  --shadow-pop: 0 12px 40px rgba(14, 15, 12, 0.16);
+  --lime-soft: #e6f8d6;
+  --lime-ring: rgba(159, 232, 112, 0.55);
+  --brand-slack: #611f69;
+  --brand-jira: #1868db;
+  --brand-github: #0e0f0c;
+  --mascot-body: #2b5a1a;
+  --mascot-body-deep: #163300;
+  --mascot-visor: #0e0f0c;
+  --mascot-lime: #9fe870;
+  --mascot-lime-deep: #6fc43c;
+  --mascot-glow: rgba(159, 232, 112, 0.28);
+  --mascot-dots: rgba(22, 51, 0, 0.14);
+  --avatar-a-bg: #efe6fb;
+  --avatar-a-text: #4b2a8c;
+  --avatar-b-bg: #dff5ea;
+  --avatar-b-text: #0b5a3a;
+  --avatar-c-bg: #fdf0d0;
+  --avatar-c-text: #7a5200;
+  --avatar-d-bg: #e1effb;
+  --avatar-d-text: #0b4c72;
+
   /* Shadows & motion */
   --shadow-subtle: rgba(14, 15, 12, 0.12) 0px 0px 0px 1px;
   --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.08);
@@ -200,6 +239,31 @@
   :root:not([data-theme='light']) {
     color-scheme: dark;
     --canvas: #0d100b;
+    --surface-card: #171b14;
+    --surface-field: #1d2219;
+    --surface-soft: #1f251b;
+    --surface-hover: #22301b;
+    --border-soft: rgba(255, 255, 255, 0.1);
+    --border-strong: rgba(255, 255, 255, 0.24);
+    --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+    --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.6);
+    --lime-soft: #1f3316;
+    --lime-ring: rgba(159, 232, 112, 0.4);
+    --brand-slack: #d9a6e0;
+    --brand-jira: #7fb0ff;
+    --brand-github: #f2f5ef;
+    --mascot-body: #3f7a2a;
+    --mascot-body-deep: #2a5a1a;
+    --mascot-glow: rgba(159, 232, 112, 0.18);
+    --mascot-dots: rgba(159, 232, 112, 0.16);
+    --avatar-a-bg: #33264d;
+    --avatar-a-text: #d9c6fb;
+    --avatar-b-bg: #173a2a;
+    --avatar-b-text: #9be8bf;
+    --avatar-c-bg: #44361a;
+    --avatar-c-text: #ffd983;
+    --avatar-d-bg: #17344a;
+    --avatar-d-text: #9fd3f5;
     --paper: #171b14;
     --fog: #262b22;
     --mist: #1f3316;
@@ -259,6 +323,31 @@
 [data-theme="dark"] {
   color-scheme: dark;
   --canvas: #0d100b;
+  --surface-card: #171b14;
+  --surface-field: #1d2219;
+  --surface-soft: #1f251b;
+  --surface-hover: #22301b;
+  --border-soft: rgba(255, 255, 255, 0.1);
+  --border-strong: rgba(255, 255, 255, 0.24);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.4), 0 8px 24px rgba(0, 0, 0, 0.35);
+  --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.6);
+  --lime-soft: #1f3316;
+  --lime-ring: rgba(159, 232, 112, 0.4);
+  --brand-slack: #d9a6e0;
+  --brand-jira: #7fb0ff;
+  --brand-github: #f2f5ef;
+  --mascot-body: #3f7a2a;
+  --mascot-body-deep: #2a5a1a;
+  --mascot-glow: rgba(159, 232, 112, 0.18);
+  --mascot-dots: rgba(159, 232, 112, 0.16);
+  --avatar-a-bg: #33264d;
+  --avatar-a-text: #d9c6fb;
+  --avatar-b-bg: #173a2a;
+  --avatar-b-text: #9be8bf;
+  --avatar-c-bg: #44361a;
+  --avatar-c-text: #ffd983;
+  --avatar-d-bg: #17344a;
+  --avatar-d-text: #9fd3f5;
   --paper: #171b14;
   --fog: #262b22;
   --mist: #1f3316;

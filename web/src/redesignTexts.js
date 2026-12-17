@@ -1,0 +1,45 @@
+// Texts of the redesign (S6-30). English, sentence case. Kept in their own constants so the exact-value tests
+// of the older text modules (BROWSE_TEXTS, GITHUB_TEXTS, SEARCH_TEXTS, uiTexts) stay untouched.
+
+export const TOPBAR_TEXTS = {
+  bellLabel: 'Notifications',
+};
+
+export const CHAT_TEXTS = {
+  pageTitle: "Ask about your team's Slack and Jira",
+  greeting: (name) => (name ? `Hi ${name}, what would you like to know?` : 'Hi, what would you like to know?'),
+  sourcesTitle: 'Sources',
+  sourcesLabel: 'Sources',
+  groupSlack: 'Slack',
+  groupJira: 'Jira',
+  groupGithub: 'GitHub',
+  noChannels: 'No channels yet.',
+  noProjects: 'No projects yet.',
+  noRepos: 'No repositories yet.',
+  loadingSources: 'Loading…',
+  pickSource: 'Pick a source',
+  pickSlack: 'Slack channel',
+  pickJira: 'Jira project',
+  pickGithub: 'GitHub repository',
+  sendLabel: 'Send',
+  suggestionsLabel: 'Ready-made questions',
+  suggestionHint: 'Fills the question box. Nothing is sent until you press Send.',
+  infoMasked: 'Sensitive data is masked before it reaches the AI.',
+  infoLink: 'How does it work?',
+  threadLabel: 'Conversation',
+};
+
+export const SUGGESTION_TEMPLATES = {
+  slack: { title: 'Summarize a channel', text: (name) => `What happened in #${name} this week?` },
+  jira: { title: 'List open tasks', text: (key) => `Open tasks in @${key}` },
+  github: { title: 'Explain a repository', text: (name) => `Explain how repo:${name} works` },
+};
+
+export const AUTH_TEXTS = {
+  loginTitle: 'Welcome back',
+  loginLead: 'Sign in with your Agent Stack account to continue.',
+  showPassword: 'Show password',
+  hidePassword: 'Hide password',
+  passwordRule: 'At least 12 characters.',
+  inviteOnce: 'This invite link works only once.',
+};

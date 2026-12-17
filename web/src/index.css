@@ -264,125 +264,6 @@ a {
 
 /* ---- Top bar --------------------------------------------------------------------------- */
 
-.navbar {
-  position: sticky;
-  top: 0;
-  z-index: 30;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 12px 20px;
-  min-height: 72px;
-  padding: 12px 32px;
-  background-color: var(--header-bg);
-  backdrop-filter: blur(16px);
-  -webkit-backdrop-filter: blur(16px);
-  box-shadow: 0 1px 0 var(--line);
-}
-
-.brand {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  margin-right: auto;
-}
-
-.brand-mark {
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  background-color: var(--lime);
-  color: var(--on-lime);
-}
-
-.brand-name {
-  font-size: 19px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
-  color: var(--forest);
-}
-
-.nav-hint {
-  font-size: 14px;
-  color: var(--muted);
-}
-
-.segmented {
-  display: inline-flex;
-  gap: 4px;
-  padding: 4px;
-  border-radius: 9999px;
-  background-color: var(--fog);
-  max-width: 100%;
-  overflow-x: auto;
-  scrollbar-width: none;
-}
-
-.segment {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  border: none;
-  background: transparent;
-  color: var(--forest);
-  font-size: 15px;
-  font-weight: 600;
-  padding: 9px 18px;
-  border-radius: 9999px;
-  white-space: nowrap;
-  transition: background-color 0.25s var(--ease), color 0.25s var(--ease);
-}
-
-.segment:hover {
-  background-color: var(--hover-tint);
-}
-
-.segment-active,
-.segment-active:hover {
-  background-color: var(--lime);
-  color: var(--on-lime);
-}
-
-.profile-wrapper {
-  position: relative;
-}
-
-.theme-toggle {
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border: 1px solid var(--line);
-  border-radius: 50%;
-  background-color: var(--paper);
-  color: var(--forest);
-  transition: background-color 0.2s var(--ease), transform 0.2s var(--ease);
-}
-
-.theme-toggle:hover {
-  background-color: var(--mist);
-}
-
-.theme-toggle:active {
-  transform: scale(0.94);
-}
-
-.theme-toggle .icon {
-  animation: pop 0.35s var(--ease) both;
-}
-
-.profile-pill {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  background-color: var(--paper);
-  border: 1px solid var(--forest);
-  padding: 4px 16px 4px 4px;
-  border-radius: 9999px;
-}
-
 .avatar {
   flex-shrink: 0;
   width: 36px;
@@ -431,69 +312,6 @@ a {
 .avatar-more {
   background-color: var(--forest-bg);
   color: var(--on-dark);
-}
-
-.profile-text {
-  display: flex;
-  flex-direction: column;
-  text-align: left;
-  line-height: 1.2;
-}
-
-.profile-name {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--forest);
-}
-
-.profile-role {
-  font-size: 12px;
-  color: var(--muted);
-}
-
-.popover {
-  position: absolute;
-  right: 0;
-  top: calc(100% + 10px);
-  width: 280px;
-  max-width: calc(100vw - 32px);
-  background-color: var(--paper);
-  box-shadow: var(--ring), var(--lift);
-  border-radius: var(--radius-card);
-  padding: 16px;
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  z-index: 40;
-  animation: fade-up 0.2s var(--ease) both;
-}
-
-.popover-note {
-  font-size: 14px;
-}
-
-.popover-help {
-  font-size: 13px;
-  line-height: 1.45;
-  color: var(--muted);
-}
-
-.popover-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  background-color: var(--paper);
-  border: 1px solid var(--forest);
-  color: var(--forest);
-  font-weight: 600;
-  padding: 9px 14px;
-  border-radius: 9999px;
-  font-size: 14px;
-  align-self: flex-start;
-}
-
-.popover-btn:hover {
-  background-color: var(--mist);
 }
 
 /* ---- Layout ------------------------------------------------------------------------------ */
@@ -877,87 +695,8 @@ a {
 
 /* ---- Login ------------------------------------------------------------------------------ */
 
-.login-layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
-  gap: 24px;
-  align-items: stretch;
-}
-
-.login-hero {
-  background-color: var(--forest-bg);
-  color: var(--on-dark);
-  border-radius: var(--radius-big);
-  padding: 48px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  animation: fade-up 0.6s var(--ease) both;
-}
-
-.login-hero h1 {
-  color: var(--on-dark);
-  font-size: 64px;
-}
-
 .lime {
   color: var(--lime);
-}
-
-.login-lead {
-  margin-top: 18px;
-  font-size: 19px;
-  line-height: 1.5;
-  color: var(--on-dark-muted);
-  max-width: 34ch;
-}
-
-.login-points {
-  list-style: none;
-  margin-top: 32px;
-  display: grid;
-  gap: 16px;
-}
-
-.login-points li {
-  display: flex;
-  gap: 14px;
-  align-items: center;
-  animation: fade-up 0.5s var(--ease) both;
-  animation-delay: calc(0.3s + var(--i) * 0.12s);
-}
-
-.login-points strong {
-  display: block;
-  color: var(--on-dark);
-  font-size: 16px;
-}
-
-.login-points li > span:last-child > span {
-  display: block;
-  font-size: 14px;
-  color: var(--on-dark-subtle);
-}
-
-.login-point-icon {
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background-color: var(--lime);
-  color: var(--on-lime);
-}
-
-.login-card {
-  border-radius: var(--radius-big);
-  padding: 40px;
-  display: flex;
-  flex-direction: column;
-  justify-content: center;
-  box-shadow: var(--ring), var(--lift);
-  animation: fade-up 0.6s var(--ease) both 0.1s;
 }
 
 .login-form {
@@ -982,46 +721,6 @@ a {
 .chat-layout {
   display: grid;
   gap: 28px;
-}
-
-.chat-hero {
-  animation: fade-up 0.5s var(--ease) both;
-}
-
-.chat-card {
-  border-radius: var(--radius-big);
-  padding: 32px;
-  box-shadow: var(--ring), var(--lift);
-  animation: fade-up 0.5s var(--ease) both 0.08s;
-}
-
-.chat-empty {
-  display: flex;
-  align-items: center;
-  gap: 14px;
-  padding: 8px 0 4px;
-  font-size: 16px;
-  color: var(--muted);
-}
-
-.chat-empty-icon {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  border-radius: 50%;
-  background-color: var(--mist);
-  color: var(--forest);
-}
-
-.example {
-  display: inline-block;
-  margin-left: 4px;
-  padding: 4px 12px;
-  border-radius: 9999px;
-  background-color: var(--fog);
-  color: var(--forest);
-  font-weight: 600;
 }
 
 .question-row {
@@ -2775,7 +2474,6 @@ a {
 }
 
 @media (max-width: 960px) {
-  .login-layout,
   .overview-grid,
   .two-col {
     grid-template-columns: minmax(0, 1fr);
@@ -2791,46 +2489,18 @@ a {
 }
 
 @media (max-width: 640px) {
-  .navbar {
-    padding: 10px 16px;
-  }
-
-  .nav-segmented {
-    order: 3;
-    width: 100%;
-  }
-
-  .nav-segmented .segment {
-    flex: 1;
-    justify-content: center;
-  }
-
-  .profile-text {
-    display: none;
-  }
-
-  .profile-pill {
-    padding: 3px;
-  }
 
   .container {
     padding: 0 16px;
     margin-top: 24px;
   }
 
-  h1,
-  .login-hero h1 {
+  h1 {
     font-size: 36px;
   }
 
   h2 {
     font-size: 26px;
-  }
-
-  .login-hero,
-  .login-card,
-  .chat-card {
-    padding: 24px 20px;
   }
 
   .input-row {
@@ -4262,34 +3932,6 @@ a {
   flex: 1;
 }
 
-.invite-layout {
-  max-width: 640px;
-  margin: 0 auto;
-}
-
-.invite-card {
-  padding: 36px;
-  display: grid;
-  gap: 20px;
-}
-
-.invite-header {
-  display: flex;
-  align-items: flex-start;
-  gap: 16px;
-}
-
-.invite-icon {
-  flex-shrink: 0;
-  display: grid;
-  place-items: center;
-  width: 48px;
-  height: 48px;
-  border-radius: 50%;
-  background-color: var(--lime);
-  color: var(--on-lime);
-}
-
 .invite-actions {
   display: flex;
   flex-wrap: wrap;
@@ -4329,9 +3971,6 @@ a {
     flex-wrap: wrap;
   }
 
-  .invite-card {
-    padding: 24px 20px;
-  }
 }
 
 @media (max-width: 480px) {
@@ -4540,41 +4179,6 @@ button.tile-interactive.tile-warn.tile-selected {
 }
 
 /* ---- S5-06 User screens: ConnectCard, TargetPicker, Jira sources, needs_target & Invite --- */
-
-.profile-role {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 6px;
-}
-
-.profile-link-badge {
-  display: inline-flex;
-  align-items: center;
-  padding: 1px 6px;
-  border-radius: var(--radius-full);
-  background-color: var(--mist);
-  color: var(--ok-text);
-  font-size: 11px;
-  font-weight: 700;
-  white-space: nowrap;
-}
-
-.popover-connections {
-  list-style: none;
-  display: grid;
-  gap: 4px;
-  font-size: 13px;
-}
-
-.conn-linked {
-  color: var(--ok-text);
-  font-weight: 600;
-}
-
-.conn-missing {
-  color: var(--muted);
-}
 
 .connect-stack {
   display: grid;
