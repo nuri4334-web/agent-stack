@@ -141,7 +141,7 @@ export default function App() {
         bell={bell}
       />
 
-      <main className={`container ${showSecurity || isChatShell || showSlack || showJira ? 'container-wide' : ''}`}>
+      <main className={`container ${showSecurity || isChatShell || showSlack || showJira || showGithub ? 'container-wide' : ''}`}>
         {isInvite ? (
           <Invite
             token={route.inviteToken}
@@ -175,7 +175,7 @@ export default function App() {
           <SlackTab target={route.target} onSelectTarget={(n) => navigate(buildSlackPath(n))} onSessionLost={handleSessionLost} onAskQuestion={handleAskQuestion} />
         ) : showJira ? (
           <JiraTab target={route.target} onSelectTarget={(k) => navigate(buildJiraPath(k))} onSessionLost={handleSessionLost} currentUser={currentUser} onAskQuestion={handleAskQuestion} />
-        ) : showGithub ? <GitHubTab target={route.target} onSelectTarget={(n) => navigate(buildGithubPath(n))} onSessionLost={handleSessionLost} /> : (
+        ) : showGithub ? <GitHubTab target={route.target} onSelectTarget={(n) => navigate(buildGithubPath(n))} onSessionLost={handleSessionLost} onAskQuestion={handleAskQuestion} /> : (
           <Chat
             currentUser={currentUser}
             onSessionLost={handleSessionLost}

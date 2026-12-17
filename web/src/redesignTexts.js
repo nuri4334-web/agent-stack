@@ -83,3 +83,47 @@ export const JIRA_TEXTS = {
   askButton: 'Ask about this project',
   pickTitle: 'Pick a project',
 };
+
+/** Texts of the GitHub tab (S6-30 phase 5). */
+export const GITHUB_PAGE_TEXTS = {
+  reposTitle: 'Repositories',
+  reposLabel: 'Repositories',
+  filterLabel: 'Filter repositories',
+  filterPlaceholder: 'Filter repositories…',
+  filterEmpty: 'No repository matches.',
+  filesTitle: 'Files',
+  colName: 'Name',
+  colDescription: 'Description',
+  securityCheck: 'Security check',
+  assistantLabel: 'Ask the repo',
+  askTitle: 'Ask the repo',
+  askHint: 'Fills the question box in Chat. Nothing is sent until you press Send there.',
+  askPlaceholder: 'Ask about this repository…',
+  askButton: 'Ask',
+  askSuggestions: ['Summarize the architecture of this project.', 'How are the tests run?', 'Explain the main steps of the main flow.'],
+  pickTitle: 'Pick a repository',
+  fileBackIcon: 'Back to map',
+};
+
+/** Texts of the Security admin pages (S6-30 phase 6). */
+export const SECURITY_PAGE_TEXTS = {
+  menuLabel: 'Security',
+  groupMonitor: 'Monitor',
+  groupSetup: 'Setup',
+  overviewTitle: 'Security overview',
+  statQuestions: 'Questions',
+  statStopped: 'Stopped',
+  statMasked: 'Masked values',
+  statFlagged: 'Flagged messages',
+  resultsTitle: 'Request results',
+  resultsAnswered: 'Answered',
+  resultsStopped: 'Stopped',
+  resultsCenter: 'requests',
+  reasonsTitle: 'Stop reasons',
+  recentTitle: 'Recent activity',
+  colTime: 'Time',
+  colUser: 'User',
+  colSource: 'Source',
+  colResult: 'Result',
+  colDuration: 'Duration',
+};

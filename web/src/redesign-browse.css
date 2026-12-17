@@ -621,3 +621,210 @@
 .jira-row-task .browse-item-key {
   min-width: 64px;
 }
+
+/* ---- GitHub tab (S6-30 phase 5) ------------------------------------------------------------ */
+
+.github-head {
+  padding: 4px 4px 0;
+}
+
+.github-head-title {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin: 0;
+  font-size: 30px;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  overflow-wrap: anywhere;
+}
+
+.github-head-desc {
+  margin: 6px 0 0;
+  color: var(--muted);
+}
+
+.github-files-title {
+  margin: 0 0 14px;
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--ink);
+}
+
+.github-shell .shell-main > .card + .card,
+.github-shell .shell-main > .github-head + .card {
+  margin-top: 0;
+}
+
+.github-shell .shell-main {
+  display: grid;
+  align-content: start;
+  gap: 16px;
+}
+
+.github-shell .shell-drawer-bar {
+  margin-bottom: 0;
+}
+
+.github-shell .search-box {
+  margin-bottom: 12px;
+}
+
+.map-head {
+  display: grid;
+  grid-template-columns: minmax(120px, 34%) minmax(0, 1fr);
+  gap: 12px;
+  padding: 10px 12px;
+  border-radius: 12px;
+  background-color: var(--surface-soft);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 700;
+}
+
+.browse-map {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.browse-map .browse-map-row {
+  align-items: center;
+  padding: 10px 12px;
+  border: 0;
+  border-bottom: 1px solid var(--border-soft);
+  border-radius: 0;
+  background: transparent;
+}
+
+.browse-map .browse-map-row:last-child {
+  border-bottom: 0;
+}
+
+.browse-map-path {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  color: var(--ink);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.browse-map-path.browse-map-open:hover .map-name {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+}
+
+.browse-map-path.browse-map-open:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+  border-radius: 6px;
+}
+
+.map-chevron {
+  flex: none;
+  color: var(--muted);
+}
+
+.map-icon {
+  flex: none;
+  color: var(--muted);
+}
+
+.map-icon-folder {
+  color: var(--forest);
+}
+
+.map-lock {
+  flex: none;
+  color: var(--muted);
+}
+
+.map-name {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.browse-map-line {
+  color: var(--muted);
+  font-size: 14px;
+}
+
+.map-withheld {
+  display: inline-flex;
+}
+
+/* File view */
+.github-file {
+  gap: 12px;
+}
+
+.github-file-back,
+.github-file-bar .btn-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  text-decoration: none;
+}
+
+.github-file-title {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.github-file-withheld {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 14px;
+  border: 1px dashed var(--border-strong);
+  border-radius: 12px;
+  background-color: var(--surface-soft);
+}
+
+.github-file-code {
+  background-color: var(--code-bg);
+  border: 1px solid var(--border-soft);
+  border-radius: 12px;
+  box-shadow: none;
+}
+
+.github-file-line-focus {
+  background-color: var(--code-focus-bg);
+  box-shadow: -8px 0 0 var(--code-focus-bg), 8px 0 0 var(--code-focus-bg), -10px 0 0 var(--code-focus-edge);
+  color: var(--ink);
+}
+
+.github-file-line-focus .github-file-no {
+  color: var(--ink);
+  font-weight: 700;
+}
+
+textarea.browse-input.github-file-editor {
+  background-color: var(--code-bg);
+  border: 1px solid var(--border-strong);
+  border-radius: 12px;
+  color: var(--text);
+}
+
+.aside-card-lime {
+  background-color: var(--lime-soft);
+}
+
+.github-shell .aside-head {
+  margin-bottom: 8px;
+}
+
+@media (max-width: 720px) {
+  .map-head {
+    display: none;
+  }
+
+  .github-head-title {
+    font-size: 24px;
+  }
+}

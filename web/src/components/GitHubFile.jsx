@@ -8,6 +8,7 @@ import {
   editRefusalText,
   numberedLines,
 } from '../browse';
+import Icon from '../Icon';
 import ActionCard from './ActionCard';
 
 /** Brings a line (from a search result) to the middle of the view; where the browser cannot scroll, nothing happens. */
@@ -149,9 +150,11 @@ export default function GitHubFile({ repo, path, focusLine = null, onBack, onSes
   return (
     <div className="github-file" data-testid="github-file">
       <button type="button" className="link-button github-file-back" data-testid="github-file-back" onClick={onBack}>
+        <Icon name="arrowLeft" size={16} />
         {GITHUB_FILE_TEXTS.back}
       </button>
       <h3 className="browse-title mono github-file-title" data-testid="github-file-path">
+        <Icon name="file" size={18} />
         {path}
       </h3>
       {state.phase === 'loading' && <p className="browse-note">{BROWSE_TEXTS.loading}</p>}
@@ -165,7 +168,8 @@ export default function GitHubFile({ repo, path, focusLine = null, onBack, onSes
         </p>
       )}
       {state.phase === 'ready' && file && file.status === 'withheld' && (
-        <p className="browse-note" data-testid="github-file-withheld">
+        <p className="browse-note github-file-withheld" data-testid="github-file-withheld">
+          <Icon name="lock" size={16} />
           {GITHUB_FILE_TEXTS.withheld}
         </p>
       )}
@@ -180,6 +184,7 @@ export default function GitHubFile({ repo, path, focusLine = null, onBack, onSes
             <div className="github-file-bar">
               {file.can_edit ? (
                 <button type="button" className="btn-ghost btn-sm" data-testid="github-file-edit" onClick={startEdit}>
+                  <Icon name="edit" size={16} />
                   {GITHUB_FILE_TEXTS.edit}
                 </button>
               ) : (

@@ -206,6 +206,9 @@
   --shadow-pop: 0 12px 40px rgba(14, 15, 12, 0.16);
   --lime-soft: #e6f8d6;
   --lime-ring: rgba(159, 232, 112, 0.55);
+  --code-bg: #f4f7f1;
+  --code-focus-bg: #ffe98a;
+  --code-focus-edge: #c99700;
   --brand-slack: #611f69;
   --brand-jira: #1868db;
   --brand-github: #0e0f0c;
@@ -249,6 +252,9 @@
     --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.6);
     --lime-soft: #1f3316;
     --lime-ring: rgba(159, 232, 112, 0.4);
+    --code-bg: #151a12;
+    --code-focus-bg: #5a4a0c;
+    --code-focus-edge: #ffd11a;
     --brand-slack: #d9a6e0;
     --brand-jira: #7fb0ff;
     --brand-github: #f2f5ef;
@@ -333,6 +339,9 @@
   --shadow-pop: 0 12px 40px rgba(0, 0, 0, 0.6);
   --lime-soft: #1f3316;
   --lime-ring: rgba(159, 232, 112, 0.4);
+  --code-bg: #151a12;
+  --code-focus-bg: #5a4a0c;
+  --code-focus-edge: #ffd11a;
   --brand-slack: #d9a6e0;
   --brand-jira: #7fb0ff;
   --brand-github: #f2f5ef;
