@@ -353,6 +353,26 @@ export async function getGithubRepoFolders(name) {
 }
 
 /**
+ * The map of a repository the user can ask about (GET /api/github/repos/{name}/map, v7 9q).
+ * Keeps only { repo, map_status, map_updated_at, lines: [{ path, line }] } so nothing else can reach the screen.
+ */
+export async function getGithubRepoMap(name) {
+  const data = await userGet(
+    `/api/github/repos/${encodeURIComponent(name)}/map`,
+    'Could not load the repository map.',
+  );
+  const lines = Array.isArray(data?.lines) ? data.lines : [];
+  return {
+    repo: typeof data?.repo === 'string' ? data.repo : name,
+    map_status: typeof data?.map_status === 'string' ? data.map_status : 'none',
+    map_updated_at: typeof data?.map_updated_at === 'string' ? data.map_updated_at : null,
+    lines: lines
+      .filter((entry) => entry && typeof entry.path === 'string' && typeof entry.line === 'string')
+      .map((entry) => ({ path: entry.path, line: entry.line })),
+  };
+}
+
+/**
  * Fetches active people handles for the `+` target picker (GET /api/people/handles, v7 section 9l / C1).
  * Keeps only `{ username }` so extra fields can never reach the screen.
  */

@@ -5921,7 +5921,27 @@ textarea.browse-input {
   max-width: 100%;
 }
 
+/* S6-27: GitHub tab map rows (theme variables only) */
+.browse-map-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 34%) minmax(0, 1fr);
+  gap: 12px;
+}
+
+.browse-map-path {
+  overflow-wrap: anywhere;
+}
+
+.browse-map-line {
+  margin-top: 0;
+}
+
 @media (max-width: 640px) {
+  .browse-map-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px;
+  }
+
   .browse-page {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;

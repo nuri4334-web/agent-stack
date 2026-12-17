@@ -451,6 +451,13 @@ added (`409 REPO_BLOCKED`). The GitHub sync runs after the Slack and Jira steps 
 reads the collaborators of the allowed repositories; a person can ask `repo:<name>` only if their linked GitHub account
 is one of them, so a person removed on GitHub loses the repository at the next sync (at most `SYNC_INTERVAL_MINUTES`).
 
+### GitHub tab (S6-27)
+
+`GET /api/github/repos/{name}/map` gives the signed-in person the repository map (`repo`, `map_status`, `map_updated_at`, and the
+`lines` as `path` + `line`, the repository line first) for a repository they may ask about. The access decision is the one of
+`/api/github/repos/{name}/folders` (`browse/access.py`, `github_repo_id`); every refusal is the same `404`. It reads stored rows only: no
+AI call, no GitHub call, no audit row. The admin map (`/api/admin/repos/{repo_id}/map`) is unchanged.
+
 ### Code fix suggestions (S6-06)
 
 After every sync (the automatic loop, "Sync now") an `assistant` step runs after the GitHub step. It needs `GITHUB_TOKEN`

@@ -6,6 +6,7 @@ A name or key never gives access by itself: it is resolved to an id by the same 
 import sqlite3
 
 from ..accounts.rules import SignedInPerson
+from ..data_selection import github as github_selection
 from ..data_selection.jira import (
     browsable_project_ids, decide_project_access, jira_targets_in_question, question_time_projects,
 )
@@ -40,6 +41,24 @@ def jira_project_id(connection: sqlite3.Connection, person: SignedInPerson, key:
     decision = decide_project_access(
         [k], question_time_projects(connection), browsable_project_ids(connection, person.jira_account_id),
         person.jira_account_id,
+    )
+    if decision.reason_code or len(decision.channel_ids) != 1:
+        return None
+    return decision.channel_ids[0]
+
+
+def github_repo_id(connection: sqlite3.Connection, person: SignedInPerson, name: str) -> str | None:
+    """The id of the repository the person may ask about as "repo:name", else None (the same decision for the
+    folder list and the map: unknown, not allowed, blocked, not a collaborator and no linked GitHub account alike)."""
+    github_id = person.github_account_id
+    if not github_id:
+        return None
+    lowered = name.lower()
+    if github_selection.repo_names_in_question(f"repo:{lowered}") != [lowered]:
+        return None
+    decision = github_selection.decide_repo_access(
+        [lowered], github_selection.question_time_repos(connection),
+        github_selection.collaborator_repo_ids(connection, github_id), github_id,
     )
     if decision.reason_code or len(decision.channel_ids) != 1:
         return None
