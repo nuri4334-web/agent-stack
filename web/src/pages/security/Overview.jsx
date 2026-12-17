@@ -5,7 +5,7 @@ import Button from '../../components/Button';
 import EmptyState from '../../components/EmptyState';
 import ErrorBox from '../../components/ErrorBox';
 import StatTile from '../../components/StatTile';
-import { formatShortTime as formatTime } from '../../format';
+import { formatDuration, formatShortTime as formatTime } from '../../format';
 import {
   OVERVIEW_FILTERS,
   detectorSummary,
@@ -21,8 +21,10 @@ import {
   summarizeEvents,
 } from '../../explain';
 import { groupEventsByRequestId } from '../../security';
-import { RankedBars, SegmentedBar } from '../../Charts';
+import { DonutChart, RankedBars } from '../../Charts';
 import { MiniSteps, RequestExplanation, ToneIcon, VerdictCard } from '../../SecurityExplain';
+import { SECURITY_PAGE_TEXTS } from '../../redesignTexts';
+import { InitialAvatar, StatusPill } from '../../ui';
 import { PageHead } from './shared';
 
 const isGatewayGroup = (group) => group.steps.some((ev) => isGatewayStep(ev.step));
@@ -61,12 +63,99 @@ function RequestCard({ group, expanded, onOpen, onToggle, index }) {
   );
 }
 
+const PILL_TONE = { ok: 'ok', warn: 'warn', stop: 'stop', neutral: 'neutral' };
+
+/** One row of the recent-activity table; a gateway request opens its page, any other row opens its explanation below. */
+function RequestRow({ group, expanded, onOpen, onToggle }) {
+  const headline = requestHeadline(group);
+  const gateway = isGatewayGroup(group) && group.request_id;
+  const activate = gateway ? onOpen : onToggle;
+  return (
+    <>
+      <tr
+        className={`is-clickable request-row request-row-${headline.tone}`}
+        tabIndex={0}
+        aria-expanded={gateway ? undefined : expanded}
+        onClick={activate}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter' || event.key === ' ') {
+            event.preventDefault();
+            activate();
+          }
+        }}
+      >
+        <td className="nowrap">{formatTime(group.latest_at)}</td>
+        <td>
+          <span className="cell-person">
+            <InitialAvatar name={group.person || ''} size="sm" />
+            <span className="cell-person-name">{group.person || '—'}</span>
+          </span>
+        </td>
+        <td>
+          <span className="request-title">{headline.title}</span>
+          <span className="request-reason">{headline.reason}</span>
+        </td>
+        <td>
+          <StatusPill tone={PILL_TONE[headline.tone] || 'neutral'}>{headline.chip}</StatusPill>
+        </td>
+        <td>{gateway ? <MiniSteps steps={group.steps} group={group} /> : null}</td>
+        <td className="nowrap mono">{formatDuration(group.duration_ms)}</td>
+        <td className="request-chevron" aria-hidden="true">
+          <Icon name="chevron" size={18} />
+        </td>
+      </tr>
+      {expanded && !gateway && (
+        <tr className="request-row-detail">
+          <td colSpan={7}>
+            <RequestExplanation group={group} />
+          </td>
+        </tr>
+      )}
+    </>
+  );
+}
+
+function RequestTable({ groups, open, setOpen, onOpenRequest }) {
+  return (
+    <div className="data-table-wrap">
+      <table className="data-table request-table" data-testid="recent-activity-table">
+        <caption className="sr-only">{SECURITY_PAGE_TEXTS.recentTitle}</caption>
+        <thead>
+          <tr>
+            <th scope="col">{SECURITY_PAGE_TEXTS.colTime}</th>
+            <th scope="col">{SECURITY_PAGE_TEXTS.colUser}</th>
+            <th scope="col">{SECURITY_PAGE_TEXTS.colSource}</th>
+            <th scope="col">{SECURITY_PAGE_TEXTS.colResult}</th>
+            <th scope="col">{SECURITY_PAGE_TEXTS.colChecks}</th>
+            <th scope="col">{SECURITY_PAGE_TEXTS.colDuration}</th>
+            <th scope="col" className="sr-only">
+              {SECURITY_PAGE_TEXTS.colOpen}
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {groups.map((group) => (
+            <RequestRow
+              key={group.groupKey}
+              group={group}
+              expanded={Boolean(open[group.groupKey])}
+              onOpen={() => onOpenRequest?.(group.request_id)}
+              onToggle={() => setOpen((prev) => ({ ...prev, [group.groupKey]: !prev[group.groupKey] }))}
+            />
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
 export function RequestFeed({
   events,
   limit = 6,
   filterKey = null,
   onClearFilter,
   onOpenRequest,
+  variant = 'cards',
 }) {
   const [open, setOpen] = useState({});
   const allGroups = filterActivityGroups(events, filterKey);
@@ -96,6 +185,9 @@ export function RequestFeed({
         text="Questions, sign-ins and syncs will appear here."
       />
     );
+  }
+  if (variant === 'table') {
+    return <RequestTable groups={groups} open={open} setOpen={setOpen} onOpenRequest={onOpenRequest} />;
   }
   return (
     <ul className="request-feed">
@@ -371,7 +463,7 @@ export function OverviewTab({
           ) : endedTotal === 0 ? (
             <p className="mini-muted">No questions recorded yet.</p>
           ) : (
-            <SegmentedBar parts={endedParts} label="How questions ended" />
+            <DonutChart parts={endedParts} label="How questions ended" centerLabel={SECURITY_PAGE_TEXTS.resultsCenter} />
           )}
         </section>
         <section className="panel">
@@ -421,6 +513,7 @@ export function OverviewTab({
           <RequestFeed
             events={events}
             limit={kpiFilter ? 50 : 6}
+            variant="table"
             filterKey={kpiFilter}
             onClearFilter={() => setKpiFilter(null)}
             onOpenRequest={onOpenRequest}

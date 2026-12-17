@@ -126,4 +126,6 @@ export const SECURITY_PAGE_TEXTS = {
   colSource: 'Source',
   colResult: 'Result',
   colDuration: 'Duration',
+  colChecks: 'Safety checks',
+  colOpen: 'Open',
 };

@@ -119,3 +119,24 @@ tap on the backdrop. The side and right cards are sticky on wide screens.
 - The old phone rule is kept: at max 640 px the drawer shows the `<select>` (`slack-channel-select`, `jira-project-select`) instead of the list
   (`browse-targets` class + the old rules in `index.css`), so the old style tests pass unchanged.
 - Screenshot script for these screens: `/home/claude/s6-work/s6-30/tools/shoot_b.py <phase> <screens>` (needs vite on 5175).
+
+## GitHub tab and Security pages (phases 5-6, K-C)
+
+GitHub (`pages/GitHubTab.jsx`, `components/GitHubFile.jsx`, `redesign-browse.css` end, texts `GITHUB_PAGE_TEXTS`, tests `tests/s6_30_phase5.test.js`):
+- `PageShell`: left repo menu (`github-repo-<name>` kept; new `github-repo-filter` only narrows the list, no request; the phone `<select>` stays), header with the repo name and the
+  map's repo line as description (`github-map-overview`), a "Files" card (TabSearch, Expand/Collapse all, the S6-28b tree with chevron + folder/file icons and a description
+  column), right "Ask the repo" card (3 suggestions + short box -> `onAskQuestion('repo:<name> <text>')`; fills Chat, never sends; the old `github-hint` text is inside the card).
+- `GitHubMapList` got `showOverview` (default true, so the exported component behaves as before). A withheld map row shows a lock, a "Security check" pill and NO description;
+  the old fixed text stays as `sr-only` text for screen readers (and the old test).
+- TabSearch is also rendered when no repository is chosen (as before). App.jsx: GitHub gets `container-wide` and `onAskQuestion` (App.jsx is 197 lines).
+- File view: same behaviour (Edit, tall box, Propose change, ActionCard, Back to map). The search focus line now uses tokens `--code-bg`, `--code-focus-bg`,
+  `--code-focus-edge` (light and both dark blocks): a warm highlight with an edge mark that is clearly visible on the code background.
+- Not drawn (no data): language, branch selector, commit/PR/issue counts, per-file last update, recent commits, "Private" badge, "Open on GitHub".
+
+Security (`redesign-security.css`, `Charts.jsx` `DonutChart`, `pages/security/Overview.jsx`, texts `SECURITY_PAGE_TEXTS`, tests `tests/s6_30_phase6.test.js`):
+- Markup and behaviour of every sub page are unchanged; the card/table system comes from CSS (`.admin-sidebar` is the grouped menu: Monitoring / Access, all pages;
+  `.panel`, `.tile` as stat cards with an icon chip and the same click filter; `.events-table`, `.calls-table`, `.table-container` share the table look).
+- Overview: the "How questions ended" bar became a donut (`DonutChart`, same numbers as before, total in the middle); "Where questions were stopped" keeps counting stops per safety step
+  from the existing events (the same data as before); "Latest activity" is a table (`RequestFeed variant="table"`: time, person, question, result pill, safety checks, duration).
+  A request row still opens the request page; a non-request row (sign-in, sync) opens its explanation below. The KPI filter, health row and all texts are unchanged.
+- Screenshot scripts: `/home/claude/s6-work/s6-30/tools/shoot_c.py` (GitHub) and `shoot_d.py` (Security), vite on 5176.

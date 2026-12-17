@@ -276,6 +276,56 @@ export function SegmentedBar({ parts, label }) {
   );
 }
 
+/** One whole as a ring with its total in the middle and a legend (S6-30). Same numbers as SegmentedBar. */
+export function DonutChart({ parts, label, centerLabel = '' }) {
+  const total = parts.reduce((sum, p) => sum + (Number(p.value) || 0), 0);
+  if (!total) return null;
+  const radius = 52;
+  const circumference = 2 * Math.PI * radius;
+  const shown = parts.filter((p) => Number(p.value) > 0);
+  const lengths = shown.map((p) => (Number(p.value) / total) * circumference);
+  const arcs = shown.map((p, index) => {
+    const length = lengths[index];
+    const offset = lengths.slice(0, index).reduce((sum, l) => sum + l, 0);
+    return (
+      <circle
+        key={p.key}
+        className={`donut-seg donut-seg-${p.tone}`}
+        cx="70"
+        cy="70"
+        r={radius}
+        strokeDasharray={`${length} ${circumference - length}`}
+        strokeDashoffset={-offset}
+      >
+        <title>{`${p.label}: ${p.value} (${percent(Number(p.value) / total)})`}</title>
+      </circle>
+    );
+  });
+  return (
+    <figure className="donut" aria-label={label}>
+      <div className="donut-ring">
+        <svg viewBox="0 0 140 140" role="img" aria-label={label}>
+          <circle className="donut-track" cx="70" cy="70" r={radius} />
+          <g transform="rotate(-90 70 70)">{arcs}</g>
+        </svg>
+        <div className="donut-center">
+          <strong>{total}</strong>
+          {centerLabel && <span>{centerLabel}</span>}
+        </div>
+      </div>
+      <ul className="donut-legend">
+        {parts.map((p) => (
+          <li key={p.key}>
+            <span className={`chart-swatch chart-swatch-${p.tone}`} />
+            <span className="donut-legend-label">{p.label}</span>
+            <strong>{p.value}</strong>
+          </li>
+        ))}
+      </ul>
+    </figure>
+  );
+}
+
 /** A single ratio against its whole. */
 export function Meter({ value, label, detail }) {
   return (
