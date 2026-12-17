@@ -94,3 +94,28 @@ tap on the backdrop. The side and right cards are sticky on wide screens.
 - New tests: `tests/s6_30_phase1.test.js`, `tests/s6_30_phase2.test.js`. Add `tests/s6_30_phase3_4.test.js` etc.
 - Screenshots: fake `/api` by Playwright route interception (see how `/home/claude/s6-work/s6-30/tools/shoot.py` answers `/api/auth/me`, `/api/channels`,
   `/api/jira/projects`, `/api/github/repos`, `/api/assistant/feed`, `/api/ask`). Dev server: `npx vite --port 5174 --strictPort`.
+
+## Slack and Jira tabs (phases 3-4, K-B)
+
+- Files: `pages/SlackTab.jsx`, `pages/JiraTab.jsx`, `jiraView.js` (pure: counts, view filters, status tone), `redesign-browse.css`
+  (also styles `TabSearch`), texts in `SLACK_TEXTS` / `JIRA_TEXTS` (`redesignTexts.js`), tests `tests/s6_30_phase3_4.test.js`.
+- `App.jsx`: the wide container now also applies to Slack and Jira (`showSlack || showJira` in the `container-wide` condition;
+  GitHub is K-C's), both tabs get `onAskQuestion={handleAskQuestion}`, Jira also `currentUser` (for the "Assigned to me" view).
+- `PageShell` got one optional prop, `asideSignal` (a counter): when it grows the right panel opens on narrow screens. Slack uses it so a
+  new approval card is seen on a phone. Nothing else changed in `PageShell`.
+- `TabSearch` keeps its logic, API, test ids, Enter, plain-text results and click behaviour. Only markup/classes changed: a search box with
+  a magnifier, an icon Clear (`x`) and an icon Search (arrow) button (each keeps its accessible name through an `sr-only` text); results are a
+  scrollable card list (`.tab-search-results`, `.tab-search-result`). Slack puts it at the top of the channel menu (results are compact there),
+  Jira above the table. GitHub still uses it as before: K-C only has to place it.
+- Slack: `SideMenuGroup` for channels (`data-testid="slack-channel-<name>"` kept), initials avatars, "Refresh" (re-reads the messages, no other
+  call), "Load older" bar, composer with the real limit (1000, same as the server `MESSAGE_MAX`) and a counter. The approval card
+  (`ActionCard`, wrapper `data-testid="slack-action"`) lives in the right panel; "Ask this channel" (two suggestions + a short box) calls
+  `onAskQuestion('#<channel> <text>')`, which fills the Chat box and never sends.
+- Jira: project menu (`jira-project-<KEY>`), views `jira-view-all|mine|unassigned` filter only the loaded tasks (counts, stat cards and the footer
+  say "loaded"), stat cards, rows with key, title, status pill (real text; the tone only follows words like Done / In Progress), initials avatar
+  of the assignee. A single project is opened by the tab itself (local state, the address is not changed) when the address names none.
+  "Assigned to me" compares the item's assignee text with the signed-in person's display name or user name (case ignored).
+  A search result for a task hidden by the current view switches the view back to All before opening it.
+- The old phone rule is kept: at max 640 px the drawer shows the `<select>` (`slack-channel-select`, `jira-project-select`) instead of the list
+  (`browse-targets` class + the old rules in `index.css`), so the old style tests pass unchanged.
+- Screenshot script for these screens: `/home/claude/s6-work/s6-30/tools/shoot_b.py <phase> <screens>` (needs vite on 5175).

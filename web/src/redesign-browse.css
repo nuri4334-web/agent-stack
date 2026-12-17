@@ -586,6 +586,10 @@
     grid-column: 1 / -1;
   }
 
+  .jira-row-task .browse-item-key {
+    flex-basis: 100%;
+  }
+
   .browse-main.card {
     padding: 16px;
   }
@@ -612,4 +616,8 @@
 
 .aside-action .action-card-buttons {
   flex-wrap: wrap;
+}
+
+.jira-row-task .browse-item-key {
+  min-width: 64px;
 }
