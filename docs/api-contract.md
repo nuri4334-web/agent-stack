@@ -1007,21 +1007,25 @@ The **GitHub** tab of the web app (top menu, next to Slack and Jira) lists `GET 
   `withheld`: the detector did not clear the file (suspicious, or not checked): no text. `skipped`: the sync never read it (`secret_file`,
   `binary`, `too_large`): no text, `edit_note` says why in one short sentence.
 - `can_edit` is true only when the file is `ok`, GitHub is on, the person's **stored** role on the repository (as of the last sync) is `write`,
-  `maintain` or `admin`, the path is not risky (03 C7: `.github/`, `config/`, dependency, build, env, key and secret files), the file has at most 400 lines
-  (`FIX_FILE_MAX_LINES`), no Windows line ends and a path of at most 200 characters. Otherwise `edit_note` gives one short English reason.
+  `maintain` or `admin`, the path is not risky (03 C7: `.github/`, `config/`, dependency, build, env, key and secret files) and the line breaks are
+  all `\n` or all `\r\n` (mixed ones, or a lone CR, are view-only). There is no line limit (the sync's `REPO_FILE_MAX_BYTES` already bounds a stored file;
+  `too_large` files are `skipped`). Otherwise `edit_note` gives one short English reason.
 
 ### `POST /api/github/repos/{name}/edit` (S6-28)
 - Session required, else `401` (before the body). JSON `{"path": str, "old": str, "new": str}`, all strings; an extra key, a missing key, a wrong type
   or a body that is not JSON → `422 INVALID_REQUEST`. The repository and the path are decided as for the file (`404 NOT_FOUND`).
-- Refused with `422` and the code (the answer never repeats a text): `NOT_EDITABLE` (the file is not `ok`, too long, Windows line ends, GitHub off),
+- Refused with `422` and the code (the answer never repeats a text): `NOT_EDITABLE` (the file is not `ok`, mixed line breaks, GitHub off),
   `NO_WRITE_PERMISSION` (stored role `read` or `triage`), `RISKY_CHANGE` (risky path, or any rule of 03 C7: an added import / URL / network or process
   call, a block over 40 lines, `old` touching a line that is `[REDACTED]` in the stored text), `PATCH_NOT_APPLICABLE` (`old` empty, not exactly once in the stored
-  text, `old` or `new` holding `[REDACTED]` or a placeholder such as `PERSON_1`, `new` longer than 20,000 characters).
+  text, `old` or `new` holding `[REDACTED]` or a placeholder such as `PERSON_1`, `old` or `new` longer than `REPO_FILE_MAX_BYTES` characters).
 - A secret in `new` (the existing secret filter) → `200` with a card that cannot be approved: `id: null`, `can_approve: false`, `warnings: ["SECRET_IN_ACTION"]`,
   no `diff`, `security.alarm: true`; nothing is stored and the secret is not repeated.
 - Otherwise a `github_pr` action is stored (`origin: "command"`, `requested_by` = `approver` = the person; payload as in 03 C6 with `title`
   `Agent Stack: change in <path>` and no `explanation`) and the answer is the `action_proposed` shape of `POST /api/ask`
   (`{"request_id", "status": "action_proposed", "answer", "action": <action object of 02 C3>, "security"}`; card fields `Repository`, `File`, and `diff`).
+  `old` / `new` are sent with `\n`; for a file that uses `\r\n` the server converts both to `\r\n` before every check and before storing the payload (the card's
+  `diff` stays with `\n`), so `old` matches the stored and live text exactly. A title longer than 250 characters (a long path) is shortened to
+  `Agent Stack: change in …<last part of the path>`; the full path stays in the card fields and `diff`.
   The card is approved or cancelled with 02 C5 / C6; the **existing** `github_pr` executor (03 C6) rechecks everything at approval (live write permission, file
   unchanged, `old` once, placeholders, risk) and opens the pull request from `agent-stack/fix-<8 of the action id>`; never to the default branch, never merged.
   The assistant's Slack follow-up stays for `origin: "assistant"` only.

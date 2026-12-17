@@ -24,14 +24,13 @@ from ..actions import api as action_api
 from ..actions import checks as action_checks
 from ..actions import store as action_store
 from ..assistant import risk
-from ..assistant.code_fix import FIX_FILE_MAX_LINES
 from ..audit.log import write_event
 from ..filters.api import mask_secrets
 from ..schemas import ActionField, ActionView, AskResponse, SecuritySummary
 
 PATH_LOOKUP_MAX = 1000  # a longer path is never a stored path
-PATH_EDIT_MAX = 200  # the pull request title holds the path (GitHub allows 256 characters)
-NEW_MAX_CHARS = 20_000
+TITLE_MAX = 250  # GitHub allows 256 characters in a pull request title
+TITLE_PREFIX = "Agent Stack: change in "
 WRITE_PERMISSIONS = frozenset({"write", "maintain", "admin"})
 
 NOT_EDITABLE = "NOT_EDITABLE"
@@ -49,7 +48,6 @@ NOTE_SKIPPED = {
 }
 NOTE_NO_WRITE = "You need write access on this repository to change files."
 NOTE_RISKY = "This file cannot be changed from Agent Stack."
-NOTE_TOO_LONG = "This file is too long to be changed from Agent Stack."
 NOTE_OFF = "Changes are not available right now."
 
 REFUSAL_MESSAGES = {
@@ -94,6 +92,24 @@ def file_status(file: StoredFile) -> str:
     return "ok"
 
 
+def line_ending(text: str) -> str | None:
+    """The line ending of a stored text: "\\n", "\\r\\n" (every line break is CRLF), or None (mixed or a lone CR)."""
+    crlf = text.count("\r\n")
+    if text.count("\r") != crlf:
+        return None
+    if crlf == 0:
+        return "\n"
+    return "\r\n" if text.count("\n") == crlf else None
+
+
+def pr_title(path: str) -> str:
+    """The pull request title; a long path is shortened to its last part (the full path stays on the card)."""
+    title = TITLE_PREFIX + path
+    if len(title) <= TITLE_MAX:
+        return title
+    return TITLE_PREFIX + "\u2026" + path[-(TITLE_MAX - len(TITLE_PREFIX) - 1):]
+
+
 def _lines(text: str) -> list[str]:
     lines = text.split("\n")
     if lines and lines[-1] == "":
@@ -135,10 +151,8 @@ def edit_decision(
         return NO_WRITE_PERMISSION, NOTE_NO_WRITE
     if risk.path_is_risky(file.path):
         return RISKY_CHANGE, NOTE_RISKY
-    if len(file.path) > PATH_EDIT_MAX or "\r" in text:
-        return NOT_EDITABLE, NOTE_RISKY  # a Windows line end or a very long path: the change could not be applied exactly
-    if len(_lines(text)) > FIX_FILE_MAX_LINES:
-        return NOT_EDITABLE, NOTE_TOO_LONG
+    if line_ending(text) is None:
+        return NOT_EDITABLE, NOTE_RISKY  # mixed or lone carriage returns: a block could not be matched exactly
     return None, None
 
 
@@ -192,7 +206,8 @@ def _check(
     if code is not None:
         return code
     stored = file.clean_text or ""
-    if not old or len(new) > NEW_MAX_CHARS or len(old) > NEW_MAX_CHARS:
+    limit = settings.REPO_FILE_MAX_BYTES  # a whole stored file fits
+    if not old or len(new) > limit or len(old) > limit:
         return PATCH_NOT_APPLICABLE
     if risk.has_placeholder(old) or risk.has_placeholder(new):
         return PATCH_NOT_APPLICABLE
@@ -213,6 +228,10 @@ def propose_edit(
     only called when a card with a stored action would be made.
     """
     request_id = uuid.uuid4().hex[:12]
+    shown_old, shown_new = old.replace("\r\n", "\n"), new.replace("\r\n", "\n")
+    if line_ending(file.clean_text or "") == "\r\n":
+        # The stored (and live) text uses CRLF: old and new get the same line ends so that old matches exactly.
+        old, new = shown_old.replace("\n", "\r\n"), shown_new.replace("\n", "\r\n")
     code = _check(connection, person, repo_id, file, old, new)
     if code is not None:
         _audit(connection, request_id, person.id, "stopped", code)
@@ -243,9 +262,9 @@ def propose_edit(
         return wait
     payload = {
         "repo_id": repo_id, "repo_name": repo_name, "base_branch": base_branch, "path": file.path,
-        "blob_sha": file.blob_sha, "old": old, "new": new, "title": f"Agent Stack: change in {file.path}",
+        "blob_sha": file.blob_sha, "old": old, "new": new, "title": pr_title(file.path),
         "fields": [{"label": f.label, "value": f.value} for f in _fields(full_name, file.path)],
-        "diff": {"path": file.path, "old": old, "new": new},
+        "diff": {"path": file.path, "old": shown_old, "new": shown_new},
     }
     row = action_store.create_action(
         connection, "github_pr", "command", person.id, payload, settings.ACTION_TTL_MINUTES,

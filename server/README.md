@@ -460,7 +460,7 @@ AI call, no GitHub call, no audit row. The admin map (`/api/admin/repos/{repo_id
 
 S6-28 adds the file and the change. `GET /api/github/repos/{name}/file?path=` gives the stored, masked text of one file (looked up only
 among the stored `github_files` rows of the repository; a suspicious file is `withheld`, an unread one `skipped`, both without text) and
-`can_edit` (the person's stored write role, a non-risky path, at most 400 lines). `POST /api/github/repos/{name}/edit` with `{path, old, new}`
+`can_edit` (the person's stored write role, a non-risky path, consistent line breaks; no line limit, and CRLF files keep their line ends). `POST /api/github/repos/{name}/edit` with `{path, old, new}`
 turns one block of a file into a `github_pr` approval card (origin `command`); `old` must occur exactly once in the stored text and no
 placeholder, secret or risky change is accepted (`browse/github_file.py`, the rules of `assistant/risk.py`). The pull request is opened only
 after approval by the existing `github_pr` executor, which checks the live write permission and that the file is unchanged. At most 20

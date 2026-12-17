@@ -311,14 +311,20 @@ def test_k3_risky_paths_and_masked_files_have_their_own_rules(client_as, path):
         assert body["can_edit"] is False and body["edit_note"] == "This file cannot be changed from Agent Stack."
 
 
-def test_k3_a_file_over_the_assistant_line_limit_cannot_be_edited(client_as):
+def test_k3_a_long_file_can_be_edited(client_as):
     assert get_file(client_as("ali"), path="src/long400.py").json()["can_edit"] is True
     long = get_file(client_as("ali"), path="src/long401.py").json()
-    assert long["can_edit"] is False and long["edit_note"] and long["status"] == "ok" and len(long["lines"]) == 401
+    assert long["can_edit"] is True and long["edit_note"] is None and long["status"] == "ok" and len(long["lines"]) == 401
 
 
-def test_k3_windows_line_ends_cannot_be_edited_and_github_off_closes_the_file(client_as, monkeypatch):
-    assert get_file(client_as("ali"), path="src/crlf.py").json()["can_edit"] is False
+def test_k3_windows_line_ends_can_be_edited_mixed_ones_cannot_and_github_off_closes_the_file(client_as, monkeypatch):
+    assert get_file(client_as("ali"), path="src/crlf.py").json()["can_edit"] is True
+    put_file(PAYMENTS, "src/mixed.py", "a = 1\r\nb = 2\nc = 3\n")
+    put_file(PAYMENTS, "src/lonecr.py", "a = 1\rb = 2\r")
+    for path in ("src/mixed.py", "src/lonecr.py"):
+        assert get_file(client_as("ali"), path=path).json()["can_edit"] is False
+        refused = edit(client_as("ali"), path=path, old="a = 1", new="a = 2")
+        assert refused.status_code == 422 and refused.json()["error"]["code"] == "NOT_EDITABLE"
     monkeypatch.setattr(settings, "GITHUB_TOKEN", "")  # the access rule of the tab: no GitHub, no repository
     assert get_file(client_as("ali")).status_code == 404 and edit(client_as("ali")).status_code == 404
 
@@ -375,8 +381,6 @@ def test_k4_a_read_role_cannot_propose(client_as):
     ({"path": "src/redacted.py", "old": "api_key = [REDACTED]\nname = 'shop'", "new": "name = 'shop'"}, "PATCH_NOT_APPLICABLE"),
     ({"path": "src/redacted.py", "old": "name = 'shop'", "new": "name = 'shop'\nx = [REDACTED]"}, "PATCH_NOT_APPLICABLE"),
     ({"path": "src/redacted.py", "old": "api_key =", "new": "api_key = 1"}, "RISKY_CHANGE"),
-    ({"path": "src/long401.py", "old": "line 3", "new": "line 3 changed"}, "NOT_EDITABLE"),
-    ({"path": "src/crlf.py", "old": "a = 1", "new": "a = 2"}, "NOT_EDITABLE"),
     ({"path": "src/trap.py", "old": "synthetic", "new": "x"}, "NOT_EDITABLE"),
     ({"path": "assets/logo.png", "old": "x", "new": "y"}, "NOT_EDITABLE"),
     ({"path": "src/names.py", "old": "owner = 'PERSON_1'", "new": "owner = 'x'"}, "PATCH_NOT_APPLICABLE"),
@@ -384,7 +388,7 @@ def test_k4_a_read_role_cannot_propose(client_as):
     ({"old": "no such line", "new": "x"}, "PATCH_NOT_APPLICABLE"),
     ({"path": "src/twice.py", "old": "x = 1", "new": "x = 2"}, "PATCH_NOT_APPLICABLE"),
     ({"old": "", "new": "x"}, "PATCH_NOT_APPLICABLE"),
-    ({"new": "x" * 20_001}, "PATCH_NOT_APPLICABLE"),
+    ({"new": "x" * (settings.REPO_FILE_MAX_BYTES + 1)}, "PATCH_NOT_APPLICABLE"),
     ({"old": "\n".join(f"line {i}" for i in range(41)), "path": "src/long400.py", "new": "x"}, "RISKY_CHANGE"),
 ])
 def test_k4_refused_changes(client_as, kwargs, code):
@@ -394,6 +398,48 @@ def test_k4_refused_changes(client_as, kwargs, code):
     assert action_rows() == []
     for part in ("x" * 20_001, "no such line"):
         assert part not in response.text  # a refusal never repeats the text
+
+
+def test_k4_a_change_in_a_long_file_and_a_big_new_text_are_allowed(client_as):
+    client = client_as("ali")
+    assert edit(client, path="src/long401.py", old="line 400", new="line 400 changed").status_code == 200
+    assert edit(client, new="y" * 30_000).status_code == 200  # a whole file fits (the sync limit is the bound)
+
+
+def test_k4_a_crlf_file_gets_crlf_in_old_and_new_but_the_card_shows_plain_lines(client_as):
+    response = edit(client_as("ali"), path="src/crlf.py", old="a = 1\nb = 2", new="a = 1\nb = 3")
+    assert response.status_code == 200, response.text
+    card = response.json()["action"]
+    assert card["diff"] == {"path": "src/crlf.py", "old": "a = 1\nb = 2", "new": "a = 1\nb = 3"}
+    data = json.loads(action_rows()[0][6])
+    assert data["old"] == "a = 1\r\nb = 2" and data["new"] == "a = 1\r\nb = 3"
+    # a client that already sends CRLF does not get CRLFCRLF
+    assert edit(client_as("ali"), path="src/crlf.py", old="a = 1\r\nb = 2", new="x").status_code == 200
+    assert json.loads(action_rows()[1][6])["old"] == "a = 1\r\nb = 2"
+
+
+def test_k4_a_crlf_file_still_follows_every_rule(client_as):
+    client = client_as("ali")
+    for kwargs, code in (
+        ({"old": "a = 1", "new": "import os"}, "RISKY_CHANGE"),
+        ({"old": "a = 9", "new": "x"}, "PATCH_NOT_APPLICABLE"),
+        ({"old": "a = 1", "new": "PERSON_1"}, "PATCH_NOT_APPLICABLE"),
+    ):
+        response = edit(client, path="src/crlf.py", **kwargs)
+        assert response.status_code == 422 and response.json()["error"]["code"] == code
+
+
+def test_k4_a_long_path_gets_a_short_pull_request_title_and_keeps_the_full_path_on_the_card(client_as):
+    path = "/".join(["deep"] * 70) + "/file_with_a_name.py"
+    assert len(path) > 300
+    put_file(PAYMENTS, path, "value = 1\n")
+    response = edit(client_as("ali"), path=path, old="value = 1", new="value = 2")
+    assert response.status_code == 200, response.text
+    card = response.json()["action"]
+    assert card["fields"][1] == {"label": "File", "value": path} and card["diff"]["path"] == path
+    title = json.loads(action_rows()[0][6])["title"]
+    assert len(title) <= 250 and title.startswith("Agent Stack: change in \u2026") and title.endswith("file_with_a_name.py")
+    assert json.loads(action_rows()[0][6])["path"] == path
 
 
 def test_k4_a_block_that_is_exactly_forty_lines_is_allowed(client_as):
@@ -542,6 +588,31 @@ def test_k5_a_cancelled_card_writes_nothing(client_as, fake):
     card = edit(client).json()["action"]
     assert client.post(f"/api/actions/{card['id']}/cancel", json={"reason": "cancel"}).status_code == 204
     assert fake.writes == [] and fake.requests == []
+
+
+def test_k5_a_crlf_file_keeps_its_line_ends_and_only_the_block_changes(client_as, fake, monkeypatch):
+    path = "src/refunds/win.py"
+    content = "a = 1\r\nb = 2\r\nc = 3\r\n"
+    monkeypatch.setitem(fake_github.FILES, "payments", {**fake_github.FILES["payments"], path: content})
+    put_file(PAYMENTS, path, content, blob=fake_github.blob_sha("payments", path))
+    client = client_as("ali")
+    card = edit(client, path=path, old="b = 2", new="b = 20\nb2 = 21").json()["action"]
+    approved = client.post(f"/api/actions/{card['id']}/approve")
+    assert approved.status_code == 200, approved.text
+    branch = f"agent-stack/fix-{card['id'][:8]}"
+    assert fake.branch_files == {("payments", branch): {path: b"a = 1\r\nb = 20\r\nb2 = 21\r\nc = 3\r\n"}}
+    assert fake_github.FILES["payments"][path] == content
+
+
+def test_k5_a_long_path_pull_request_title_fits_github(client_as, fake, monkeypatch):
+    path = "/".join(["deep"] * 70) + "/file_with_a_name.py"
+    monkeypatch.setitem(fake_github.FILES, "payments", {**fake_github.FILES["payments"], path: "value = 1\n"})
+    put_file(PAYMENTS, path, "value = 1\n", blob=fake_github.blob_sha("payments", path))
+    client = client_as("ali")
+    card = edit(client, path=path, old="value = 1", new="value = 2").json()["action"]
+    assert client.post(f"/api/actions/{card['id']}/approve").status_code == 200
+    (pull,) = fake.pulls
+    assert len(pull["title"]) <= 250
 
 
 # --- K6: no AI, no GitHub, nothing in the audit log -------------------------------------------------------------------
