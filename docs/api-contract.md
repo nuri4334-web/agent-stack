@@ -42,6 +42,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Detector hardening (9n): more invisible characters removed, tag characters outside a flag emoji always suspicious, encoded parts (base64, hex, URL encoding) decoded once and checked, a rule hit counts only with `score >= RULE_MIN_SCORE`, a threshold per source; `possible_misses` in `GET /api/admin/summary`; schema 14 (`audit_events.output_cleaned`) | **S6-18** |
 | Slack and Jira tabs (9o): `GET /api/slack/channels/{name}/messages`, `GET /api/jira/projects/{key}/items`, `POST /api/browse/refresh`; read only, same `404` for everything the person may not see; no schema change | **S6-09** |
 | GitHub tab (9q): `GET /api/github/repos/{name}/map`; read only, the same access decision and the same `404` body as `/folders`; no schema change | **S6-27** |
+| GitHub tab file view and change proposal (9q): `GET /api/github/repos/{name}/file?path=` (the stored, masked text), `POST /api/github/repos/{name}/edit` (a `github_pr` approval card, origin `command`; the existing executor opens the pull request after approval); errors `PATCH_NOT_APPLICABLE`, `RISKY_CHANGE`, `NO_WRITE_PERMISSION`, `NOT_EDITABLE` (`422`), `429`; no schema change | **S6-28** |
 | Repository access and Connect GitHub (9m C1, C3, C4): `repo:<name>` targets and the access rule, `GET /api/github/repos`, `/folders`, `GET /api/github/connect`, `/callback`, `github_linked`, `GET /api/admin/repos`, `/add`, `/remove`, the GitHub sync step, the new `no_access` / `needs_target` sentences, reason codes `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, errors `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`; schema 13 | **S6-02** |
 | Repository files and the repo map (9m C2 start, C4 map): files read in the GitHub sync (`secret_file`, `binary`, `too_large` never read), an AI-written map (a line per file, folder and the repository), automatic updates with a daily limit, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, error `MAP_LINE_REFUSED`, audit step `repo_map`; no schema change | **S6-03** |
 | Repository question (9m C2): `repo:` questions are answered from file excerpts (selection by question words, limits `REPO_QUESTION_MAX_FILES` / `_LINES`, the folder map lines as context), `sources[]` items with `source: "github"`, `path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`, schema 15 (`github` in `suspicious_messages.source` and `detector_scores.source`), `message_count` counts files too | **S6-04** |
@@ -978,10 +979,10 @@ Session required (`401`). Read only: no AI, no audit row. The issue must pass th
 `200 {"transitions": [{"name": "In Progress"}, ...]}` read live from Jira (Jira's order, names only, no ids, no duplicates).
 Jira failed or is not configured → `502 TARGET_ERROR` (`"Could not reach Jira."`).
 
-## 9q. GitHub tab: the repository map (v7, S6-27)
+## 9q. GitHub tab: the repository map, a file and a change proposal (v7, S6-27, S6-28)
 
-**In effect from:** S6-27. Read only: no AI call, no GitHub call, no `audit_events` row (not even on `401`), like the endpoints of 9o.
-No schema change.
+**In effect from:** S6-27 (the map), S6-28 (the file and the change). The map and the file are read only: no AI call, no GitHub call, no `audit_events` row (not even on `401`), like the endpoints of 9o.
+The change proposal calls no AI and no GitHub either (it only stores an action). No schema change.
 
 ### `GET /api/github/repos/{name}/map`
 - Session required, else `401`. The repository is decided by the **same** function as `GET /api/github/repos/{name}/folders` and as a
@@ -996,6 +997,36 @@ No schema change.
   has those.)
 
 The **GitHub** tab of the web app (top menu, next to Slack and Jira) lists `GET /api/github/repos` and shows this map as plain text.
+
+### `GET /api/github/repos/{name}/file?path=<path>` (S6-28)
+- Session required, else `401`. The repository is decided exactly as for the map. `path` is only a **key** of the stored `github_files` rows of that
+  repository (an exact match; it is never turned into a request or an address). An unknown repository, an unknown path, a path of another
+  repository, a missing or repeated `path`, a path that is empty, has a NUL or is longer than 1000 characters: the same `404 NOT_FOUND`.
+- `200 {"repo": "<name>", "path": "<path>", "status": "ok" | "withheld" | "skipped", "lines": [str], "can_edit": bool, "edit_note": str | null}`.
+  `lines` (only with `status: "ok"`) is the stored, masked `clean_text` split into lines (a trailing empty line dropped); never a raw text.
+  `withheld`: the detector did not clear the file (suspicious, or not checked): no text. `skipped`: the sync never read it (`secret_file`,
+  `binary`, `too_large`): no text, `edit_note` says why in one short sentence.
+- `can_edit` is true only when the file is `ok`, GitHub is on, the person's **stored** role on the repository (as of the last sync) is `write`,
+  `maintain` or `admin`, the path is not risky (03 C7: `.github/`, `config/`, dependency, build, env, key and secret files), the file has at most 400 lines
+  (`FIX_FILE_MAX_LINES`), no Windows line ends and a path of at most 200 characters. Otherwise `edit_note` gives one short English reason.
+
+### `POST /api/github/repos/{name}/edit` (S6-28)
+- Session required, else `401` (before the body). JSON `{"path": str, "old": str, "new": str}`, all strings; an extra key, a missing key, a wrong type
+  or a body that is not JSON → `422 INVALID_REQUEST`. The repository and the path are decided as for the file (`404 NOT_FOUND`).
+- Refused with `422` and the code (the answer never repeats a text): `NOT_EDITABLE` (the file is not `ok`, too long, Windows line ends, GitHub off),
+  `NO_WRITE_PERMISSION` (stored role `read` or `triage`), `RISKY_CHANGE` (risky path, or any rule of 03 C7: an added import / URL / network or process
+  call, a block over 40 lines, `old` touching a line that is `[REDACTED]` in the stored text), `PATCH_NOT_APPLICABLE` (`old` empty, not exactly once in the stored
+  text, `old` or `new` holding `[REDACTED]` or a placeholder such as `PERSON_1`, `new` longer than 20,000 characters).
+- A secret in `new` (the existing secret filter) → `200` with a card that cannot be approved: `id: null`, `can_approve: false`, `warnings: ["SECRET_IN_ACTION"]`,
+  no `diff`, `security.alarm: true`; nothing is stored and the secret is not repeated.
+- Otherwise a `github_pr` action is stored (`origin: "command"`, `requested_by` = `approver` = the person; payload as in 03 C6 with `title`
+  `Agent Stack: change in <path>` and no `explanation`) and the answer is the `action_proposed` shape of `POST /api/ask`
+  (`{"request_id", "status": "action_proposed", "answer", "action": <action object of 02 C3>, "security"}`; card fields `Repository`, `File`, and `diff`).
+  The card is approved or cancelled with 02 C5 / C6; the **existing** `github_pr` executor (03 C6) rechecks everything at approval (live write permission, file
+  unchanged, `old` once, placeholders, risk) and opens the pull request from `agent-stack/fix-<8 of the action id>`; never to the default branch, never merged.
+  The assistant's Slack follow-up stays for `origin: "assistant"` only.
+- At most 20 proposals per person per hour (in memory): the next one is `429 TOO_MANY_REQUESTS` with `Retry-After` (refused proposals do not count).
+- Audit: one `action` row per proposal (`ok`, or `stopped` with the reason code); never a text, a path or code.
 
 ## 10. Errors — every error has the same format
 

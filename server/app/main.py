@@ -1200,3 +1200,73 @@ def github_repo_map(name: str, person: SignedInPerson = Depends(current_person))
         if repo_id is None:
             return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
         return browse_read.github_repo_map(connection, repo_id, name.lower())
+
+
+# --- S6-28 GitHub tab: a file's text and a change proposal (the pull request goes through the approval card) ---
+from .browse import github_file as browse_github_file  # noqa: E402  (imported here so each card keeps to its own block)
+from .browse.edit_limit import EditLimiter  # noqa: E402
+from .browse.models import GithubEditRequest  # noqa: E402
+
+github_edit_limiter = EditLimiter()
+
+
+async def read_github_edit_body(request: Request) -> GithubEditRequest:
+    return await _read_json_body(request, GithubEditRequest)
+
+
+def _github_file_path(request: Request) -> str | None:
+    """The one `?path=` value, or None (missing, repeated or not a possible path: answered like an unknown file)."""
+    values = request.query_params.getlist("path")
+    if len(values) != 1 or not browse_github_file.is_lookup_path(values[0]):
+        return None
+    return values[0]
+
+
+@app.get(
+    "/api/github/repos/{name:path}/file",
+    responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+)
+def github_repo_file(
+    request: Request, name: str, person: SignedInPerson = Depends(current_person),
+):
+    """The stored, masked text of one file of a repository the person may ask about (the same decision and 404 body
+    as the map). The path is only looked up among the stored files. No AI call, no GitHub call, no audit row."""
+    path = _github_file_path(request)
+    with _database() as connection:
+        repo_id = browse_access.github_repo_id(connection, person, name)
+        stored = None if repo_id is None or path is None else browse_github_file.stored_file(connection, repo_id, path)
+        if repo_id is None or stored is None:
+            return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
+        return browse_github_file.file_view(connection, person, repo_id, name.lower(), stored)
+
+
+@app.post(
+    "/api/github/repos/{name:path}/edit",
+    responses={
+        401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 422: {"model": ErrorResponse},
+        429: {"model": ErrorResponse}, 500: {"model": ErrorResponse},
+    },
+)
+def github_repo_edit(
+    name: str,
+    person: SignedInPerson = Depends(current_person),  # first: the session before the body
+    body: GithubEditRequest = Depends(read_github_edit_body),
+):
+    """A change of one block of a file becomes a `github_pr` approval card (origin "command"). Nothing is written to
+    GitHub here; the existing executor opens the pull request after the person's approval. No AI call."""
+    with _database() as connection:
+        repo_id = browse_access.github_repo_id(connection, person, name)
+        stored = None if repo_id is None else browse_github_file.stored_file(connection, repo_id, body.path)
+        if repo_id is None or stored is None:
+            return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
+        result = browse_github_file.propose_edit(
+            connection, person, repo_id, stored, body.old, body.new,
+            lambda: github_edit_limiter.take((settings.DATABASE_PATH, person.id)),
+        )
+    if isinstance(result, browse_github_file.Refusal):
+        return error_response(422, result.code, result.message)
+    if isinstance(result, int):
+        limited = error_response(429, "TOO_MANY_REQUESTS", "Too many requests. Try again later.")
+        limited.headers["Retry-After"] = str(result)
+        return limited
+    return result

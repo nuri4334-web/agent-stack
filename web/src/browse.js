@@ -126,3 +126,108 @@ export function mapRows(lines) {
     });
   return { overview: overview ? overview.line : null, rows };
 }
+
+/** Texts of the GitHub file view and the change proposal (S6-28). */
+export const GITHUB_FILE_TEXTS = {
+  back: 'Back to map',
+  edit: 'Edit',
+  propose: 'Propose change',
+  cancelEdit: 'Cancel',
+  editorLabel: 'File text',
+  withheld: '(withheld by the security check)',
+  noChange: 'There is no change to propose.',
+  emptyFile: 'This file is empty and cannot be changed here.',
+  ambiguous: 'This change cannot be placed in the file clearly. Change a different part or a bigger part.',
+  tooBig: 'Change fewer lines at a time (at most 40 lines).',
+  redactedLines: 'Lines with hidden secrets cannot be changed here.',
+  working: 'Preparing…',
+  tooMany: 'Too many proposals. Try again later.',
+  refused: {
+    NOT_EDITABLE: 'This file cannot be changed from Agent Stack.',
+    NO_WRITE_PERMISSION: 'You need write access on this repository to change files.',
+    RISKY_CHANGE: 'This file or change cannot be changed from Agent Stack.',
+    PATCH_NOT_APPLICABLE: 'This change cannot be applied to the file.',
+  },
+};
+
+/** A change block is at most this many lines on either side (the server's risk rule; checked here to save a trip). */
+export const MAX_BLOCK_LINES = 40;
+
+/** The text that tells why the server refused a change proposal (by its code); plain, fixed sentences. */
+export function editRefusalText(code) {
+  const known = GITHUB_FILE_TEXTS.refused;
+  return typeof code === 'string' && Object.prototype.hasOwnProperty.call(known, code)
+    ? known[code]
+    : GITHUB_FILE_TEXTS.refused.NOT_EDITABLE;
+}
+
+/** The lines of a file view with their (1-based) numbers, so each row has a stable key. */
+export function numberedLines(lines) {
+  return (Array.isArray(lines) ? lines : []).map((text, index) => ({ no: index + 1, text: String(text) }));
+}
+
+/** How often `part` occurs in `text`, overlapping places included (the same count as the server's). */
+export function countOccurrences(text, part) {
+  if (!part) return 0;
+  let count = 0;
+  let start = text.indexOf(part);
+  while (start >= 0) {
+    count += 1;
+    start = text.indexOf(part, start + 1);
+  }
+  return count;
+}
+
+/**
+ * The block a change touches, as the two texts the server needs: `old` (a block of whole lines that occurs exactly
+ * once in the file) and `new` (what it becomes). Found from the first and the last line that differ; the block is
+ * widened by the lines above and below until `old` is unique, is not empty, and (for a deletion) leaves a line behind.
+ * Returns `{ old, new, firstLine, lastLine, lines }` (1-based lines of the old block), or `{ error }` with one of
+ * 'same' (no change), 'empty' (nothing to anchor on), 'ambiguous' (no unique place), 'big' (over MAX_BLOCK_LINES).
+ */
+export function changedBlock(oldLines, newLines) {
+  const before = Array.isArray(oldLines) ? oldLines : [];
+  const after = Array.isArray(newLines) ? newLines : [];
+  const n = before.length;
+  const m = after.length;
+  let prefix = 0;
+  while (prefix < n && prefix < m && before[prefix] === after[prefix]) prefix += 1;
+  if (prefix === n && prefix === m) return { error: 'same' };
+  if (n === 0) return { error: 'empty' };
+  let suffix = 0;
+  while (suffix < n - prefix && suffix < m - prefix && before[n - 1 - suffix] === after[m - 1 - suffix]) suffix += 1;
+
+  const text = before.join('\n');
+  let first = prefix;
+  let end = n - suffix; // the old block is before[first, end)
+  let up = true;
+  for (;;) {
+    const newFirst = first;
+    const newEnd = m - (n - end);
+    const oldBlock = before.slice(first, end);
+    const newBlock = after.slice(newFirst, newEnd);
+    if (
+      oldBlock.length > 0 &&
+      newBlock.length > 0 &&
+      countOccurrences(text, oldBlock.join('\n')) === 1
+    ) {
+      if (Math.max(oldBlock.length, newBlock.length) > MAX_BLOCK_LINES) return { error: 'big' };
+      return {
+        old: oldBlock.join('\n'),
+        new: newBlock.join('\n'),
+        firstLine: first + 1,
+        lastLine: end,
+        lines: oldBlock,
+      };
+    }
+    if (first === 0 && end === n) return { error: 'ambiguous' };
+    if ((up && first > 0) || end === n) first -= 1;
+    else end += 1;
+    up = !up;
+  }
+}
+
+/** True when a line of the block (the lines the change would replace) holds the secret mark. */
+export function blockTouchesRedacted(block) {
+  return Array.isArray(block?.lines) && block.lines.some((line) => line.includes('[REDACTED]'));
+}

@@ -5970,3 +5970,91 @@ textarea.browse-input {
     padding-left: 8px;
   }
 }
+
+/* --- S6-28: GitHub tab file view and change proposal (theme variables only) --- */
+.browse-map-open {
+  background: transparent;
+  border: 0;
+  text-align: left;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  font-size: inherit;
+}
+
+.github-file {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.github-file-back {
+  align-self: flex-start;
+  margin-left: 0;
+}
+
+.github-file-title {
+  overflow-wrap: anywhere;
+  margin-bottom: 0;
+  font-size: 16px;
+}
+
+.github-file-bar {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.github-file-code {
+  margin: 0;
+  padding: 12px;
+  overflow-x: auto;
+  white-space: pre;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text);
+  background-color: var(--mist);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-lg);
+}
+
+.github-file-line {
+  display: inline;
+}
+
+.github-file-no {
+  display: inline-block;
+  min-width: 4ch;
+  margin-right: 12px;
+  text-align: right;
+  color: var(--muted);
+  user-select: none;
+}
+
+.github-file-editor {
+  display: block;
+  width: 100%;
+  min-height: 320px;
+  white-space: pre;
+  overflow: auto;
+  font-size: 13px;
+  line-height: 1.5;
+  resize: vertical;
+}
+
+@media (max-width: 640px) {
+  .github-file-code {
+    padding: 8px;
+    font-size: 12px;
+  }
+
+  .github-file-editor {
+    min-height: 240px;
+    font-size: 12px;
+  }
+
+  .github-file-editor-wrap .browse-compose > * {
+    flex: 1 1 auto;
+  }
+}

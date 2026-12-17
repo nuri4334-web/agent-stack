@@ -458,6 +458,14 @@ is one of them, so a person removed on GitHub loses the repository at the next s
 `/api/github/repos/{name}/folders` (`browse/access.py`, `github_repo_id`); every refusal is the same `404`. It reads stored rows only: no
 AI call, no GitHub call, no audit row. The admin map (`/api/admin/repos/{repo_id}/map`) is unchanged.
 
+S6-28 adds the file and the change. `GET /api/github/repos/{name}/file?path=` gives the stored, masked text of one file (looked up only
+among the stored `github_files` rows of the repository; a suspicious file is `withheld`, an unread one `skipped`, both without text) and
+`can_edit` (the person's stored write role, a non-risky path, at most 400 lines). `POST /api/github/repos/{name}/edit` with `{path, old, new}`
+turns one block of a file into a `github_pr` approval card (origin `command`); `old` must occur exactly once in the stored text and no
+placeholder, secret or risky change is accepted (`browse/github_file.py`, the rules of `assistant/risk.py`). The pull request is opened only
+after approval by the existing `github_pr` executor, which checks the live write permission and that the file is unchanged. At most 20
+proposals per person per hour. Neither endpoint calls the AI or GitHub; a proposal writes one `action` audit row (a code, never a text).
+
 ### Code fix suggestions (S6-06)
 
 After every sync (the automatic loop, "Sync now") an `assistant` step runs after the GitHub step. It needs `GITHUB_TOKEN`
