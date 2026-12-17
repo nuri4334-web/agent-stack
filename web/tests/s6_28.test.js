@@ -516,6 +516,20 @@ describe('S6-28 phone view and source scan', () => {
     assert.ok(!/#[0-9a-fA-F]{3,8}\b|rgba?\(/.test(block), 'theme variables only');
   });
 
+  it('the editor box rules beat textarea.browse-input and keep the box tall (desktop and phone)', () => {
+    const css = source('index.css');
+    const block = css.slice(css.indexOf('S6-28: GitHub tab file view'));
+    const rules = [...block.matchAll(/([^{}]+)\{([^}]*)\}/g)].map((m) => ({ selector: m[1].trim(), body: m[2] }));
+    const editors = rules.filter((r) => /(^|\s)(textarea\.browse-input\.github-file-editor|\.github-file-editor)\s*$/.test(r.selector) && r.body.includes('min-height'));
+    assert.equal(editors.length, 2, 'a desktop rule and a phone rule');
+    for (const rule of editors) assert.ok(rule.selector.endsWith('textarea.browse-input.github-file-editor'), rule.selector);
+    assert.ok(editors[0].body.includes('min-height: max(320px, 60vh)'));
+    assert.ok(editors[1].body.includes('min-height: max(240px, 50vh)'));
+    assert.ok(editors[0].body.includes('resize: vertical') && editors[0].body.includes('white-space: pre'));
+    const base = css.match(/textarea\.browse-input\s*\{[^}]*min-height:\s*72px/);
+    assert.ok(base, 'the base rule this guards against still exists');
+  });
+
   it('the two files have no dangerouslySetInnerHTML, innerHTML, images, anchors or hard-coded colors', () => {
     for (const file of ['pages/GitHubTab.jsx', 'components/GitHubFile.jsx']) {
       const code = stripComments(source(file));

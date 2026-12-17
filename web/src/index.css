@@ -6032,10 +6032,11 @@ textarea.browse-input {
   user-select: none;
 }
 
-.github-file-editor {
+/* textarea.browse-input sets min-height 72px; this selector is more specific so the editor is tall */
+textarea.browse-input.github-file-editor {
   display: block;
   width: 100%;
-  min-height: 320px;
+  min-height: max(320px, 60vh);
   white-space: pre;
   overflow: auto;
   font-size: 13px;
@@ -6049,12 +6050,28 @@ textarea.browse-input {
     font-size: 12px;
   }
 
-  .github-file-editor {
-    min-height: 240px;
+  textarea.browse-input.github-file-editor {
+    min-height: max(240px, 50vh);
     font-size: 12px;
   }
 
   .github-file-editor-wrap .browse-compose > * {
     flex: 1 1 auto;
   }
+}
+
+/* --- S6-K38: collapsible folders in the GitHub map (theme variables only) --- */
+.browse-map-tools {
+  display: flex;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+.browse-map-tools .link-button {
+  margin-left: 0;
+  font-size: 13px;
+}
+
+.browse-map-folder {
+  font-weight: 700;
 }

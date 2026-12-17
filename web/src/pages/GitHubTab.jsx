@@ -3,15 +3,36 @@ import { getGithubRepoMap, getGithubRepos } from '../api';
 import BrowseText from '../components/BrowseText';
 import Card from '../components/Card';
 import GitHubFile from '../components/GitHubFile';
-import { BROWSE_TEXTS, GITHUB_TEXTS, mapRows, mapStatusText, repoAskHint } from '../browse';
+import {
+  BROWSE_TEXTS,
+  GITHUB_TEXTS,
+  defaultExpanded,
+  folderPaths,
+  mapRows,
+  mapStatusText,
+  repoAskHint,
+  visibleMapRows,
+} from '../browse';
 import { formatLocalTime } from '../format';
 
 /**
  * The lines of a repository map: the repo line first, then folders and files in path order (plain text only).
- * With `onOpenFile`, the name of a file (not a folder) opens the file view (S6-28).
+ * A folder row is a toggle (`aria-expanded`) that hides or shows everything below it. `expanded` is the set of open
+ * folder paths (null = the default: all open for a small map, all closed for a big one); `onExpandedChange` gets the
+ * new set. With `onOpenFile`, the name of a file (not a folder) opens the file view (S6-28).
  */
-export function GitHubMapList({ lines = [], onOpenFile }) {
+export function GitHubMapList({ lines = [], onOpenFile, expanded = null, onExpandedChange }) {
   const { overview, rows } = mapRows(lines);
+  const open = expanded instanceof Set ? expanded : defaultExpanded(rows);
+  const shown = visibleMapRows(rows, open);
+  const folders = folderPaths(rows);
+  const change = (next) => onExpandedChange?.(new Set(next));
+  const toggle = (path) => {
+    const next = new Set(open);
+    if (next.has(path)) next.delete(path);
+    else next.add(path);
+    change(next);
+  };
   return (
     <div data-testid="github-map">
       {overview !== null && (
@@ -19,10 +40,32 @@ export function GitHubMapList({ lines = [], onOpenFile }) {
           <BrowseText text={overview} />
         </p>
       )}
+      {folders.length > 0 && (
+        <div className="browse-map-tools">
+          <button type="button" className="link-button" data-testid="github-expand-all" onClick={() => change(folders)}>
+            {GITHUB_TEXTS.expandAll}
+          </button>
+          <button type="button" className="link-button" data-testid="github-collapse-all" onClick={() => change([])}>
+            {GITHUB_TEXTS.collapseAll}
+          </button>
+        </div>
+      )}
       <ul className="browse-list browse-map">
-        {rows.map((row) => (
+        {shown.map((row) => (
           <li key={row.path} className="browse-message browse-map-row" data-testid={`github-map-row-${row.path}`}>
-            {onOpenFile && !row.isFolder ? (
+            {row.isFolder ? (
+              <button
+                type="button"
+                className="browse-author browse-map-path browse-map-open browse-map-folder"
+                title={row.path}
+                style={{ paddingLeft: `${row.depth * 16}px` }}
+                aria-expanded={open.has(row.path)}
+                data-testid={`github-toggle-${row.path}`}
+                onClick={() => toggle(row.path)}
+              >
+                {open.has(row.path) ? '\u25BE' : '\u25B8'} {row.name}
+              </button>
+            ) : onOpenFile ? (
               <button
                 type="button"
                 className="browse-author browse-map-path browse-map-open"
@@ -59,6 +102,7 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
   const [listTick, setListTick] = useState(0);
   const [pageTick, setPageTick] = useState(0);
   const [openFile, setOpenFile] = useState(null);
+  const [expanded, setExpanded] = useState(null); // null = the default; kept while a file is open (no browser storage)
 
   const lostSession = useCallback(
     (err) => {
@@ -206,7 +250,7 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
                   </p>
                 )}
                 {map.lines.length > 0 ? (
-                  <GitHubMapList lines={map.lines} onOpenFile={setOpenFile} />
+                  <GitHubMapList lines={map.lines} onOpenFile={setOpenFile} expanded={expanded} onExpandedChange={setExpanded} />
                 ) : (
                   !notReady && (
                     <p className="browse-note" data-testid="github-map-empty">
