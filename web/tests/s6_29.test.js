@@ -88,10 +88,7 @@ async function type(harness, id, value) {
 /** Types into the search box of a tab and presses Search (the form submit, which Enter does too). */
 async function search(harness, tab, value) {
   await type(harness, `${tab}-search-input`, value);
-  const form = harness.findAll((n) => n.props?.role === 'search')[0];
-  assert.ok(form, 'no search form');
-  await form.props.onSubmit({ preventDefault() {} });
-  await settle(harness);
+  await click(harness, `${tab}-search-submit`);
 }
 
 const noop = () => {};
@@ -191,6 +188,18 @@ describe('S6-29 Slack tab', () => {
     assert.ok(!requests.some((r) => r.pathname === '/api/slack/search'));
   });
 
+  it('Enter in the box searches too', async () => {
+    const { harness, requests } = await mount();
+    await type(harness, 'slack-search-input', 'zebra');
+    let prevented = false;
+    byId(harness, 'slack-search-input')[0].props.onKeyDown({ key: 'a', preventDefault() { prevented = true; } });
+    assert.equal(requests.some((r) => r.pathname === '/api/slack/search'), false);
+    byId(harness, 'slack-search-input')[0].props.onKeyDown({ key: 'Enter', preventDefault() { prevented = true; } });
+    await settle(harness);
+    assert.equal(prevented, true);
+    assert.equal(requests.filter((r) => r.pathname === '/api/slack/search').length, 1);
+  });
+
   it('lists channel and message results as plain text, never as html or a link, and Clear brings the normal view back', async () => {
     const { harness, requests } = await mount();
     await search(harness, 'slack', '  zebra ');
@@ -199,7 +208,7 @@ describe('S6-29 Slack tab', () => {
     const page = html(harness);
     assert.ok(page.includes('#zebra-club') && page.includes('Ali Kaya') && page.includes('[REDACTED]'));
     assert.ok(page.includes('&lt;b&gt;zebra&lt;/b&gt;'), 'markup in a text stays text');
-    assert.ok(!page.includes('<b>') && !page.includes('<a '));
+    assert.ok(!page.includes('<b>') && !page.includes('<a ') && !page.includes('<form'));
     assert.ok(!page.includes('No results.'));
     await click(harness, 'slack-search-clear');
     const cleared = html(harness);
@@ -290,6 +299,33 @@ describe('S6-29 Jira tab', () => {
     await settle(harness);
     assert.deepEqual(picked, []);
     assert.ok(html(harness).includes('data-testid="jira-item-detail-DEV-2"'));
+  });
+});
+
+describe('S6-29 Jira search result on an older page', () => {
+  it('reads older pages until the task is in the list, then opens it', async () => {
+    const { default: JiraTab } = await load('pages/JiraTab.jsx');
+    const base = { author: 'Ali Kaya', sent_at: '2026-12-16T10:00:00+00:00', status: null, assignee: null, suspicious: false, masked: 0, comments: [] };
+    const requests = installFetch((entry) => {
+      if (entry.pathname === '/api/jira/projects') return respond(200, { projects: [{ key: 'DEV', name: 'Development' }] });
+      if (entry.pathname === '/api/jira/search') return respond(200, { query: 'old', truncated: false, results: [{ key: 'DEV-1', project: 'DEV', title: 'Old', status: null, updated_at: 'x' }] });
+      if (entry.pathname === '/api/jira/projects/DEV/items') {
+        return entry.search.get('before')
+          ? respond(200, { project: { key: 'DEV' }, items: [{ ...base, key: 'DEV-1', title: 'Old', text: 'the old body' }], next_before: null })
+          : respond(200, { project: { key: 'DEV' }, items: [{ ...base, key: 'DEV-9', title: 'New', text: 'the new body' }], next_before: '2026-12-16T10:00:00+00:00' });
+      }
+      return null;
+    });
+    const harness = createComponentHarness(JiraTab, { target: 'DEV', onSelectTarget: noop, onSessionLost: noop });
+    harness.rerender();
+    await settle(harness);
+    await search(harness, 'jira', 'old');
+    resultButtons(harness)[0].props.onClick();
+    await settle(harness, 10);
+    assert.equal(requests.filter((r) => r.pathname === '/api/jira/projects/DEV/items').length, 2);
+    const page = html(harness);
+    assert.ok(page.includes('data-testid="jira-item-detail-DEV-1"') && page.includes('the old body'));
+    assert.ok(!page.includes('the new body'));
   });
 });
 

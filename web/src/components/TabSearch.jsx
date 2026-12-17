@@ -64,7 +64,7 @@ export function SearchResultRow({ tab, result, onPick }) {
 }
 
 /**
- * The search box of a tab (S6-29): a box, Search (Enter too) and Clear, and the list of results under it.
+ * The search box of a tab (S6-29): a box, Search (Enter too; no form, so nothing is ever submitted by the browser) and Clear, and the list of results under it.
  * The server decides what may be searched; the screen only shows its answer. `onPick(result)` goes to the result.
  */
 export default function TabSearch({ tab, onPick, onSessionLost }) {
@@ -78,8 +78,7 @@ export default function TabSearch({ tab, onPick, onSessionLost }) {
     setState({ phase: 'idle', results: [], truncated: false });
   };
 
-  const submit = async (event) => {
-    event.preventDefault();
+  const submit = async () => {
     const query = searchQuery(value);
     requestRef.current += 1;
     const id = requestRef.current;
@@ -104,7 +103,7 @@ export default function TabSearch({ tab, onPick, onSessionLost }) {
   const { phase, results, truncated } = state;
   return (
     <div className="tab-search" data-testid={`${tab}-search`}>
-      <form className="browse-compose" role="search" onSubmit={submit}>
+      <div className="browse-compose" role="search">
         <input
           type="text"
           className="browse-input"
@@ -114,8 +113,14 @@ export default function TabSearch({ tab, onPick, onSessionLost }) {
           value={value}
           maxLength={100}
           onChange={(event) => setValue(event.target.value)}
+          onKeyDown={(event) => {
+            if (event.key === 'Enter') {
+              event.preventDefault();
+              submit();
+            }
+          }}
         />
-        <button type="submit" className="btn-primary" data-testid={`${tab}-search-submit`}>
+        <button type="button" className="btn-primary" data-testid={`${tab}-search-submit`} onClick={submit}>
           {SEARCH_TEXTS.search}
         </button>
         {phase !== 'idle' && (
@@ -123,7 +128,7 @@ export default function TabSearch({ tab, onPick, onSessionLost }) {
             {SEARCH_TEXTS.clear}
           </button>
         )}
-      </form>
+      </div>
       {phase === 'loading' && <p className="browse-note">{SEARCH_TEXTS.searching}</p>}
       {phase === 'short' && <p className="browse-note">{SEARCH_TEXTS.tooShort}</p>}
       {phase === 'limited' && (

@@ -90,6 +90,8 @@ function JiraTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult, 
   const [proposed, setProposed] = useState(null);
   const [note, setNote] = useState('');
   const requestRef = useRef(0);
+  const [jumpSeen, setJumpSeen] = useState(0); // the search result already opened
+  const olderRef = useRef(null);
 
   const lostSession = useCallback(
     (err) => {
@@ -172,20 +174,21 @@ function JiraTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult, 
 
   // A search result opens its task: the older pages are read until the task is in the list (the 30-day window).
   const jumpKey = jump && jump.project === target ? jump.key : null;
-  const jumpDone = useRef(null);
+  const jumpN = jump ? jump.n : 0;
+  const found = jumpKey !== null && view.phase === 'ready' && view.items.some((item) => item.key === jumpKey);
+  if (found && jumpSeen !== jumpN) {
+    setJumpSeen(jumpN);
+    setOpenKey(jumpKey);
+  }
+  const exhausted = jumpKey !== null && view.phase === 'ready' && !found && !view.nextBefore;
   useEffect(() => {
-    if (!jumpKey || view.phase !== 'ready' || jumpDone.current === jump.n) return;
-    if (view.items.some((item) => item.key === jumpKey)) {
-      jumpDone.current = jump.n;
-      setOpenKey(jumpKey);
-      onJumpDone?.(jump.n);
-    } else if (view.nextBefore && !loadingOlder) {
-      loadOlder();
-    } else if (!view.nextBefore) {
-      jumpDone.current = jump.n;
-      onJumpDone?.(jump.n);
-    }
+    olderRef.current = loadOlder;
   });
+  const waitingForOlder = jumpKey !== null && view.phase === 'ready' && !found && Boolean(view.nextBefore) && !loadingOlder;
+  useEffect(() => {
+    if (found || exhausted) onJumpDone?.(jumpN);
+    else if (waitingForOlder) olderRef.current();
+  }, [found, exhausted, waitingForOlder, jumpN, onJumpDone]);
 
   const openForm = async () => {
     setFormOpen(true);
