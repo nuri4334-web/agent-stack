@@ -138,7 +138,6 @@ export const GITHUB_FILE_TEXTS = {
   noChange: 'There is no change to propose.',
   emptyFile: 'This file is empty and cannot be changed here.',
   ambiguous: 'This change cannot be placed in the file clearly. Change a different part or a bigger part.',
-  tooBig: 'Change fewer lines at a time (at most 40 lines).',
   redactedLines: 'Lines with hidden secrets cannot be changed here.',
   working: 'Preparing…',
   tooMany: 'Too many proposals. Try again later.',
@@ -149,9 +148,6 @@ export const GITHUB_FILE_TEXTS = {
     PATCH_NOT_APPLICABLE: 'This change cannot be applied to the file.',
   },
 };
-
-/** A change block is at most this many lines on either side (the server's risk rule; checked here to save a trip). */
-export const MAX_BLOCK_LINES = 40;
 
 /** The text that tells why the server refused a change proposal (by its code); plain, fixed sentences. */
 export function editRefusalText(code) {
@@ -183,7 +179,7 @@ export function countOccurrences(text, part) {
  * once in the file) and `new` (what it becomes). Found from the first and the last line that differ; the block is
  * widened by the lines above and below until `old` is unique, is not empty, and (for a deletion) leaves a line behind.
  * Returns `{ old, new, firstLine, lastLine, lines }` (1-based lines of the old block), or `{ error }` with one of
- * 'same' (no change), 'empty' (nothing to anchor on), 'ambiguous' (no unique place), 'big' (over MAX_BLOCK_LINES).
+ * 'same' (no change), 'empty' (nothing to anchor on), 'ambiguous' (no unique place).
  */
 export function changedBlock(oldLines, newLines) {
   const before = Array.isArray(oldLines) ? oldLines : [];
@@ -211,7 +207,6 @@ export function changedBlock(oldLines, newLines) {
       newBlock.length > 0 &&
       countOccurrences(text, oldBlock.join('\n')) === 1
     ) {
-      if (Math.max(oldBlock.length, newBlock.length) > MAX_BLOCK_LINES) return { error: 'big' };
       return {
         old: oldBlock.join('\n'),
         new: newBlock.join('\n'),

@@ -375,9 +375,6 @@ def test_k4_a_read_role_cannot_propose(client_as):
 @pytest.mark.parametrize("kwargs,code", [
     ({"path": ".github/workflows/ci.yml", "old": "on: push", "new": "on: push"}, "RISKY_CHANGE"),
     ({"path": "requirements.txt", "old": "httpx", "new": "httpx\nevil"}, "RISKY_CHANGE"),
-    ({"new": "import os\n" + NEW}, "RISKY_CHANGE"),
-    ({"new": NEW + "  # https://example.invalid/x"}, "RISKY_CHANGE"),
-    ({"new": "    return subprocess.run(refund)"}, "RISKY_CHANGE"),
     ({"path": "src/redacted.py", "old": "api_key = [REDACTED]\nname = 'shop'", "new": "name = 'shop'"}, "PATCH_NOT_APPLICABLE"),
     ({"path": "src/redacted.py", "old": "name = 'shop'", "new": "name = 'shop'\nx = [REDACTED]"}, "PATCH_NOT_APPLICABLE"),
     ({"path": "src/redacted.py", "old": "api_key =", "new": "api_key = 1"}, "RISKY_CHANGE"),
@@ -389,7 +386,6 @@ def test_k4_a_read_role_cannot_propose(client_as):
     ({"path": "src/twice.py", "old": "x = 1", "new": "x = 2"}, "PATCH_NOT_APPLICABLE"),
     ({"old": "", "new": "x"}, "PATCH_NOT_APPLICABLE"),
     ({"new": "x" * (settings.REPO_FILE_MAX_BYTES + 1)}, "PATCH_NOT_APPLICABLE"),
-    ({"old": "\n".join(f"line {i}" for i in range(41)), "path": "src/long400.py", "new": "x"}, "RISKY_CHANGE"),
 ])
 def test_k4_refused_changes(client_as, kwargs, code):
     response = edit(client_as("ali"), **kwargs)
@@ -421,7 +417,6 @@ def test_k4_a_crlf_file_gets_crlf_in_old_and_new_but_the_card_shows_plain_lines(
 def test_k4_a_crlf_file_still_follows_every_rule(client_as):
     client = client_as("ali")
     for kwargs, code in (
-        ({"old": "a = 1", "new": "import os"}, "RISKY_CHANGE"),
         ({"old": "a = 9", "new": "x"}, "PATCH_NOT_APPLICABLE"),
         ({"old": "a = 1", "new": "PERSON_1"}, "PATCH_NOT_APPLICABLE"),
     ):
@@ -442,9 +437,19 @@ def test_k4_a_long_path_gets_a_short_pull_request_title_and_keeps_the_full_path_
     assert json.loads(action_rows()[0][6])["path"] == path
 
 
-def test_k4_a_block_that_is_exactly_forty_lines_is_allowed(client_as):
-    old = "\n".join(f"line {i}" for i in range(40))
-    assert edit(client_as("ali"), path="src/long400.py", old=old, new="x").status_code == 200
+@pytest.mark.parametrize("new", [
+    "import os\n" + NEW,
+    NEW + "  # https://example.invalid/x",
+    "    return subprocess.run(refund)",
+    "from x import y\nrequire('z')\n" + NEW + "\nos.system('ls')\nfetch(1)",
+])
+def test_k4_code_content_rules_of_the_assistant_do_not_apply_to_a_person(client_as, new):
+    assert edit(client_as("ali"), new=new).status_code == 200
+
+
+def test_k4_a_block_of_sixty_lines_is_allowed_for_a_person(client_as):
+    old = "\n".join(f"line {i}" for i in range(60))
+    assert edit(client_as("ali"), path="src/long401.py", old=old, new="x").status_code == 200
 
 
 @pytest.mark.parametrize("payload", [
@@ -613,6 +618,92 @@ def test_k5_a_long_path_pull_request_title_fits_github(client_as, fake, monkeypa
     assert client.post(f"/api/actions/{card['id']}/approve").status_code == 200
     (pull,) = fake.pulls
     assert len(pull["title"]) <= 250
+
+
+@pytest.mark.parametrize("new", [
+    "    return subprocess.run(refund)  # https://example.invalid/x",
+    "import os\nfrom a import b\n" + NEW,
+])
+def test_k5_a_persons_change_with_an_import_a_link_or_a_process_call_opens_the_pull_request(client_as, fake, new):
+    client = client_as("ali")
+    card = edit(client, new=new).json()["action"]
+    approved = client.post(f"/api/actions/{card['id']}/approve")
+    assert approved.status_code == 200, approved.text
+    branch = f"agent-stack/fix-{card['id'][:8]}"
+    assert fake.branch_files == {("payments", branch): {PATH: SERVICE.replace(OLD, new, 1).encode()}}
+
+
+def test_k5_a_sixty_line_block_of_a_person_opens_the_pull_request(client_as, fake, monkeypatch):
+    path = "src/refunds/big.py"
+    content = "".join(f"line {i}\n" for i in range(80))
+    monkeypatch.setitem(fake_github.FILES, "payments", {**fake_github.FILES["payments"], path: content})
+    put_file(PAYMENTS, path, content, blob=fake_github.blob_sha("payments", path))
+    client = client_as("ali")
+    old = "\n".join(f"line {i}" for i in range(10, 70))
+    card = edit(client, path=path, old=old, new="replaced").json()["action"]
+    assert client.post(f"/api/actions/{card['id']}/approve").status_code == 200
+    assert len(fake.pulls) == 1
+
+
+def _assistant_action(new):
+    from app.actions import store
+    from app.database.schema import connect
+
+    payload = {
+        "repo_id": PAYMENTS, "repo_name": "payments", "base_branch": "main", "path": PATH,
+        "blob_sha": fake_github.blob_sha("payments", PATH), "old": OLD, "new": new, "title": "Agent Stack: fix",
+        "fields": [{"label": "Repository", "value": "acme-test/payments"}], "diff": {"path": PATH, "old": OLD, "new": new},
+    }
+    connection = connect(settings.DATABASE_PATH)
+    try:
+        return store.create_action(connection, "github_pr", "assistant", person_id("ali"), payload, 30).id
+    finally:
+        connection.close()
+
+
+@pytest.mark.parametrize("new", ["import os\n" + NEW, NEW + " # https://example.invalid", "subprocess.run(x)"])
+def test_k5_the_same_change_as_an_assistant_action_is_still_risky_at_approval(client_as, fake, new):
+    action_id = _assistant_action(new)
+    response = client_as("ali").post(f"/api/actions/{action_id}/approve")
+    assert response.status_code == 409 and response.json()["error"]["reason"] == "RISKY_CHANGE"
+    assert fake.writes == []
+
+
+def test_k5_an_assistant_action_with_a_harmless_change_still_opens(client_as, fake):
+    action_id = _assistant_action(NEW)
+    assert client_as("ali").post(f"/api/actions/{action_id}/approve").status_code == 200
+
+
+def test_k5_a_persons_action_whose_path_became_risky_is_refused_at_approval(client_as, fake):
+    client = client_as("ali")
+    card = edit(client).json()["action"]
+    data = json.loads(action_rows()[0][6])
+    execute("UPDATE actions SET payload = ? WHERE id = ?", (json.dumps({**data, "path": ".github/workflows/ci.yml"}), card["id"]))
+    response = client.post(f"/api/actions/{card['id']}/approve")
+    assert response.status_code == 409 and response.json()["error"]["reason"] == "RISKY_CHANGE"
+    assert fake.writes == []
+
+
+def test_k5_an_unknown_origin_is_refused_by_the_executor_recheck(fake):
+    from dataclasses import replace
+
+    from app.accounts.rules import SignedInPerson
+    from app.actions import store
+    from app.database.schema import connect
+
+    action_id = _assistant_action(NEW)
+    connection = connect(settings.DATABASE_PATH)
+    try:
+        row = store.get_action(connection, action_id)
+        person = SignedInPerson(
+            id=person_id("ali"), username="ali", display_name="Ali", role="user", slack_user_id=None, github_account_id=ALI_GH,
+        )
+        executor = github_pr.GitHubPrExecutor(lambda: writer(fake))
+        assert executor.recheck(connection, replace(row, origin="assistant"), person) is None
+        for origin in ("other", "", "ASSISTANT"):
+            assert executor.recheck(connection, replace(row, origin=origin), person) == "RISKY_CHANGE"
+    finally:
+        connection.close()
 
 
 # --- K6: no AI, no GitHub, nothing in the audit log -------------------------------------------------------------------

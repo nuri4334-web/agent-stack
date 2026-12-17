@@ -211,17 +211,16 @@ describe('S6-28 changedBlock', () => {
     assert.ok(checked > 400, `only ${checked} changes were checked`);
   });
 
-  it('reports no change, an empty file, deleting everything and a block over 40 lines', async () => {
-    const { changedBlock, MAX_BLOCK_LINES } = await load('browse.js');
+  it('reports no change, an empty file and deleting everything; a long block is not limited', async () => {
+    const { changedBlock } = await load('browse.js');
     assert.equal(changedBlock(['a'], ['a']).error, 'same');
     assert.equal(changedBlock([], ['a']).error, 'empty');
     assert.equal(changedBlock(['a', 'b'], ['']).error === undefined, true);
     assert.equal(changedBlock(['a', 'b'], []).error, 'ambiguous');
-    assert.equal(MAX_BLOCK_LINES, 40);
     const big = Array.from({ length: 60 }, (_, i) => `line ${i}`);
-    assert.equal(changedBlock(big, big.map((line) => `${line}!`)).error, 'big');
-    const ok = Array.from({ length: 40 }, (_, i) => `line ${i}`);
-    assert.equal(changedBlock([...ok, 'end'], [...ok.map((line) => `${line}!`), 'end']).error, undefined);
+    const block = changedBlock(big, big.map((line) => `${line}!`));
+    assert.equal(block.error, undefined);
+    assert.equal(block.old.split('\n').length, 60);
   });
 
   it('a block that touches a masked line is found', async () => {
@@ -444,14 +443,15 @@ describe('S6-28 change proposal', () => {
     assert.ok(!post.body.old.includes('[REDACTED]'));
   });
 
-  it('a block over 40 lines is not sent', async () => {
+  it('a block over 40 lines is sent as it is (no client-side line limit)', async () => {
     const lines = Array.from({ length: 60 }, (_, i) => `line ${i}`);
     const world = await openFile({ files: { [FILE.path]: { ...FILE, lines } } });
     await click(world.harness, 'github-file-edit');
     await type(world.harness, 'github-file-editor', lines.map((l) => `${l}!`).join('\n'));
     await click(world.harness, 'github-file-propose');
-    assert.equal(world.requests.filter((r) => r.method === 'POST').length, 0);
-    assert.ok(textOf(html(world.harness)).includes('Change fewer lines at a time (at most 40 lines).'));
+    const post = world.requests.find((r) => r.method === 'POST');
+    assert.ok(post && post.body.old.split('\n').length === 60);
+    assert.ok(!textOf(html(world.harness)).includes('at most 40 lines'));
   });
 
   for (const [status, code, text] of [

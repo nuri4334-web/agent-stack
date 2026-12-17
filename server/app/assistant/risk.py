@@ -82,3 +82,14 @@ def risk_reason(path: str, old: str, new: str, stored_text: str) -> str | None:
     if _touches_redacted_line(stored_text, old):
         return RISKY_CHANGE
     return None
+
+
+def person_change_risk_reason(path: str, old: str, stored_text: str) -> str | None:
+    """RISKY_CHANGE for a change a PERSON proposes (S6-K37): only the risky path and a touched [REDACTED] line.
+
+    The code-content heuristics of `risk_reason` (block length, added import, link, network / process call) exist for
+    AI suggestions and do not apply to what a person types themselves.
+    """
+    if path_is_risky(path) or _touches_redacted_line(stored_text, old):
+        return RISKY_CHANGE
+    return None

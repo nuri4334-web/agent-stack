@@ -1007,7 +1007,7 @@ The **GitHub** tab of the web app (top menu, next to Slack and Jira) lists `GET 
   `withheld`: the detector did not clear the file (suspicious, or not checked): no text. `skipped`: the sync never read it (`secret_file`,
   `binary`, `too_large`): no text, `edit_note` says why in one short sentence.
 - `can_edit` is true only when the file is `ok`, GitHub is on, the person's **stored** role on the repository (as of the last sync) is `write`,
-  `maintain` or `admin`, the path is not risky (03 C7: `.github/`, `config/`, dependency, build, env, key and secret files) and the line breaks are
+  `maintain` or `admin`, the path is not risky (03 C7 path rule: `.github/`, `config/`, dependency, build, env, key and secret files) and the line breaks are
   all `\n` or all `\r\n` (mixed ones, or a lone CR, are view-only). There is no line limit (the sync's `REPO_FILE_MAX_BYTES` already bounds a stored file;
   `too_large` files are `skipped`). Otherwise `edit_note` gives one short English reason.
 
@@ -1015,8 +1015,8 @@ The **GitHub** tab of the web app (top menu, next to Slack and Jira) lists `GET 
 - Session required, else `401` (before the body). JSON `{"path": str, "old": str, "new": str}`, all strings; an extra key, a missing key, a wrong type
   or a body that is not JSON → `422 INVALID_REQUEST`. The repository and the path are decided as for the file (`404 NOT_FOUND`).
 - Refused with `422` and the code (the answer never repeats a text): `NOT_EDITABLE` (the file is not `ok`, mixed line breaks, GitHub off),
-  `NO_WRITE_PERMISSION` (stored role `read` or `triage`), `RISKY_CHANGE` (risky path, or any rule of 03 C7: an added import / URL / network or process
-  call, a block over 40 lines, `old` touching a line that is `[REDACTED]` in the stored text), `PATCH_NOT_APPLICABLE` (`old` empty, not exactly once in the stored
+  `NO_WRITE_PERMISSION` (stored role `read` or `triage`), `RISKY_CHANGE` (a risky path of 03 C7, or `old` touching a line that is `[REDACTED]` in the stored text; the code-content rules of C7 (added import,
+  URL, network or process call, a block over 40 lines) are for AI suggestions only and do **not** apply to a person's change, S6-K37), `PATCH_NOT_APPLICABLE` (`old` empty, not exactly once in the stored
   text, `old` or `new` holding `[REDACTED]` or a placeholder such as `PERSON_1`, `old` or `new` longer than `REPO_FILE_MAX_BYTES` characters).
 - A secret in `new` (the existing secret filter) → `200` with a card that cannot be approved: `id: null`, `can_approve: false`, `warnings: ["SECRET_IN_ACTION"]`,
   no `diff`, `security.alarm: true`; nothing is stored and the secret is not repeated.
@@ -1029,6 +1029,8 @@ The **GitHub** tab of the web app (top menu, next to Slack and Jira) lists `GET 
   The card is approved or cancelled with 02 C5 / C6; the **existing** `github_pr` executor (03 C6) rechecks everything at approval (live write permission, file
   unchanged, `old` once, placeholders, risk) and opens the pull request from `agent-stack/fix-<8 of the action id>`; never to the default branch, never merged.
   The assistant's Slack follow-up stays for `origin: "assistant"` only.
+  The executor's recheck picks the risk rules by the action's origin: `assistant` keeps all of C7, `command` uses only the path rule and the `[REDACTED]` line rule,
+  any other origin is refused (`RISKY_CHANGE`).
 - At most 20 proposals per person per hour (in memory): the next one is `429 TOO_MANY_REQUESTS` with `Retry-After` (refused proposals do not count).
 - Audit: one `action` row per proposal (`ok`, or `stopped` with the reason code); never a text, a path or code.
 

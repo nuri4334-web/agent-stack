@@ -92,7 +92,6 @@ export default function GitHubFile({ repo, path, onBack, onSessionLost }) {
         same: GITHUB_FILE_TEXTS.noChange,
         empty: GITHUB_FILE_TEXTS.emptyFile,
         ambiguous: GITHUB_FILE_TEXTS.ambiguous,
-        big: GITHUB_FILE_TEXTS.tooBig,
       };
       setNote(texts[block.error] || GITHUB_FILE_TEXTS.ambiguous);
       return;

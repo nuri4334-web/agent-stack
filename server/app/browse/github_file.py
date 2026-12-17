@@ -213,7 +213,7 @@ def _check(
         return PATCH_NOT_APPLICABLE
     if risk.occurrences(stored, old) != 1:
         return PATCH_NOT_APPLICABLE
-    if risk.risk_reason(file.path, old, new, stored):
+    if risk.person_change_risk_reason(file.path, old, stored):
         return RISKY_CHANGE
     return None
 
