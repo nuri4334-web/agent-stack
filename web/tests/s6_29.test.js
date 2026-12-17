@@ -92,6 +92,19 @@ async function search(harness, tab, value) {
 }
 
 const noop = () => {};
+/** The element of the focused line, found by calling the (plain function) component directly. */
+function harnessLine(Component, props) {
+  const found = [];
+  const walk = (node) => {
+    if (Array.isArray(node)) node.forEach(walk);
+    else if (node && typeof node === 'object' && node.props) {
+      if (node.props['data-focus'] === 'true') found.push(node);
+      walk(node.props.children);
+    }
+  };
+  walk(Component(props));
+  return found[0];
+}
 const resultButtons = (harness) => harness.findAll((n) => typeof n.props?.onClick === 'function' && String(n.props.className || '').includes('tab-search-result'));
 const NOT_FOUND = { error: { code: 'NOT_FOUND', message: 'Not found.' } };
 
@@ -363,6 +376,71 @@ describe('S6-29 GitHub tab', () => {
     await search(harness, 'github', 'zebra');
     resultButtons(harness)[0].props.onClick();
     assert.deepEqual(picked, ['payments']);
+  });
+
+  it('a line result opens the file view with that line focused and marked; a file result and a far line do not', async () => {
+    const { default: GitHubTab } = await load('pages/GitHubTab.jsx');
+    const hits = {
+      query: 'x', truncated: false,
+      results: [
+        { type: 'line', repo: 'payments', path: 'src/zebra.py', line_no: 2, text: 'two' },
+        { type: 'file', repo: 'payments', path: 'src/zebra.py' },
+        { type: 'line', repo: 'payments', path: 'src/zebra.py', line_no: 9, text: 'gone' },
+      ],
+    };
+    installFetch((entry) => {
+      if (entry.pathname === '/api/github/repos') return respond(200, { repos: [{ name: 'payments' }] });
+      if (entry.pathname === '/api/github/search') return respond(200, hits);
+      if (entry.pathname === '/api/github/repos/payments/map') return respond(200, MAP);
+      if (entry.pathname === '/api/github/repos/payments/file') return respond(200, FILE);
+      return null;
+    });
+    const harness = createComponentHarness(GitHubTab, { target: 'payments', onSelectTarget: noop, onSessionLost: noop });
+    harness.rerender();
+    await settle(harness);
+    const open = async (index) => {
+      await search(harness, 'github', 'xx');
+      resultButtons(harness)[index].props.onClick();
+      await settle(harness);
+    };
+    await open(0);
+    let page = html(harness);
+    assert.ok(/data-testid="github-file-line-2"[^>]*data-focus="true"|data-focus="true"[^>]*data-testid="github-file-line-2"/.test(page));
+    assert.equal((page.match(/data-focus/g) || []).length, 1);
+    assert.ok(page.includes('github-file-line-focus'));
+    await click(harness, 'github-file-back');
+    assert.ok(html(harness).includes('data-testid="github-map"'));
+    await open(1);
+    assert.ok(html(harness).includes('data-testid="github-file-lines"') && !html(harness).includes('data-focus'));
+    await click(harness, 'github-file-back');
+    await open(2);
+    page = html(harness);
+    assert.ok(page.includes('data-testid="github-file-lines"') && !page.includes('data-focus') && !page.includes('github-file-line-focus'));
+    await click(harness, 'github-file-back');
+    // Opening a file from the map has no focus either.
+    await click(harness, 'github-open-src/zebra.py');
+    assert.ok(html(harness).includes('data-testid="github-file-lines"') && !html(harness).includes('data-focus'));
+  });
+
+  it('GitHubFile scrolls the focused line to the middle and marks it; no scrolling API is no error', async () => {
+    const { FileLines } = await load('components/GitHubFile.jsx');
+    const markup = renderToStaticMarkup(h(FileLines, { lines: ['a', 'b', 'c'], focusLine: 2, marked: true }));
+    assert.ok(/class="github-file-line github-file-line-focus"[^>]*data-testid="github-file-line-2"/.test(markup) || markup.includes('github-file-line-focus'));
+    assert.equal((markup.match(/data-focus/g) || []).length, 1);
+    assert.ok(markup.indexOf('github-file-line-focus') > markup.indexOf('data-testid="github-file-line-1"'));
+    const unmarked = renderToStaticMarkup(h(FileLines, { lines: ['a', 'b'], focusLine: 2, marked: false }));
+    assert.ok(!unmarked.includes('github-file-line-focus') && unmarked.includes('data-focus'));
+    const none = renderToStaticMarkup(h(FileLines, { lines: ['a', 'b'], focusLine: 9, marked: true }));
+    assert.ok(!none.includes('data-focus') && !none.includes('github-file-line-focus'));
+    const plain = renderToStaticMarkup(h(FileLines, { lines: ['a', 'b'] }));
+    assert.ok(!plain.includes('data-focus'));
+    // The ref: scrollIntoView centered when present, nothing when missing.
+    const node = harnessLine(FileLines, { lines: ['a', 'b', 'c'], focusLine: 3, marked: true });
+    const calls = [];
+    node.props.ref({ scrollIntoView: (o) => calls.push(o) });
+    node.props.ref({});
+    node.props.ref(null);
+    assert.deepEqual(calls, [{ block: 'center' }]);
   });
 
   it('a click on a result of the open repository opens the file view and the map stays reachable', async () => {

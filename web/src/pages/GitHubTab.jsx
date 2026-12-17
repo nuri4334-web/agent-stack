@@ -104,12 +104,14 @@ function GitHubTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult
   const [pageTick, setPageTick] = useState(0);
   const [expanded, setExpanded] = useState(null); // null = the default; kept while a file is open (no browser storage)
   const [openFile, setOpenFile] = useState(jump && jump.repo === target ? jump.path : null);
+  const [focusLine, setFocusLine] = useState(jump && jump.repo === target ? jump.line : null); // from a line result
   const jumpN = jump ? jump.n : 0;
   const [seenJump, setSeenJump] = useState(jumpN);
   if (jump && jump.repo === target && seenJump !== jumpN) {
     // A search result points to a file of this repository: open it (a result of another repository rebuilds the tab).
     setSeenJump(jumpN);
     setOpenFile(jump.path);
+    setFocusLine(jump.line);
   }
   useEffect(() => {
     if (jump && jump.repo === target) onJumpDone?.(jump.n);
@@ -239,10 +241,14 @@ function GitHubTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult
             )}
             {view.phase === 'ready' && openFile !== null && (
               <GitHubFile
-                key={openFile}
+                key={`${openFile}:${focusLine ?? ''}`}
                 repo={target}
                 path={openFile}
-                onBack={() => setOpenFile(null)}
+                focusLine={focusLine}
+                onBack={() => {
+                  setOpenFile(null);
+                  setFocusLine(null);
+                }}
                 onSessionLost={onSessionLost}
               />
             )}
@@ -262,7 +268,10 @@ function GitHubTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult
                   </p>
                 )}
                 {map.lines.length > 0 ? (
-                  <GitHubMapList lines={map.lines} onOpenFile={setOpenFile} expanded={expanded} onExpandedChange={setExpanded} />
+                  <GitHubMapList lines={map.lines} onOpenFile={(path) => {
+                      setFocusLine(null);
+                      setOpenFile(path);
+                    }} expanded={expanded} onExpandedChange={setExpanded} />
                 ) : (
                   !notReady && (
                     <p className="browse-note" data-testid="github-map-empty">
@@ -286,7 +295,7 @@ export default function GitHubTab({ target = null, onSelectTarget, onSessionLost
   const done = useCallback((n) => setJump((current) => (current?.n === n ? null : current)), []);
   const pick = (result) => {
     counter.current += 1;
-    setJump({ repo: result.repo, path: result.path, n: counter.current });
+    setJump({ repo: result.repo, path: result.path, line: result.type === 'line' ? result.line_no : null, n: counter.current });
     if (result.repo !== target) onSelectTarget?.(result.repo);
   };
   return (

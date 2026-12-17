@@ -6091,3 +6091,8 @@ textarea.browse-input.github-file-editor {
   gap: 4px;
   overflow-wrap: anywhere;
 }
+
+/* S6-29 fix: the line a search result points to (theme variables only) */
+.github-file-line-focus {
+  background-color: var(--info-soft);
+}
