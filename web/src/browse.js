@@ -23,7 +23,10 @@ export const BROWSE_TEXTS = {
   addComment: 'Add comment',
   commentPlaceholder: 'Write a comment…',
   statusesError: 'Could not load statuses.',
-  // GitHub tab (S6-27)
+};
+
+/** Texts of the GitHub tab (S6-27); the shared ones (loading, retry, not found) come from BROWSE_TEXTS. */
+export const GITHUB_TEXTS = {
   noRepos: 'No repository you can browse. Connect GitHub first or ask your admin.',
   chooseRepo: 'Choose a repository.',
   mapNone: 'The map of this repository is not ready yet.',
@@ -99,9 +102,9 @@ export function jiraCommentCommand(key, text) {
 /** The text that tells why a repository map is not (fully) ready; null when it is ready. */
 export function mapStatusText(status) {
   if (status === 'ready') return null;
-  if (status === 'building') return BROWSE_TEXTS.mapBuilding;
-  if (status === 'error') return BROWSE_TEXTS.mapError;
-  return BROWSE_TEXTS.mapNone;
+  if (status === 'building') return GITHUB_TEXTS.mapBuilding;
+  if (status === 'error') return GITHUB_TEXTS.mapError;
+  return GITHUB_TEXTS.mapNone;
 }
 
 /** The small hint above a map: how to ask about the repository in the question box. */

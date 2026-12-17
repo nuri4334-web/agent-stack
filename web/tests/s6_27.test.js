@@ -142,14 +142,14 @@ describe('S6-27 router, helpers and api', () => {
   });
 
   it('status texts and the ask hint', async () => {
-    const { mapStatusText, repoAskHint, BROWSE_TEXTS } = await load('browse.js');
+    const { mapStatusText, repoAskHint, GITHUB_TEXTS: T } = await load('browse.js');
     assert.equal(mapStatusText('ready'), null);
-    assert.equal(mapStatusText('none'), BROWSE_TEXTS.mapNone);
-    assert.equal(mapStatusText('building'), BROWSE_TEXTS.mapBuilding);
-    assert.equal(mapStatusText('error'), BROWSE_TEXTS.mapError);
-    assert.equal(mapStatusText('something-else'), BROWSE_TEXTS.mapNone);
+    assert.equal(mapStatusText('none'), T.mapNone);
+    assert.equal(mapStatusText('building'), T.mapBuilding);
+    assert.equal(mapStatusText('error'), T.mapError);
+    assert.equal(mapStatusText('something-else'), T.mapNone);
     assert.equal(repoAskHint('payments'), 'Ask about it: repo:payments \u2026');
-    assert.equal(BROWSE_TEXTS.noRepos, 'No repository you can browse. Connect GitHub first or ask your admin.');
+    assert.equal(T.noRepos, 'No repository you can browse. Connect GitHub first or ask your admin.');
   });
 
   it('getGithubRepoMap calls the map endpoint with one encoded segment and keeps only the fixed fields', async () => {

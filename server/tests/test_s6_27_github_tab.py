@@ -74,7 +74,7 @@ def link_github(username, github_id):
 def _github_world(monkeypatch, fixture_accounts):
     """GitHub is on with fixed settings and every outside client fails loudly, whatever the developer's .env says."""
     for name, value in {
-        "GITHUB_TOKEN": "ghp_EXAMPLE0000", "GITHUB_ORG": "acme-test", "BLOCKED_GITHUB_REPOS": [],
+        "GITHUB_TOKEN": "EXAMPLE-github-token", "GITHUB_ORG": "acme-test", "BLOCKED_GITHUB_REPOS": [],
         "SLACK_BOT_TOKEN": "", "JIRA_BASE_URL": "",
     }.items():
         monkeypatch.setattr(settings, name, value)

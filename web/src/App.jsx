@@ -125,8 +125,7 @@ export default function App() {
   const showSlack = !isInvite && Boolean(currentUser) && route.page === 'slack';
   const showJira = !isInvite && Boolean(currentUser) && route.page === 'jira';
   const showGithub = !isInvite && Boolean(currentUser) && route.page === 'github';
-  const activeNav =
-    showSecurity ? 'security' : (showSlack && 'slack') || (showJira && 'jira') || (showGithub && 'github') || 'chat';
+  const activeNav = showSecurity ? 'security' : (showSlack && 'slack') || (showJira && 'jira') || (showGithub && 'github') || 'chat';
 
   return (
     <div className="app">
@@ -176,9 +175,7 @@ export default function App() {
           <SlackTab target={route.target} onSelectTarget={(n) => navigate(buildSlackPath(n))} onSessionLost={handleSessionLost} />
         ) : showJira ? (
           <JiraTab target={route.target} onSelectTarget={(k) => navigate(buildJiraPath(k))} onSessionLost={handleSessionLost} />
-        ) : showGithub ? (
-          <GitHubTab target={route.target} onSelectTarget={(n) => navigate(buildGithubPath(n))} onSessionLost={handleSessionLost} />
-        ) : (
+        ) : showGithub ? <GitHubTab target={route.target} onSelectTarget={(n) => navigate(buildGithubPath(n))} onSessionLost={handleSessionLost} /> : (
           <Chat
             currentUser={currentUser}
             onSessionLost={handleSessionLost}

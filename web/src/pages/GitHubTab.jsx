@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { getGithubRepoMap, getGithubRepos } from '../api';
 import BrowseText from '../components/BrowseText';
 import Card from '../components/Card';
-import { BROWSE_TEXTS, mapRows, mapStatusText, repoAskHint } from '../browse';
+import { BROWSE_TEXTS, GITHUB_TEXTS, mapRows, mapStatusText, repoAskHint } from '../browse';
 import { formatLocalTime } from '../format';
 
 /** The lines of a repository map: the repo line first, then folders and files in path order (plain text only). */
@@ -125,7 +125,7 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
           value={target || ''}
           onChange={(event) => event.target.value && onSelectTarget?.(event.target.value)}
         >
-          <option value="">{BROWSE_TEXTS.chooseRepo}</option>
+          <option value="">{GITHUB_TEXTS.chooseRepo}</option>
           {repoList.map((name) => (
             <option key={name} value={name}>
               {name}
@@ -134,7 +134,7 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
         </select>
         {repos !== null && repoList.length === 0 && (
           <p className="browse-note" data-testid="github-no-repos">
-            {BROWSE_TEXTS.noRepos}
+            {GITHUB_TEXTS.noRepos}
           </p>
         )}
         {reposError && (
@@ -149,7 +149,7 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
 
       <Card className="browse-main">
         {!target ? (
-          <p className="browse-note">{BROWSE_TEXTS.chooseRepo}</p>
+          <p className="browse-note">{GITHUB_TEXTS.chooseRepo}</p>
         ) : (
           <>
             <h2 className="browse-title">{target}</h2>
@@ -175,7 +175,7 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
                 )}
                 {map.map_updated_at && (
                   <p className="browse-meta browse-note" data-testid="github-map-updated">
-                    {BROWSE_TEXTS.mapUpdated} {formatLocalTime(map.map_updated_at)}
+                    {GITHUB_TEXTS.mapUpdated} {formatLocalTime(map.map_updated_at)}
                   </p>
                 )}
                 {map.lines.length > 0 ? (
@@ -183,7 +183,7 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
                 ) : (
                   !notReady && (
                     <p className="browse-note" data-testid="github-map-empty">
-                      {BROWSE_TEXTS.mapEmpty}
+                      {GITHUB_TEXTS.mapEmpty}
                     </p>
                   )
                 )}
