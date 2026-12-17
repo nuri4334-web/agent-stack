@@ -34,6 +34,8 @@ export const GITHUB_TEXTS = {
   mapError: 'The map of this repository could not be built. Ask your admin.',
   mapEmpty: 'This map has no lines yet.',
   mapUpdated: 'Updated',
+  expandAll: 'Expand all',
+  collapseAll: 'Collapse all',
 };
 
 const URL_PATTERN = /https?:\/\/\S+/gi;
@@ -225,4 +227,35 @@ export function changedBlock(oldLines, newLines) {
 /** True when a line of the block (the lines the change would replace) holds the secret mark. */
 export function blockTouchesRedacted(block) {
   return Array.isArray(block?.lines) && block.lines.some((line) => line.includes('[REDACTED]'));
+}
+
+/** A map with at most this many rows starts fully expanded; a bigger one starts with every folder collapsed (S6-K38). */
+export const MAP_AUTO_EXPAND_MAX = 30;
+
+/** The folder paths of the rows. */
+export function folderPaths(rows) {
+  return (Array.isArray(rows) ? rows : []).filter((row) => row.isFolder).map((row) => row.path);
+}
+
+/** The folders that are open when the person has not toggled anything yet. */
+export function defaultExpanded(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  return new Set(list.length <= MAP_AUTO_EXPAND_MAX ? folderPaths(list) : []);
+}
+
+/**
+ * The rows that are visible: a row is hidden when a folder above it (a folder row whose path is a prefix of the
+ * row's path) is collapsed. A folder without a row of its own can never be collapsed, so it hides nothing.
+ */
+export function visibleMapRows(rows, expanded) {
+  const list = Array.isArray(rows) ? rows : [];
+  const folders = new Set(folderPaths(list));
+  return list.filter((row) => {
+    const parts = row.path.split('/').filter((part) => part !== '');
+    for (let depth = 1; depth < parts.length; depth += 1) {
+      const ancestor = `${parts.slice(0, depth).join('/')}/`;
+      if (ancestor !== row.path && folders.has(ancestor) && !expanded.has(ancestor)) return false;
+    }
+    return true;
+  });
 }

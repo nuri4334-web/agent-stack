@@ -6059,3 +6059,19 @@ textarea.browse-input.github-file-editor {
     flex: 1 1 auto;
   }
 }
+
+/* --- S6-K38: collapsible folders in the GitHub map (theme variables only) --- */
+.browse-map-tools {
+  display: flex;
+  gap: 12px;
+  margin: 8px 0;
+}
+
+.browse-map-tools .link-button {
+  margin-left: 0;
+  font-size: 13px;
+}
+
+.browse-map-folder {
+  font-weight: 700;
+}
