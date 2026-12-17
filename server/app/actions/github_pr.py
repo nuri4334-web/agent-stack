@@ -118,7 +118,14 @@ class GitHubPrExecutor:
             return NO_GITHUB_ACCOUNT
         if risk.has_placeholder(old) or risk.has_placeholder(new):
             return PATCH_NOT_APPLICABLE
-        if risk.risk_reason(path, old, new, _stored_text(conn, repo_id, path)):
+        stored = _stored_text(conn, repo_id, path)
+        if action.origin == "assistant":
+            risky = risk.risk_reason(path, old, new, stored)
+        elif action.origin == "command":
+            risky = risk.person_change_risk_reason(path, old, stored)  # a person's own change (S6-K37)
+        else:
+            risky = RISKY_CHANGE  # fail closed
+        if risky:
             return RISKY_CHANGE
         client = self._client()
         try:

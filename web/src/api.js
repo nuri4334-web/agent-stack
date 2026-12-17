@@ -373,6 +373,69 @@ export async function getGithubRepoMap(name) {
 }
 
 /**
+ * One file of a repository the user can ask about (GET /api/github/repos/{name}/file?path=, v7 9q).
+ * Keeps only { repo, path, status, lines, can_edit, edit_note }; `lines` only when the status is "ok".
+ */
+export async function getGithubFile(name, path) {
+  const data = await userGet(
+    `/api/github/repos/${encodeURIComponent(name)}/file?path=${encodeURIComponent(path)}`,
+    'Could not load the file.',
+  );
+  const status = data?.status === 'ok' || data?.status === 'withheld' ? data.status : 'skipped';
+  return {
+    repo: typeof data?.repo === 'string' ? data.repo : name,
+    path: typeof data?.path === 'string' ? data.path : path,
+    status,
+    lines:
+      status === 'ok' && Array.isArray(data?.lines) ? data.lines.filter((line) => typeof line === 'string') : [],
+    can_edit: status === 'ok' && data?.can_edit === true,
+    edit_note: typeof data?.edit_note === 'string' && data.edit_note ? data.edit_note : null,
+  };
+}
+
+/**
+ * Proposes a change of one block of a file (POST /api/github/repos/{name}/edit, v7 9q). Nothing is written to GitHub:
+ * the answer is the approval card (`{ status: "action_proposed", action }`), approved with the usual approve call.
+ * A refusal is an ApiError whose `code` is the short code of the server (422) or TOO_MANY_REQUESTS (429).
+ */
+export async function proposeGithubEdit(name, { path, old, new: replacement }) {
+  let response;
+  try {
+    response = await fetch(`${API_URL}/api/github/repos/${encodeURIComponent(name)}/edit`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ path, old, new: replacement }),
+    });
+  } catch {
+    throw new ApiError(0, 'NETWORK_ERROR', 'Could not reach the server.');
+  }
+
+  let data = null;
+  try {
+    data = await response.json();
+  } catch {
+    if (response.ok) {
+      throw new ApiError(response.status, 'INVALID_RESPONSE', 'Received an invalid response from the server.');
+    }
+  }
+
+  if (!response.ok) {
+    const fallbackCode = response.status === 401 ? 'UNAUTHENTICATED' : 'SERVER_ERROR';
+    throw new ApiError(
+      response.status,
+      data?.error?.code || fallbackCode,
+      data?.error?.message || 'Could not propose this change.',
+      parseRetryAfter(response),
+    );
+  }
+  return {
+    status: typeof data?.status === 'string' ? data.status : '',
+    action: data?.action && typeof data.action === 'object' ? data.action : null,
+  };
+}
+
+/**
  * Fetches active people handles for the `+` target picker (GET /api/people/handles, v7 section 9l / C1).
  * Keeps only `{ username }` so extra fields can never reach the screen.
  */
