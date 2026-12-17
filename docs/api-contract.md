@@ -43,6 +43,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Slack and Jira tabs (9o): `GET /api/slack/channels/{name}/messages`, `GET /api/jira/projects/{key}/items`, `POST /api/browse/refresh`; read only, same `404` for everything the person may not see; no schema change | **S6-09** |
 | GitHub tab (9q): `GET /api/github/repos/{name}/map`; read only, the same access decision and the same `404` body as `/folders`; no schema change | **S6-27** |
 | GitHub tab file view and change proposal (9q): `GET /api/github/repos/{name}/file?path=` (the stored, masked text), `POST /api/github/repos/{name}/edit` (a `github_pr` approval card, origin `command`; the existing executor opens the pull request after approval); errors `PATCH_NOT_APPLICABLE`, `RISKY_CHANGE`, `NO_WRITE_PERMISSION`, `NOT_EDITABLE` (`422`), `429`; no schema change | **S6-28** |
+| Search in the Slack, Jira and GitHub tabs (9r): `GET /api/slack/search?q=`, `GET /api/jira/search?q=`, `GET /api/github/search?q=`; read only, the scope of each tab's read endpoint, `422` for a bad query, `429`; no schema change | **S6-29** |
 | Repository access and Connect GitHub (9m C1, C3, C4): `repo:<name>` targets and the access rule, `GET /api/github/repos`, `/folders`, `GET /api/github/connect`, `/callback`, `github_linked`, `GET /api/admin/repos`, `/add`, `/remove`, the GitHub sync step, the new `no_access` / `needs_target` sentences, reason codes `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, errors `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`; schema 13 | **S6-02** |
 | Repository files and the repo map (9m C2 start, C4 map): files read in the GitHub sync (`secret_file`, `binary`, `too_large` never read), an AI-written map (a line per file, folder and the repository), automatic updates with a daily limit, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, error `MAP_LINE_REFUSED`, audit step `repo_map`; no schema change | **S6-03** |
 | Repository question (9m C2): `repo:` questions are answered from file excerpts (selection by question words, limits `REPO_QUESTION_MAX_FILES` / `_LINES`, the folder map lines as context), `sources[]` items with `source: "github"`, `path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`, schema 15 (`github` in `suspicious_messages.source` and `detector_scores.source`), `message_count` counts files too | **S6-04** |
@@ -1033,6 +1034,26 @@ The **GitHub** tab of the web app (top menu, next to Slack and Jira) lists `GET 
   any other origin is refused (`RISKY_CHANGE`).
 - At most 20 proposals per person per hour (in memory): the next one is `429 TOO_MANY_REQUESTS` with `Retry-After` (refused proposals do not count).
 - Audit: one `action` row per proposal (`ok`, or `stopped` with the reason code); never a text, a path or code.
+
+## 9r. Search in the Slack, Jira and GitHub tabs (v7, S6-29)
+
+`GET /api/slack/search?q=`, `GET /api/jira/search?q=` and `GET /api/github/search?q=` need a session (`401` first, before the query is read). `q` is
+given once, trimmed, 2 to 100 characters, plain text (no wildcard, no pattern); anything else is `422 INVALID_REQUEST`.
+
+- **Scope = what the tab can open.** Every source is resolved by the same functions as the tab's own read endpoint (`browse/access.py`: a channel
+  by name for a member, a project by key, a repository by name; the blocked list always wins; no new access rule). A source the person cannot open
+  is never searched. Only stored clean text is searched (`clean_text`, and `github_files.clean_text`); a record the detector did not clear
+  (`is_suspicious` is not 0) is never found, and neither are a `withheld` or `skipped` file (its name included). Slack and Jira look at the same
+  last 30 days as the tabs.
+- **Matching:** case-insensitive for plain ASCII letters (SQLite `LIKE`; other letters match in the same case), `%`, `_` and `\` in the query are
+  escaped (`ESCAPE`) so they match themselves; the SQL is parameterized. A Slack message is matched on the text as the tab shows it, so an id behind a mention is never found.
+- **Answer:** at most 50 results (per source, newest first for Slack and Jira, repository name then path for GitHub) and `truncated`.
+  - Slack: `{"query", "results": [{"type": "channel", "channel"} | {"type": "message", "channel", "ts", "author", "sent_at", "text"}], "truncated"}`.
+  - Jira: `{"query", "results": [{"key", "project", "title", "status", "updated_at"}], "truncated"}`; issues only (title, description or key).
+  - GitHub: `{"query", "results": [{"type": "file", "repo", "path"} | {"type": "line", "repo", "path", "line_no", "text"}], "truncated"}`; a line is cut at 300 characters.
+  No id, e-mail or raw text; the texts are the masked ones of the tabs (`[REDACTED]`).
+- At most 60 searches per person per minute, the three tabs together (in memory): the next one is `429 TOO_MANY_REQUESTS` with `Retry-After`.
+- No AI call, no Slack, Jira or GitHub call, no audit row (so the query text is never stored).
 
 ## 10. Errors — every error has the same format
 

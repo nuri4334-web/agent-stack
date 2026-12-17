@@ -37,6 +37,10 @@ The **GitHub** tab (S6-27) sits next to them: the repositories the person may as
 question), and for each one the robot's repository map (a line per folder and file, plain text; files are never shown). Read only,
 no AI call, no audit row. See `docs/api-contract.md` section 9q.
 
+Each of the three tabs has a **search box** on top (S6-29): type at least 2 characters and press Search (or Enter) to find channels and messages, Jira tasks, or
+repository file names and file lines. It searches only what the person may open in that tab (the tab's own rule), never a message, task or file the security
+check held back, and shows the same masked text. Clear returns to the normal view. See `docs/api-contract.md` section 9r.
+
 ## End-to-end test
 
 After setting up the Python server environment and running `npm install` in `web/`, install the headless browser once with `npx playwright install chromium` and run the full demo browser suite from `web/` with `npm run e2e`. Playwright automatically starts and stops both the Vite frontend and an isolated local server backed by `AI_PROVIDER=fake` and a temporary seeded SQLite database (deleted when the run finishes, without touching `.env`), verifies that every browser request stays on `localhost`, and writes failure traces and screenshots to `web/e2e-results/`.

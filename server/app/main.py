@@ -1270,3 +1270,67 @@ def github_repo_edit(
         limited.headers["Retry-After"] = str(result)
         return limited
     return result
+
+
+# --- S6-29 search in the Slack, Jira and GitHub tabs (read only) ---
+from .browse import search as browse_search  # noqa: E402  (imported here so each card keeps to its own block)
+
+# At most 60 searches per person per minute, all three tabs together (in memory; a restart forgets it).
+browse_search_limiter = EditLimiter(maximum=60, seconds=60)
+
+
+def read_search_query(request: Request) -> str:
+    """The one `?q=` value, trimmed, 2 to 100 characters; anything else is a 422 (the same body as other bad input)."""
+    values = request.query_params.getlist("q")
+    query = browse_search.clean_query(values[0]) if len(values) == 1 else None
+    if query is None:
+        raise RequestValidationError([])
+    return query
+
+
+_SEARCH_ERRORS = {**_BROWSE_ERRORS, 429: {"model": ErrorResponse}}
+
+
+def _search_limited(person: SignedInPerson) -> JSONResponse | None:
+    wait = browse_search_limiter.take((settings.DATABASE_PATH, person.id))
+    if wait is None:
+        return None
+    limited = error_response(429, "TOO_MANY_REQUESTS", "Too many requests. Try again later.")
+    limited.headers["Retry-After"] = str(wait)
+    return limited
+
+
+@app.get("/api/slack/search", responses=_SEARCH_ERRORS)
+def slack_search(
+    person: SignedInPerson = Depends(current_person),  # first: the session before the query; no audit row
+    query: str = Depends(read_search_query),
+):
+    """Channel names and messages of the channels the person may open in the Slack tab. No AI call, no Slack call."""
+    if (limited := _search_limited(person)) is not None:
+        return limited
+    with _database() as connection:
+        return browse_search.slack_search(connection, person, query, now=_utc_now)
+
+
+@app.get("/api/jira/search", responses=_SEARCH_ERRORS)
+def jira_search(
+    person: SignedInPerson = Depends(current_person),
+    query: str = Depends(read_search_query),
+):
+    """Issues of the projects the person may open in the Jira tab. No AI call, no Jira call."""
+    if (limited := _search_limited(person)) is not None:
+        return limited
+    with _database() as connection:
+        return browse_search.jira_search(connection, person, query, now=_utc_now)
+
+
+@app.get("/api/github/search", responses=_SEARCH_ERRORS)
+def github_search(
+    person: SignedInPerson = Depends(current_person),
+    query: str = Depends(read_search_query),
+):
+    """File names and file lines of the repositories the person may open in the GitHub tab. No AI call, no GitHub call."""
+    if (limited := _search_limited(person)) is not None:
+        return limited
+    with _database() as connection:
+        return browse_search.github_search(connection, person, query)
