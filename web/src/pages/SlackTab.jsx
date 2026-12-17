@@ -3,6 +3,7 @@ import { approveAction, askQuestion, getChannels, getSlackMessages, refreshBrows
 import ActionCard from '../components/ActionCard';
 import BrowseText from '../components/BrowseText';
 import Card from '../components/Card';
+import TabSearch from '../components/TabSearch';
 import { BROWSE_TEXTS, slackPostCommand } from '../browse';
 import { formatLocalTime } from '../format';
 
@@ -205,6 +206,7 @@ function SlackTabInner({ target, onSelectTarget, onSessionLost }) {
       </aside>
 
       <Card className="browse-main">
+        <TabSearch tab="slack" onPick={(result) => onSelectTarget?.(result.channel)} onSessionLost={onSessionLost} />
         {!target ? (
           <p className="browse-note">{BROWSE_TEXTS.chooseChannel}</p>
         ) : (

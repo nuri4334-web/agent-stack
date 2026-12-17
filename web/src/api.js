@@ -1110,6 +1110,52 @@ export async function getJiraItems(key, options = {}) {
   };
 }
 
+/**
+ * Searches one tab (GET /api/{slack|jira|github}/search?q=, v7 9r). Returns { results, truncated }; keeps only the
+ * fixed fields of each result (plain text, no ids).
+ */
+export async function searchTab(tab, query) {
+  if (tab !== 'slack' && tab !== 'jira' && tab !== 'github') throw new Error('Unknown tab.');
+  const data = await userGet(`/api/${tab}/search?q=${encodeURIComponent(query)}`, 'Could not search.');
+  const text = (value) => (typeof value === 'string' ? value : '');
+  const list = Array.isArray(data?.results) ? data.results : [];
+  const results = list
+    .filter((entry) => entry && typeof entry === 'object')
+    .map((entry) => {
+      if (tab === 'slack') {
+        return entry.type === 'channel'
+          ? { type: 'channel', channel: text(entry.channel) }
+          : {
+              type: 'message',
+              channel: text(entry.channel),
+              ts: text(entry.ts),
+              author: text(entry.author),
+              sent_at: text(entry.sent_at),
+              text: text(entry.text),
+            };
+      }
+      if (tab === 'jira') {
+        return {
+          key: text(entry.key),
+          project: text(entry.project),
+          title: text(entry.title),
+          status: typeof entry.status === 'string' && entry.status ? entry.status : null,
+          updated_at: text(entry.updated_at),
+        };
+      }
+      return entry.type === 'file'
+        ? { type: 'file', repo: text(entry.repo), path: text(entry.path) }
+        : {
+            type: 'line',
+            repo: text(entry.repo),
+            path: text(entry.path),
+            line_no: Number.isInteger(entry.line_no) ? entry.line_no : null,
+            text: text(entry.text),
+          };
+    });
+  return { results, truncated: data?.truncated === true };
+}
+
 /** Status names an issue can move to now, read live from Jira (GET /api/jira/issues/{key}/transitions, v7 9p). */
 export async function getJiraTransitions(key) {
   const data = await userGet(

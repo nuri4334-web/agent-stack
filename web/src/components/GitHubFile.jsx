@@ -10,12 +10,29 @@ import {
 } from '../browse';
 import ActionCard from './ActionCard';
 
-/** The lines of a file with their numbers: plain text only (text nodes, no HTML, no link, no image). */
-export function FileLines({ lines = [] }) {
+/** Brings a line (from a search result) to the middle of the view; where the browser cannot scroll, nothing happens. */
+function scrollToCenter(element) {
+  if (element && typeof element.scrollIntoView === 'function') element.scrollIntoView({ block: 'center' });
+}
+
+const MARK_MS = 4000;
+
+/**
+ * The lines of a file with their numbers: plain text only (text nodes, no HTML, no link, no image).
+ * `focusLine` (1-based, from a search result) is scrolled into view; `marked` adds the highlight class to it.
+ * A line number beyond the file matches no line: nothing is scrolled or marked.
+ */
+export function FileLines({ lines = [], focusLine = null, marked = false }) {
   return (
     <pre className="github-file-code mono" data-testid="github-file-lines">
       {numberedLines(lines).map((line) => (
-        <span key={line.no} className="github-file-line" data-testid={`github-file-line-${line.no}`}>
+        <span
+          key={line.no}
+          ref={line.no === focusLine ? scrollToCenter : undefined}
+          className={`github-file-line${line.no === focusLine && marked ? ' github-file-line-focus' : ''}`}
+          data-testid={`github-file-line-${line.no}`}
+          data-focus={line.no === focusLine ? 'true' : undefined}
+        >
           <span className="github-file-no" aria-hidden="true">
             {line.no}
           </span>
@@ -32,7 +49,7 @@ export function FileLines({ lines = [] }) {
  * a change that becomes a pull request through the approval card. The screen never talks to GitHub: it reads the file
  * from the server, proposes a change to the server and approves with the usual approve call (ActionCard).
  */
-export default function GitHubFile({ repo, path, onBack, onSessionLost }) {
+export default function GitHubFile({ repo, path, focusLine = null, onBack, onSessionLost }) {
   const [state, setState] = useState({ phase: 'loading', file: null });
   const [tick, setTick] = useState(0);
   const [editing, setEditing] = useState(false);
@@ -40,6 +57,7 @@ export default function GitHubFile({ repo, path, onBack, onSessionLost }) {
   const [sending, setSending] = useState(false);
   const [note, setNote] = useState('');
   const [proposed, setProposed] = useState(null);
+  const [marked, setMarked] = useState(focusLine !== null); // the highlight of a search result line, for a few seconds
   const lostRef = useRef(onSessionLost);
   useEffect(() => {
     lostRef.current = onSessionLost;
@@ -64,6 +82,12 @@ export default function GitHubFile({ repo, path, onBack, onSessionLost }) {
       cancelled = true;
     };
   }, [repo, path, tick]);
+
+  useEffect(() => {
+    if (focusLine === null) return undefined;
+    const timer = setTimeout(() => setMarked(false), MARK_MS);
+    return () => clearTimeout(timer);
+  }, [focusLine]);
 
   const file = state.file;
 
@@ -200,7 +224,7 @@ export default function GitHubFile({ repo, path, onBack, onSessionLost }) {
               </div>
             </div>
           ) : (
-            <FileLines lines={file.lines} />
+            <FileLines lines={file.lines} focusLine={focusLine} marked={marked} />
           )}
           {note && (
             <p className="browse-note" role="alert" data-testid="github-file-note">

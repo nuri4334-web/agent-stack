@@ -466,6 +466,12 @@ placeholder, secret, risky path or masked line is accepted (`browse/github_file.
 after approval by the existing `github_pr` executor, which checks the live write permission and that the file is unchanged. At most 20
 proposals per person per hour. Neither endpoint calls the AI or GitHub; a proposal writes one `action` audit row (a code, never a text).
 
+S6-29 adds search to the Slack, Jira and GitHub tabs (`GET /api/slack/search`, `/api/jira/search`, `/api/github/search`, `browse/search.py`). The scope of a
+search is the scope of the tab: each channel, project and repository is first resolved by `browse/access.py` (the functions of the tab's own read
+endpoint, the blocked list wins), and only stored `clean_text` of rows the detector cleared (`is_suspicious = 0`) is searched; `withheld` and `skipped`
+files are not. The query is 2 to 100 characters, plain text (`LIKE` with `ESCAPE`, parameterized), at most 50 results with `truncated`, at most 60
+searches per person per minute (`429`). No AI call, no external call, no audit row (the query text is never stored). Tests: `tests/test_s6_29_search.py`.
+
 ### Code fix suggestions (S6-06)
 
 After every sync (the automatic loop, "Sync now") an `assistant` step runs after the GitHub step. It needs `GITHUB_TOKEN`

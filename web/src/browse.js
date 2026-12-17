@@ -38,6 +38,32 @@ export const GITHUB_TEXTS = {
   collapseAll: 'Collapse all',
 };
 
+/** Texts of the search box of the Slack, Jira and GitHub tabs (S6-29). */
+export const SEARCH_TEXTS = {
+  placeholder: 'Search…',
+  search: 'Search',
+  clear: 'Clear',
+  noResults: 'No results.',
+  searching: 'Searching…',
+  tooShort: 'Type at least 2 characters.',
+  tooMany: 'Too many searches. Try again in a minute.',
+  moreResults: 'Showing the first 50 results. Narrow your search.',
+  channelResult: 'Channel',
+};
+
+/** A stable key for one search result (never the array index). */
+export function searchResultKey(tab, result) {
+  if (tab === 'slack') return result.type === 'channel' ? `channel:${result.channel}` : `message:${result.channel}:${result.ts}`;
+  if (tab === 'jira') return `issue:${result.key}`;
+  return `${result.type}:${result.repo}:${result.path}:${result.line_no ?? ''}`;
+}
+
+/** The query as the server wants it: trimmed, 2 to 100 characters; null when it cannot be searched. */
+export function searchQuery(value) {
+  const text = typeof value === 'string' ? value.trim() : '';
+  return text.length >= 2 && text.length <= 100 ? text : null;
+}
+
 const URL_PATTERN = /https?:\/\/\S+/gi;
 const TRAILING = '.,;:!?)';
 

@@ -6075,3 +6075,24 @@ textarea.browse-input.github-file-editor {
 .browse-map-folder {
   font-weight: 700;
 }
+
+/* S6-29 search box of the Slack, Jira and GitHub tabs */
+.tab-search {
+  margin-bottom: 16px;
+}
+
+.tab-search .browse-compose .browse-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.tab-search-result {
+  grid-template-columns: minmax(0, 1fr);
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+/* S6-29 fix: the line a search result points to (theme variables only) */
+.github-file-line-focus {
+  background-color: var(--info-soft);
+}

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { getGithubRepoMap, getGithubRepos } from '../api';
 import BrowseText from '../components/BrowseText';
 import Card from '../components/Card';
 import GitHubFile from '../components/GitHubFile';
+import TabSearch from '../components/TabSearch';
 import {
   BROWSE_TEXTS,
   GITHUB_TEXTS,
@@ -95,14 +96,26 @@ export function GitHubMapList({ lines = [], onOpenFile, expanded = null, onExpan
   );
 }
 
-function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
+function GitHubTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult, onSessionLost }) {
   const [repos, setRepos] = useState(null);
   const [reposError, setReposError] = useState(false);
   const [view, setView] = useState({ phase: target ? 'loading' : 'idle', map: null });
   const [listTick, setListTick] = useState(0);
   const [pageTick, setPageTick] = useState(0);
-  const [openFile, setOpenFile] = useState(null);
   const [expanded, setExpanded] = useState(null); // null = the default; kept while a file is open (no browser storage)
+  const [openFile, setOpenFile] = useState(jump && jump.repo === target ? jump.path : null);
+  const [focusLine, setFocusLine] = useState(jump && jump.repo === target ? jump.line : null); // from a line result
+  const jumpN = jump ? jump.n : 0;
+  const [seenJump, setSeenJump] = useState(jumpN);
+  if (jump && jump.repo === target && seenJump !== jumpN) {
+    // A search result points to a file of this repository: open it (a result of another repository rebuilds the tab).
+    setSeenJump(jumpN);
+    setOpenFile(jump.path);
+    setFocusLine(jump.line);
+  }
+  useEffect(() => {
+    if (jump && jump.repo === target) onJumpDone?.(jump.n);
+  }, [jump, target, onJumpDone]);
 
   const lostSession = useCallback(
     (err) => {
@@ -210,6 +223,7 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
       </aside>
 
       <Card className="browse-main">
+        <TabSearch tab="github" onPick={onPickResult} onSessionLost={onSessionLost} />
         {!target ? (
           <p className="browse-note">{GITHUB_TEXTS.chooseRepo}</p>
         ) : (
@@ -227,10 +241,14 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
             )}
             {view.phase === 'ready' && openFile !== null && (
               <GitHubFile
-                key={openFile}
+                key={`${openFile}:${focusLine ?? ''}`}
                 repo={target}
                 path={openFile}
-                onBack={() => setOpenFile(null)}
+                focusLine={focusLine}
+                onBack={() => {
+                  setOpenFile(null);
+                  setFocusLine(null);
+                }}
                 onSessionLost={onSessionLost}
               />
             )}
@@ -250,7 +268,10 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
                   </p>
                 )}
                 {map.lines.length > 0 ? (
-                  <GitHubMapList lines={map.lines} onOpenFile={setOpenFile} expanded={expanded} onExpandedChange={setExpanded} />
+                  <GitHubMapList lines={map.lines} onOpenFile={(path) => {
+                      setFocusLine(null);
+                      setOpenFile(path);
+                    }} expanded={expanded} onExpandedChange={setExpanded} />
                 ) : (
                   !notReady && (
                     <p className="browse-note" data-testid="github-map-empty">
@@ -269,7 +290,23 @@ function GitHubTabInner({ target, onSelectTarget, onSessionLost }) {
 
 /** The tab of one repository: a new repository starts from a clean state (the key). */
 export default function GitHubTab({ target = null, onSelectTarget, onSessionLost }) {
+  const [jump, setJump] = useState(null); // the file a search result points to (kept while the tab is rebuilt)
+  const counter = useRef(0);
+  const done = useCallback((n) => setJump((current) => (current?.n === n ? null : current)), []);
+  const pick = (result) => {
+    counter.current += 1;
+    setJump({ repo: result.repo, path: result.path, line: result.type === 'line' ? result.line_no : null, n: counter.current });
+    if (result.repo !== target) onSelectTarget?.(result.repo);
+  };
   return (
-    <GitHubTabInner key={target || ''} target={target} onSelectTarget={onSelectTarget} onSessionLost={onSessionLost} />
+    <GitHubTabInner
+      key={target || ''}
+      target={target}
+      jump={jump}
+      onJumpDone={done}
+      onSelectTarget={onSelectTarget}
+      onPickResult={pick}
+      onSessionLost={onSessionLost}
+    />
   );
 }

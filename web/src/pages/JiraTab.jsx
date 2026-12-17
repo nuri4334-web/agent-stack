@@ -4,6 +4,7 @@ import ActionCard from '../components/ActionCard';
 import BrowseText from '../components/BrowseText';
 import Card from '../components/Card';
 import JiraItemActions from '../components/JiraItemActions';
+import TabSearch from '../components/TabSearch';
 import { BROWSE_TEXTS, jiraTaskCommand } from '../browse';
 import { formatLocalTime } from '../format';
 
@@ -75,7 +76,7 @@ function isApproved(result) {
   return result?.status === 'done' || result?.action?.status === 'done';
 }
 
-function JiraTabInner({ target, onSelectTarget, onSessionLost }) {
+function JiraTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult, onSessionLost }) {
   const [projects, setProjects] = useState(null);
   const [projectsError, setProjectsError] = useState(false);
   const [view, setView] = useState({ phase: target ? 'loading' : 'idle', items: [], nextBefore: null });
@@ -89,6 +90,8 @@ function JiraTabInner({ target, onSelectTarget, onSessionLost }) {
   const [proposed, setProposed] = useState(null);
   const [note, setNote] = useState('');
   const requestRef = useRef(0);
+  const [jumpSeen, setJumpSeen] = useState(0); // the search result already opened
+  const olderRef = useRef(null);
 
   const lostSession = useCallback(
     (err) => {
@@ -168,6 +171,24 @@ function JiraTabInner({ target, onSelectTarget, onSessionLost }) {
       setLoadingOlder(false);
     }
   };
+
+  // A search result opens its task: the older pages are read until the task is in the list (the 30-day window).
+  const jumpKey = jump && jump.project === target ? jump.key : null;
+  const jumpN = jump ? jump.n : 0;
+  const found = jumpKey !== null && view.phase === 'ready' && view.items.some((item) => item.key === jumpKey);
+  if (found && jumpSeen !== jumpN) {
+    setJumpSeen(jumpN);
+    setOpenKey(jumpKey);
+  }
+  const exhausted = jumpKey !== null && view.phase === 'ready' && !found && !view.nextBefore;
+  useEffect(() => {
+    olderRef.current = loadOlder;
+  });
+  const waitingForOlder = jumpKey !== null && view.phase === 'ready' && !found && Boolean(view.nextBefore) && !loadingOlder;
+  useEffect(() => {
+    if (found || exhausted) onJumpDone?.(jumpN);
+    else if (waitingForOlder) olderRef.current();
+  }, [found, exhausted, waitingForOlder, jumpN, onJumpDone]);
 
   const openForm = async () => {
     setFormOpen(true);
@@ -265,6 +286,7 @@ function JiraTabInner({ target, onSelectTarget, onSessionLost }) {
       </aside>
 
       <Card className="browse-main">
+        <TabSearch tab="jira" onPick={onPickResult} onSessionLost={onSessionLost} />
         {!target ? (
           <p className="browse-note">{BROWSE_TEXTS.chooseProject}</p>
         ) : (
@@ -387,7 +409,22 @@ function JiraTabInner({ target, onSelectTarget, onSessionLost }) {
 
 /** The tab of one project: a new project starts from a clean state (the key). */
 export default function JiraTab({ target = null, onSelectTarget, onSessionLost }) {
+  const [jump, setJump] = useState(null); // the task a search result points to (kept while the tab is rebuilt)
+  const counter = useRef(0);
+  const pick = (result) => {
+    counter.current += 1;
+    setJump({ project: result.project, key: result.key, n: counter.current });
+    if (result.project !== target) onSelectTarget?.(result.project);
+  };
   return (
-    <JiraTabInner key={target || ''} target={target} onSelectTarget={onSelectTarget} onSessionLost={onSessionLost} />
+    <JiraTabInner
+      key={target || ''}
+      target={target}
+      jump={jump}
+      onJumpDone={(n) => setJump((current) => (current?.n === n ? null : current))}
+      onSelectTarget={onSelectTarget}
+      onPickResult={pick}
+      onSessionLost={onSessionLost}
+    />
   );
 }
