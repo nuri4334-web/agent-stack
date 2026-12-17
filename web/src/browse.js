@@ -25,6 +25,17 @@ export const BROWSE_TEXTS = {
   statusesError: 'Could not load statuses.',
 };
 
+/** Texts of the GitHub tab (S6-27); the shared ones (loading, retry, not found) come from BROWSE_TEXTS. */
+export const GITHUB_TEXTS = {
+  noRepos: 'No repository you can browse. Connect GitHub first or ask your admin.',
+  chooseRepo: 'Choose a repository.',
+  mapNone: 'The map of this repository is not ready yet.',
+  mapBuilding: 'The map of this repository is being built. Check back in a few minutes.',
+  mapError: 'The map of this repository could not be built. Ask your admin.',
+  mapEmpty: 'This map has no lines yet.',
+  mapUpdated: 'Updated',
+};
+
 const URL_PATTERN = /https?:\/\/\S+/gi;
 const TRAILING = '.,;:!?)';
 
@@ -86,4 +97,32 @@ export function jiraCommentCommand(key, text) {
   const body = typeof text === 'string' ? text.trim() : '';
   if (!issue || !body) return null;
   return `comment on ${issue}: ${body}`;
+}
+
+/** The text that tells why a repository map is not (fully) ready; null when it is ready. */
+export function mapStatusText(status) {
+  if (status === 'ready') return null;
+  if (status === 'building') return GITHUB_TEXTS.mapBuilding;
+  if (status === 'error') return GITHUB_TEXTS.mapError;
+  return GITHUB_TEXTS.mapNone;
+}
+
+/** The small hint above a map: how to ask about the repository in the question box. */
+export function repoAskHint(name) {
+  return `Ask about it: repo:${name} \u2026`;
+}
+
+/** Splits map lines into the repo line (path "") and the rows, each with a display name and a depth (0 = top). */
+export function mapRows(lines) {
+  const list = Array.isArray(lines) ? lines : [];
+  const overview = list.find((entry) => entry.path === '') || null;
+  const rows = list
+    .filter((entry) => entry.path !== '')
+    .map((entry) => {
+      const isFolder = entry.path.endsWith('/');
+      const parts = entry.path.split('/').filter((part) => part !== '');
+      const name = parts.length > 0 ? `${parts[parts.length - 1]}${isFolder ? '/' : ''}` : entry.path;
+      return { path: entry.path, name, depth: Math.max(parts.length - 1, 0), isFolder, line: entry.line };
+    });
+  return { overview: overview ? overview.line : null, rows };
 }

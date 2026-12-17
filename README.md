@@ -33,6 +33,10 @@ Secrets stay `[REDACTED]`; a message the detector found suspicious is shown with
 The tabs only read stored data (no AI call, no audit row). Writing (a Slack message, a new Jira task) goes through the same
 `/api/ask` command and **approval card** as in the chat; the tabs never write by themselves. See `docs/api-contract.md` section 9o.
 
+The **GitHub** tab (S6-27) sits next to them: the repositories the person may ask about with `repo:<name>` (the same rule as the
+question), and for each one the robot's repository map (a line per folder and file, plain text; files are never shown). Read only,
+no AI call, no audit row. See `docs/api-contract.md` section 9q.
+
 ## End-to-end test
 
 After setting up the Python server environment and running `npm install` in `web/`, install the headless browser once with `npx playwright install chromium` and run the full demo browser suite from `web/` with `npm run e2e`. Playwright automatically starts and stops both the Vite frontend and an isolated local server backed by `AI_PROVIDER=fake` and a temporary seeded SQLite database (deleted when the run finishes, without touching `.env`), verifies that every browser request stays on `localhost`, and writes failure traces and screenshots to `web/e2e-results/`.

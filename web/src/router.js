@@ -7,6 +7,7 @@
 //   /invite/<token>            -> invite (<token>)
 //   /slack, /slack/<name>      -> Slack tab (S6-09)
 //   /jira, /jira/<KEY>         -> Jira tab (S6-09)
+//   /github, /github/<name>    -> GitHub tab (S6-27)
 
 export const SECURITY_SECTIONS = [
   'overview',
@@ -40,7 +41,7 @@ export function parseRoute(pathname = '/') {
     return { page: 'chat', target: null, section: null, requestId: null, inviteToken: null };
   }
 
-  const browseMatch = /^\/(slack|jira)(?:\/([^/]+))?$/.exec(normalized);
+  const browseMatch = /^\/(slack|jira|github)(?:\/([^/]+))?$/.exec(normalized);
   if (browseMatch) {
     return {
       page: browseMatch[1],
@@ -100,6 +101,10 @@ export function buildSlackPath(name) {
 
 export function buildJiraPath(key) {
   return key ? `/jira/${encodeURIComponent(key)}` : '/jira';
+}
+
+export function buildGithubPath(name) {
+  return name ? `/github/${encodeURIComponent(name)}` : '/github';
 }
 
 export function buildSecurityPath(section = 'overview') {

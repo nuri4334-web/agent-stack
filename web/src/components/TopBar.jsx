@@ -11,6 +11,7 @@ export function TopBar({
   onSelectSecurity,
   onSelectSlack,
   onSelectJira,
+  onSelectGithub,
   onLogout,
   showAuthNav = true,
 }) {
@@ -81,6 +82,16 @@ export function TopBar({
             >
               <Icon name="hash" size={16} />
               Jira
+            </button>
+            <button
+              type="button"
+              className={`segment nav-link ${activePage === 'github' ? 'segment-active active' : ''}`}
+              aria-current={activePage === 'github' ? 'page' : undefined}
+              data-testid="nav-github"
+              onClick={() => onSelectGithub?.()}
+            >
+              <Icon name="link" size={16} />
+              GitHub
             </button>
             {isAdmin && (
               <button

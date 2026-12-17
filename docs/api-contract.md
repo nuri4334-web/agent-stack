@@ -41,6 +41,7 @@ v3 described Sprint 2 as a whole; v4 adds the Sprint 3 fields; v5 adds the Sprin
 | Settings, schema 12, GitHub client (no endpoint yet): the GitHub and assistant settings, the GitHub and assistant tables, the audit steps `github_sync`, `repo_map`, `assistant` (9m); nothing a user can see changes | **S6-01** |
 | Detector hardening (9n): more invisible characters removed, tag characters outside a flag emoji always suspicious, encoded parts (base64, hex, URL encoding) decoded once and checked, a rule hit counts only with `score >= RULE_MIN_SCORE`, a threshold per source; `possible_misses` in `GET /api/admin/summary`; schema 14 (`audit_events.output_cleaned`) | **S6-18** |
 | Slack and Jira tabs (9o): `GET /api/slack/channels/{name}/messages`, `GET /api/jira/projects/{key}/items`, `POST /api/browse/refresh`; read only, same `404` for everything the person may not see; no schema change | **S6-09** |
+| GitHub tab (9q): `GET /api/github/repos/{name}/map`; read only, the same access decision and the same `404` body as `/folders`; no schema change | **S6-27** |
 | Repository access and Connect GitHub (9m C1, C3, C4): `repo:<name>` targets and the access rule, `GET /api/github/repos`, `/folders`, `GET /api/github/connect`, `/callback`, `github_linked`, `GET /api/admin/repos`, `/add`, `/remove`, the GitHub sync step, the new `no_access` / `needs_target` sentences, reason codes `NO_GITHUB_ACCOUNT`, `REPO_NOT_ALLOWED`, `NOT_REPO_COLLABORATOR`, `NO_GITHUB_DATA`, errors `REPO_BLOCKED`, `GITHUB_NOT_CONFIGURED`; schema 13 | **S6-02** |
 | Repository files and the repo map (9m C2 start, C4 map): files read in the GitHub sync (`secret_file`, `binary`, `too_large` never read), an AI-written map (a line per file, folder and the repository), automatic updates with a daily limit, `GET` / `PUT /api/admin/repos/{repo_id}/map`, `POST /api/admin/repos/{repo_id}/rebuild`, error `MAP_LINE_REFUSED`, audit step `repo_map`; no schema change | **S6-03** |
 | Repository question (9m C2): `repo:` questions are answered from file excerpts (selection by question words, limits `REPO_QUESTION_MAX_FILES` / `_LINES`, the folder map lines as context), `sources[]` items with `source: "github"`, `path`, `start_line`, `end_line`, `removed_messages` items with `source: "github"`, schema 15 (`github` in `suspicious_messages.source` and `detector_scores.source`), `message_count` counts files too | **S6-04** |
@@ -976,6 +977,25 @@ no body, token or Jira text reaches a log or a response. Never: delete, edit a s
 Session required (`401`). Read only: no AI, no audit row. The issue must pass the access rule above, else `404 NOT_FOUND` (`"Not found."`, the same body for every refusal).
 `200 {"transitions": [{"name": "In Progress"}, ...]}` read live from Jira (Jira's order, names only, no ids, no duplicates).
 Jira failed or is not configured → `502 TARGET_ERROR` (`"Could not reach Jira."`).
+
+## 9q. GitHub tab: the repository map (v7, S6-27)
+
+**In effect from:** S6-27. Read only: no AI call, no GitHub call, no `audit_events` row (not even on `401`), like the endpoints of 9o.
+No schema change.
+
+### `GET /api/github/repos/{name}/map`
+- Session required, else `401`. The repository is decided by the **same** function as `GET /api/github/repos/{name}/folders` and as a
+  `repo:<name>` question (9m C1): allowed, not blocked, and the person's linked GitHub account is one of its collaborators. The name is
+  case-insensitive. Anything else (unknown, `excluded`, blocked, not a collaborator, no linked GitHub account, GitHub off) is the same
+  `404 NOT_FOUND`, `"There is no such repository."`.
+- `200 {"repo": "<name>", "map_status": "none" | "building" | "ready" | "error", "map_updated_at": "<time>" | null,
+  "lines": [{"path": "", "line": "..."}, {"path": "src/", "line": "..."}, ...]}`. `lines` are the stored map lines in path order, so the
+  repository line (`path: ""`) is first; a line the security check held back stays `(withheld by the security check)`. A repository without
+  a map answers `map_status: "none"` and `lines: []`.
+- Never returned: `edited`, `file_changed`, `updated_at` of a line, the update history, ids, file text, collaborators. (The admin map of 9m C4
+  has those.)
+
+The **GitHub** tab of the web app (top menu, next to Slack and Jira) lists `GET /api/github/repos` and shows this map as plain text.
 
 ## 10. Errors — every error has the same format
 

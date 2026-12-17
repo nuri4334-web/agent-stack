@@ -929,18 +929,12 @@ def github_repos(person: SignedInPerson = Depends(current_person)) -> dict:
 )
 def github_repo_folders(name: str, person: SignedInPerson = Depends(current_person)):
     # One 404 body for every repository the person may not ask about (unknown, not allowed, blocked, not a collaborator).
-    lowered = name.lower()
+    # browse_access is imported in the S6-09 block below (resolved at call time).
     with _database() as connection:
-        github_id = person.github_account_id
-        decision = None
-        if github_id and github_selection.repo_names_in_question(f"repo:{lowered}") == [lowered]:
-            decision = github_selection.decide_repo_access(
-                [lowered], github_selection.question_time_repos(connection),
-                github_selection.collaborator_repo_ids(connection, github_id), github_id,
-            )
-        if decision is None or decision.reason_code or len(decision.channel_ids) != 1:
+        repo_id = browse_access.github_repo_id(connection, person, name)
+        if repo_id is None:
             return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
-        return {"folders": github_selection.repo_folders(connection, decision.channel_ids[0])}
+        return {"folders": github_selection.repo_folders(connection, repo_id)}
 
 
 @app.get("/api/admin/repos", responses=_ERRORS)
@@ -1191,3 +1185,18 @@ def jira_issue_transitions(key: str, person: SignedInPerson = Depends(current_pe
         if transition.name not in names:
             names.append(transition.name)
     return {"transitions": [{"name": name} for name in names]}
+
+
+# --- S6-27 GitHub tab: the repository map (read only) ---
+@app.get(
+    "/api/github/repos/{name:path}/map",
+    responses={401: {"model": ErrorResponse}, 404: {"model": ErrorResponse}, 500: {"model": ErrorResponse}},
+)
+def github_repo_map(name: str, person: SignedInPerson = Depends(current_person)):
+    """The map lines of a repository the person may ask about; the same decision and the same 404 body as the folder
+    list. No AI call, no GitHub call, no audit row (like the other browse endpoints)."""
+    with _database() as connection:
+        repo_id = browse_access.github_repo_id(connection, person, name)
+        if repo_id is None:
+            return error_response(404, "NOT_FOUND", _REPO_NOT_FOUND)
+        return browse_read.github_repo_map(connection, repo_id, name.lower())

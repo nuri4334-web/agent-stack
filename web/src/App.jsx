@@ -6,12 +6,14 @@ import Spinner from './components/Spinner';
 import TopBar from './components/TopBar';
 import Chat, { ChatAnswerView } from './pages/Chat';
 import Invite from './pages/Invite';
+import GitHubTab from './pages/GitHubTab';
 import JiraTab from './pages/JiraTab';
 import Login, { LoginNotice } from './pages/Login';
 import SlackTab from './pages/SlackTab';
 import Security, { MaskedTextsTable, SecurityEventsTable } from './pages/Security';
 import {
   buildChatPath,
+  buildGithubPath,
   buildJiraPath,
   buildRequestPath,
   buildSecurityPath,
@@ -122,7 +124,8 @@ export default function App() {
   const showSecurity = !isInvite && Boolean(currentUser) && route.page === 'security';
   const showSlack = !isInvite && Boolean(currentUser) && route.page === 'slack';
   const showJira = !isInvite && Boolean(currentUser) && route.page === 'jira';
-  const activeNav = showSecurity ? 'security' : (showSlack && 'slack') || (showJira && 'jira') || 'chat';
+  const showGithub = !isInvite && Boolean(currentUser) && route.page === 'github';
+  const activeNav = showSecurity ? 'security' : (showSlack && 'slack') || (showJira && 'jira') || (showGithub && 'github') || 'chat';
 
   return (
     <div className="app">
@@ -134,6 +137,7 @@ export default function App() {
         onSelectSecurity={() => navigate(buildSecurityPath('overview'))}
         onSelectSlack={() => navigate(buildSlackPath())}
         onSelectJira={() => navigate(buildJiraPath())}
+        onSelectGithub={() => navigate(buildGithubPath())}
         onLogout={handleLogout}
       />
 
@@ -171,7 +175,7 @@ export default function App() {
           <SlackTab target={route.target} onSelectTarget={(n) => navigate(buildSlackPath(n))} onSessionLost={handleSessionLost} />
         ) : showJira ? (
           <JiraTab target={route.target} onSelectTarget={(k) => navigate(buildJiraPath(k))} onSessionLost={handleSessionLost} />
-        ) : (
+        ) : showGithub ? <GitHubTab target={route.target} onSelectTarget={(n) => navigate(buildGithubPath(n))} onSessionLost={handleSessionLost} /> : (
           <Chat
             currentUser={currentUser}
             onSessionLost={handleSessionLost}

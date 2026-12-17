@@ -132,3 +132,19 @@ def _comments(connection: sqlite3.Connection, project_id: str, issue_key: str, c
          "masked": text.count(REDACTED)}
         for author, sent_at, text, suspicious in reversed(rows)
     ]
+
+
+def github_repo_map(connection: sqlite3.Connection, repo_id: str, repo_name: str) -> dict:
+    """The repository map as the person sees it: the stored lines in path order (the repo line, path "", first).
+
+    Only the status, its time and the stored lines: no edit marks, no ids, no file text. Never the AI, GitHub or an audit row.
+    """
+    row = connection.execute(
+        "SELECT map_status, map_updated_at FROM github_repos WHERE repo_id = ?", (repo_id,),
+    ).fetchone()
+    map_status, map_updated_at = row if row else ("none", None)
+    lines = [
+        {"path": path, "line": line}
+        for path, line in connection.execute("SELECT path, line FROM repo_map WHERE repo_id = ? ORDER BY path", (repo_id,))
+    ]
+    return {"repo": repo_name, "map_status": map_status, "map_updated_at": map_updated_at, "lines": lines}
