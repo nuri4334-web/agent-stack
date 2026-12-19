@@ -26,7 +26,7 @@ function questionTextbox(page) {
 
 async function signInThroughUi(page, username) {
   await page.goto('/');
-  await expect(page.getByRole('heading', { name: 'Sign In', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Welcome back', exact: true })).toBeVisible();
   await page.getByLabel('Username', { exact: true }).fill(username);
   await page.getByLabel('Password', { exact: true }).fill(LOGIN_CODE);
   await page
