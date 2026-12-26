@@ -9,6 +9,7 @@ import PageShell from '../components/PageShell';
 import TabSearch from '../components/TabSearch';
 import { BROWSE_TEXTS, jiraTaskCommand } from '../browse';
 import { formatLocalTime } from '../format';
+import GrowingTextarea from '../components/GrowingTextarea';
 import Icon from '../Icon';
 import { countViews, filterItems, statusTone } from '../jiraView';
 import { JIRA_TEXTS } from '../redesignTexts';
@@ -379,8 +380,8 @@ function JiraTabInner({ target: targetProp, jump, onJumpDone, onSelectTarget, on
               <TabSearch tab="jira" onPick={onPickResult} onSessionLost={onSessionLost} />
               {formOpen && (
                 <div className="browse-compose browse-task-form">
-                  <input
-                    type="text"
+                  <GrowingTextarea
+                    singleLine
                     className="browse-input"
                     data-testid="jira-task-title"
                     placeholder={BROWSE_TEXTS.taskTitlePlaceholder}
@@ -388,6 +389,7 @@ function JiraTabInner({ target: targetProp, jump, onJumpDone, onSelectTarget, on
                     value={title}
                     maxLength={500}
                     onChange={(event) => setTitle(event.target.value)}
+                    onSubmit={submit}
                   />
                   <select
                     className="browse-select-inline"

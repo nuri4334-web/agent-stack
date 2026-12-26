@@ -8,6 +8,7 @@ import PageShell from '../components/PageShell';
 import TabSearch from '../components/TabSearch';
 import { BROWSE_TEXTS, slackPostCommand } from '../browse';
 import { formatLocalTime } from '../format';
+import GrowingTextarea from '../components/GrowingTextarea';
 import Icon from '../Icon';
 import { SLACK_TEXTS } from '../redesignTexts';
 import { InitialAvatar, ProviderIcon, SideMenuGroup } from '../ui';
@@ -256,8 +257,8 @@ function SlackTabInner({ target, onSelectTarget, onSessionLost, onAskQuestion })
             ))}
           </ul>
           <div className="ask-box">
-            <input
-              type="text"
+            <GrowingTextarea
+              singleLine
               className="ask-input"
               data-testid="slack-ask-input"
               placeholder={SLACK_TEXTS.askPlaceholder}
@@ -265,12 +266,7 @@ function SlackTabInner({ target, onSelectTarget, onSessionLost, onAskQuestion })
               value={askDraft}
               maxLength={300}
               onChange={(event) => setAskDraft(event.target.value)}
-              onKeyDown={(event) => {
-                if (event.key === 'Enter') {
-                  event.preventDefault();
-                  ask(askDraft);
-                }
-              }}
+              onSubmit={() => ask(askDraft)}
             />
             <button
               type="button"

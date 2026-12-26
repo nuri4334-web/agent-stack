@@ -56,6 +56,7 @@ export function TopBar({
   const isSecurityActive = activePage === 'security' || activePage === 'panel';
   const slackLinked = user?.slack_linked === true;
   const jiraLinked = user?.jira_linked === true;
+  const githubLinked = user?.github_linked === true;
   const bellCount = bell?.count || 0;
   const bellBadge = badgeText(bellCount);
 
@@ -144,6 +145,11 @@ export function TopBar({
                         Jira ✓
                       </span>
                     )}
+                    {githubLinked && (
+                      <span className="profile-link-badge" data-provider="github" data-linked="true">
+                        GitHub ✓
+                      </span>
+                    )}
                   </span>
                 </span>
                 <Icon name="chevronDown" size={16} className="profile-caret" />
@@ -161,10 +167,13 @@ export function TopBar({
                     <li className={jiraLinked ? 'conn-linked' : 'conn-missing'}>
                       {jiraLinked ? 'Jira ✓' : 'Jira · Not connected'}
                     </li>
+                    <li className={githubLinked ? 'conn-linked' : 'conn-missing'}>
+                      {githubLinked ? 'GitHub ✓' : 'GitHub · Not connected'}
+                    </li>
                   </ul>
                   <p className="popover-help">
-                    {!slackLinked && !jiraLinked
-                      ? 'Connect your Slack or Jira account from the Chat screen to ask questions.'
+                    {!slackLinked && !jiraLinked && !githubLinked
+                      ? 'Connect your Slack, Jira or GitHub account from the Chat screen to ask questions.'
                       : 'A session lasts at most 8 hours and is deleted on the server when you sign out.'}
                   </p>
                   <button

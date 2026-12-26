@@ -18,6 +18,7 @@ import {
   visibleMapRows,
 } from '../browse';
 import { formatLocalTime } from '../format';
+import GrowingTextarea from '../components/GrowingTextarea';
 import Icon from '../Icon';
 import { GITHUB_PAGE_TEXTS } from '../redesignTexts';
 import { ProviderIcon, SearchBox, SideMenuGroup, StatusPill } from '../ui';
@@ -298,8 +299,8 @@ function GitHubTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult
         ))}
       </ul>
       <div className="ask-box">
-        <input
-          type="text"
+        <GrowingTextarea
+          singleLine
           className="ask-input"
           data-testid="github-ask-input"
           placeholder={GITHUB_PAGE_TEXTS.askPlaceholder}
@@ -307,12 +308,7 @@ function GitHubTabInner({ target, jump, onJumpDone, onSelectTarget, onPickResult
           value={askDraft}
           maxLength={300}
           onChange={(event) => setAskDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (event.key === 'Enter') {
-              event.preventDefault();
-              ask(askDraft);
-            }
-          }}
+          onSubmit={() => ask(askDraft)}
         />
         <button type="button" className="ask-go" data-testid="github-ask-go" disabled={askDraft.trim() === ''} onClick={() => ask(askDraft)}>
           <Icon name="arrowRight" size={16} />

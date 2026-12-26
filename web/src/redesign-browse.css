@@ -422,7 +422,7 @@
   display: flex;
   align-items: center;
   gap: 8px;
-  height: 42px;
+  min-height: 42px;
   padding: 0 5px 0 12px;
   border: 1px solid var(--border-strong);
   border-radius: 12px;
@@ -437,12 +437,16 @@
 .ask-input {
   flex: 1;
   min-width: 0;
-  height: 100%;
+  padding: 9px 0;
   border: none;
   background: transparent;
   color: var(--ink);
   font-size: 14px;
   outline: none;
+}
+
+.ask-input.growing-textarea {
+  --grow-extra: 18px;
 }
 
 .ask-go {

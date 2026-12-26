@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { askQuestion } from '../api';
 import { appendRepoToken, appendTrigger, buildSuggestions, repoNames, suggestionFill } from '../chatSources';
 import { CHAT_TEXTS } from '../redesignTexts';
@@ -13,11 +13,13 @@ import Banner from '../components/Banner';
 import Button from '../components/Button';
 import ConnectCard from '../components/ConnectCard';
 import ErrorBox from '../components/ErrorBox';
+import GrowingTextarea from '../components/GrowingTextarea';
 import StepTrack from '../components/StepTrack';
 import TargetPicker from '../components/TargetPicker';
 import { HowItWorks, MaskedText, SecurityChecklist } from '../SecurityExplain';
 import { clearConnectParams, parseConnectQuery } from '../connectErrors';
 import { formatLocalTime } from '../format';
+import { isComposingKey } from '../keys';
 import { getCurrentSearch } from '../router';
 import {
   SECRET_ALARM_WARNING,
@@ -53,6 +55,8 @@ import {
   uniqueTargetSources,
 } from '../targets';
 
+const QUESTION_MAX = 2000; // the server's limit for a question
+const QUESTION_COUNT_FROM = 1800;
 const NEEDS_TARGET_DEFAULT = 'Which channel, project or repository? Pick one with #, @ or repo:.';
 
 /** Renders an answer, security alerts, 7-step safety track, sources, and summary badges. */
@@ -409,6 +413,7 @@ export function Chat({
   }
 
   const submittingRef = useRef(false);
+  const highlightRef = useRef(null);
   const questionInputRef = useRef(null);
   const cursorPosRef = useRef(startCursor);
   const pendingSelectionRef = useRef(null);
@@ -604,6 +609,11 @@ export function Chat({
   });
   const hasUnknownTarget = questionSegments.some((s) => s.color === 'red');
 
+  // The coloured layer under the box follows its inner scroll.
+  const syncHighlightScroll = useCallback((el) => {
+    if (highlightRef.current) highlightRef.current.scrollTop = el.scrollTop;
+  }, []);
+
   const handleQuestionChange = (e) => {
     const nextValue = e.target.value;
     const rawSelection = e.target.selectionStart;
@@ -683,6 +693,7 @@ export function Chat({
   };
 
   const handleQuestionKeyDown = (e) => {
+    if (e.key === 'Enter' && isComposingKey(e)) return;
     const decision = resolveTargetPickerKey(e.key, {
       open: isPickerOpen,
       shiftKey: Boolean(e.shiftKey),
@@ -693,6 +704,8 @@ export function Chat({
     if (!decision.handled) {
       // Tab in an empty list: close the picker, let the browser move the focus (S6-07).
       if (decision.action === 'close') setPickerDismissed(true);
+      // Enter sends; Shift+Enter is left to the box, which makes a new line.
+      if (e.key === 'Enter' && !e.shiftKey) sendQuestion(e);
       return;
     }
 
@@ -839,6 +852,7 @@ export function Chat({
         <form className="input-row composer" onSubmit={sendQuestion}>
           <div className="question-input-wrapper">
             <div
+              ref={highlightRef}
               className="question-highlight-layer"
               data-testid="question-highlight"
               aria-hidden="true"
@@ -863,16 +877,18 @@ export function Chat({
               )}
             </div>
 
-            <input
-              ref={questionInputRef}
-              type="text"
+            <GrowingTextarea
+              inputRef={questionInputRef}
               className={`text-input ${
                 questionSegments.some((s) => s.color) ? 'has-channel-tokens' : ''
               }`}
-              placeholder="Type your question… (e.g. #dev, @DEV or repo:payments)"
+              placeholder="Ask with #, @ or repo:…"
               value={question}
+              maxLength={QUESTION_MAX}
               onChange={handleQuestionChange}
               onKeyDown={handleQuestionKeyDown}
+              onScroll={(e) => syncHighlightScroll(e.currentTarget)}
+              onResize={syncHighlightScroll}
               autoComplete="off"
               spellCheck={false}
               aria-label="Your question"
@@ -888,6 +904,11 @@ export function Chat({
               onSelect={handleSelectTarget}
             />
           </div>
+          {question.length >= QUESTION_COUNT_FROM && (
+            <div className="question-count" data-testid="question-count">
+              {question.length} / {QUESTION_MAX}
+            </div>
+          )}
           <div className="composer-bar">
             <div className="composer-source">
               <button

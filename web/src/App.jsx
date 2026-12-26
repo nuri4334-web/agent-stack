@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react';
 import { getCurrentUser, logout } from './api';
 import Assistant from './components/Assistant';
 import Card from './components/Card';
@@ -11,7 +11,6 @@ import GitHubTab from './pages/GitHubTab';
 import JiraTab from './pages/JiraTab';
 import Login, { LoginNotice } from './pages/Login';
 import SlackTab from './pages/SlackTab';
-import Security, { MaskedTextsTable, SecurityEventsTable } from './pages/Security';
 import {
   buildChatPath,
   buildGithubPath,
@@ -25,7 +24,9 @@ import {
   replaceUrl,
 } from './router';
 
-export { ChatAnswerView, LoginNotice, MaskedTextsTable, SecurityEventsTable };
+const Security = lazy(() => import('./pages/Security')); // admin pages load when first opened (S7-02)
+export { ChatAnswerView, LoginNotice };
+export { MaskedTextsTable, SecurityEventsTable } from './pages/security/EventTables';
 
 export default function App() {
   // Session state kept strictly in React memory (never localStorage or sessionStorage).
@@ -82,9 +83,7 @@ export default function App() {
     };
   }, []);
 
-  const clearLoginNotice = useCallback(() => {
-    setLoginNotice({ message: '', code: '' });
-  }, []);
+  const clearLoginNotice = useCallback(() => setLoginNotice({ message: '', code: '' }), []);
 
   const handleSessionLost = useCallback(() => {
     setCurrentUser(null);
@@ -151,9 +150,7 @@ export default function App() {
             onGoToChat={() => navigate(buildChatPath())}
           />
         ) : checkingSession ? (
-          <Card>
-            <Spinner label="Checking session…" />
-          </Card>
+          <Card><Spinner label="Checking session…" /></Card>
         ) : showLogin ? (
           <Login
             onLoginSuccess={handleLoginSuccess}
@@ -162,15 +159,17 @@ export default function App() {
             onClearInitialError={clearLoginNotice}
           />
         ) : showSecurity ? (
-          <Security
-            currentUser={currentUser}
-            section={route.section}
-            requestId={route.requestId}
-            onSelectSection={(sec) => navigate(buildSecurityPath(sec))}
-            onOpenRequest={(id) => navigate(buildRequestPath(id))}
-            onBackToChat={() => navigate(buildChatPath())}
-            onSessionLost={handleSessionLost}
-          />
+          <Suspense fallback={<Card><Spinner label="Loading…" /></Card>}>
+            <Security
+              currentUser={currentUser}
+              section={route.section}
+              requestId={route.requestId}
+              onSelectSection={(sec) => navigate(buildSecurityPath(sec))}
+              onOpenRequest={(id) => navigate(buildRequestPath(id))}
+              onBackToChat={() => navigate(buildChatPath())}
+              onSessionLost={handleSessionLost}
+            />
+          </Suspense>
         ) : showSlack ? (
           <SlackTab target={route.target} onSelectTarget={(n) => navigate(buildSlackPath(n))} onSessionLost={handleSessionLost} onAskQuestion={handleAskQuestion} />
         ) : showJira ? (
