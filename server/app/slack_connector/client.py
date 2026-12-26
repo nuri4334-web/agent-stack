@@ -130,7 +130,8 @@ class HttpxSlackClient:
         self._http.close()
 
 
-def paginate(client: SlackClient, endpoint: str, params: dict[str, str], field: str) -> list:
+def paginate(client: SlackClient, endpoint: str, params: dict[str, str], field: str, *,
+             complete: bool = False) -> list:
     """Reads all pages of a list (until next_cursor ends) and joins the "field" lists."""
     items: list = []
     cursor = ""
@@ -146,6 +147,8 @@ def paginate(client: SlackClient, endpoint: str, params: dict[str, str], field: 
         metadata = body.get("response_metadata")
         cursor = metadata.get("next_cursor") if isinstance(metadata, dict) else ""
         if not cursor or not isinstance(cursor, str):
+            if complete and body.get("has_more") is True:  # more pages exist but cannot be asked for
+                raise SlackError("incomplete_response")
             return items
     raise SlackError("page_limit")
 

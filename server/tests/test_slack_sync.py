@@ -301,7 +301,7 @@ def test_from_scratch_refetches_messages(db):
     _sync(db, slack)
     slack.messages["C_DEV"].pop()
     _sync(db, slack, run_id="e5f6")
-    assert _message_count(db, "C_DEV") == 3
+    assert _message_count(db, "C_DEV") == 2  # S7-04: deleted in Slack, gone here too (was 3)
     summary = _sync(db, slack, run_id="f7a8", from_scratch=True)
     assert _message_count(db, "C_DEV") == 2
     assert summary.message_count == 5

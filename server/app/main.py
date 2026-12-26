@@ -23,6 +23,7 @@ from .audit.rules import parse_event_limit
 from . import settings, gateway
 from .data_selection.selection import person_channel_names
 from .database.masked_texts import read_masked_texts
+from .database.retention import purge_old_texts
 from .database.schema import connect, create_tables
 from .filters.detector_check import is_ready
 from .schemas import (
@@ -62,6 +63,7 @@ def cors_options(origins: list[str]) -> dict[str, object]:
 async def lifespan(application: FastAPI):
     ready = is_ready()
     log.info("detector ready" if ready else "detector not available")
+    purge_old_texts()  # S7-04: old masked texts and removed messages
     # S5-11: scheduler start/stop (SYNC_INTERVAL_MINUTES = 0: no loop; sync_scheduler is imported in the S5-11 block)
     scheduler = sync_scheduler.Scheduler(settings.SYNC_INTERVAL_MINUTES)
     scheduler.start()

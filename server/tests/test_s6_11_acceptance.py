@@ -355,7 +355,8 @@ def test_b_the_new_columns_and_their_checks(table):
     try:
         create_tables(connection)
         columns = [r[1] for r in connection.execute(f"PRAGMA table_info({table})")]
-        assert columns[-3:] == ["detector_score", "detector_rule_hit", "detector_version"] or (
+        # S7-04: messages.from_slack comes last
+        assert columns[-4:] == ["detector_score", "detector_rule_hit", "detector_version", "from_slack"] or (
             table == "jira_items" and columns[-4:] == ["detector_score", "detector_rule_hit", "detector_version", "status"]
         )  # S6-10: jira_items.status comes last
         sql = connection.execute("SELECT sql FROM sqlite_master WHERE name = ?", (table,)).fetchone()[0]

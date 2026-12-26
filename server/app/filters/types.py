@@ -9,7 +9,7 @@ from typing import Literal
 
 SECRET_KINDS = (
     "slack_token", "github_token", "aws_key", "google_key", "openai_key", "anthropic_key",
-    "private_key", "env_secret", "db_password", "bearer_token",
+    "private_key", "env_secret", "db_password", "bearer_token", "stripe_key",
 )
 PERSONAL_KINDS = ("email", "phone", "tckn", "iban", "card")
 NAME_KIND = "person"
@@ -17,7 +17,7 @@ KINDS = SECRET_KINDS + PERSONAL_KINDS + (NAME_KIND,)
 
 Kind = Literal[
     "slack_token", "github_token", "aws_key", "google_key", "openai_key", "anthropic_key",
-    "private_key", "env_secret", "db_password", "bearer_token",
+    "private_key", "env_secret", "db_password", "bearer_token", "stripe_key",
     "email", "phone", "tckn", "iban", "card",
     "person",
 ]

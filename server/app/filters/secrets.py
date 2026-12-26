@@ -32,6 +32,9 @@ _CERTAIN_TOKENS = [
     # (at least 40 characters with the prefix). A plain "sk-..." still needs the mark (too many look-alikes).
     ("openai_key", re.compile(_BEFORE + r"sk-(?:proj|svcacct|admin)-[A-Za-z0-9_\-]{32,512}" + _AFTER)),
     ("anthropic_key", re.compile(_BEFORE + r"sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_\-]{80,256}" + _AFTER)),
+    # Stripe: secret and restricted keys and webhook signing secrets. "pk_live_..." is public and not a secret.
+    ("stripe_key", re.compile(_BEFORE + r"(?:sk|rk)[-_](?:live|test)[-_][A-Za-z0-9]{16,512}" + _AFTER)),
+    ("stripe_key", re.compile(_BEFORE + r"whsec_[A-Za-z0-9+/]{16,512}={0,2}" + _AFTER)),
     # A block without its END line (pasted only partly) is masked to the end of the text.
     ("private_key", re.compile(
         r"-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|\Z)")),

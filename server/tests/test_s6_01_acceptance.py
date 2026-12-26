@@ -903,7 +903,7 @@ def _refused(db, table, row):
 
 
 def test_k4_schema_version_is_12_and_stored_in_the_database(db):
-    assert SCHEMA_VERSION == 17  # S6-10 17; S6-02 made it 13, S6-18 14, S6-04 15, S6-26 16 (01-ORTAK-KURALLAR §3)
+    assert SCHEMA_VERSION == 18  # S7-04 18; S6-10 17; S6-02 made it 13, S6-18 14, S6-04 15, S6-26 16 (01-ORTAK-KURALLAR §3)
     assert db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
 
 

@@ -16,11 +16,11 @@ TEXT = "Deniz Aydın: deploy failed, ali@example.com"
 def test_kinds_are_the_shared_list():
     assert SENSITIVE_KINDS == (
         "slack_token", "github_token", "aws_key", "google_key", "openai_key", "anthropic_key",
-        "private_key", "env_secret", "db_password", "bearer_token",
+        "private_key", "env_secret", "db_password", "bearer_token", "stripe_key",  # S7-04
     )
     assert PERSONAL_KINDS == ("email", "phone", "tckn", "iban", "card")
     assert NAME_KIND == "person"
-    assert len(KINDS) == len(set(KINDS)) == 16
+    assert len(KINDS) == len(set(KINDS)) == 17
 
 
 def test_span_has_no_value_field():

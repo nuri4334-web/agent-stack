@@ -562,7 +562,7 @@ def test_sync_writes_and_updates_the_status():
 
 def test_schema_17_status_column_is_last_and_checked():
     info = db("PRAGMA table_info(jira_items)")
-    assert info[-1][1] == "status" and schema.SCHEMA_VERSION == 17
+    assert info[-1][1] == "status" and schema.SCHEMA_VERSION == 18
 
 
 def test_status_check_refuses_a_comment_and_long_or_empty_names(fixture_accounts):
@@ -614,7 +614,7 @@ def test_a_schema_16_database_moves_to_17_in_place(tmp_path):
                     "INSERT INTO actions (id, created_at, expires_at, kind, origin, approver_id, status, payload) "
                     "VALUES (?, 'a', 'b', 'jira_comment', 'command', 1, 'pending', '{}')", ("1" * 32,))
         create_tables(connection)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 17
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 18
         assert connection.execute("SELECT item_key, status FROM jira_items").fetchall() == [("DEV-1", None)]
         assert connection.execute("SELECT id, kind, payload FROM actions").fetchall() == [("0" * 32, "jira_task", '{"k": 1}')]
         with connection:

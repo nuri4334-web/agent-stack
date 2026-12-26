@@ -261,4 +261,5 @@ def test_k6_restricted_text_is_never_in_a_log_an_event_or_an_admin_screen(client
 def test_k8_the_contract_no_longer_promises_deletion_after_7_days():
     contract = (settings.ROOT / "docs" / "api-contract.md").read_text(encoding="utf-8")
     assert "its rows are deleted after 7 days" not in contract
-    assert "Like `masked_texts`, its rows are not deleted yet (future work, S5-K40)." in contract
+    # S7-04: the deletion exists now (was: "its rows are not deleted yet (future work, S5-K40)")
+    assert "Like `masked_texts`, its rows are deleted after `TEXT_RETENTION_DAYS` days" in contract

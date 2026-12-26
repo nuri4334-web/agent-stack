@@ -274,8 +274,11 @@ export function RequestDetail({
   const v6MaskedText =
     useV6Detail && typeof detailData.masked_text === 'string' ? detailData.masked_text : null;
   const v6Removed = useV6Detail && Array.isArray(detailData.removed) ? detailData.removed : [];
+  // S7-04: a text is written before every AI call and for every removed message, so its absence means it was deleted.
+  const sentTextDeleted = useV6Detail && Boolean(detailData.ai_call) && !v6MaskedText;
+  const removedTextDeleted = useV6Detail && Number(group.suspicious_count) > 0 && v6Removed.length === 0;
   const hasWhatAiSaw = useV6Detail
-    ? Boolean(v6MaskedText) || v6Removed.length > 0
+    ? Boolean(v6MaskedText) || v6Removed.length > 0 || sentTextDeleted || removedTextDeleted
     : legacyTexts.length > 0;
 
   return (
@@ -504,12 +507,20 @@ export function RequestDetail({
                       {item.masked_text ? (
                         <MaskedText text={item.masked_text} />
                       ) : (
-                        'The masked text was deleted after 7 days.'
+                        'This text was deleted; texts are kept 7 days by default.'
                       )}
                     </pre>
                   </div>
                 );
               })}
+              {(sentTextDeleted || removedTextDeleted) && (
+                <p className="mini-muted" data-testid="request-text-deleted">
+                  {sentTextDeleted
+                    ? 'The text sent to the AI was deleted'
+                    : 'The text of the removed messages was deleted'}: texts are kept 7 days by default. The counts
+                  are still shown.
+                </p>
+              )}
               {v6MaskedText && (
                 <div className="masked-block">
                   <span className="chip-status chip-neutral">Sent to the AI</span>
