@@ -1,6 +1,6 @@
 # Agent Stack — Web Frontend
 
-User interface skeleton built with React + Vite (S1-07).
+The user interface: chat, Slack / Jira / GitHub tabs, the assistant and the security pages. React + Vite, no router or chart library.
 
 ## How to Run
 
@@ -24,9 +24,9 @@ The UI follows `design/DESIGN.md` (Wise base style plus the "Agent Stack additio
 Every security state explains what happened and why; all those texts live in `src/explain.js`.
 The Inter font files are in `public/fonts/` (OFL 1.1, latin + latin-ext for Turkish letters), so the page makes no request to a font server and needs no font package. Light and dark theme: the round button in the header (saved in this browser), otherwise the system setting.
 
-The Security page has a sidebar with nine sections and a detail page for every question (time per step, AI call, detector scores). Charts are plain HTML/SVG in `src/Charts.jsx` (no chart library). Overview, Activity log and Masked texts use the existing endpoints. **Blocked messages** lists everything kept away from the AI, always masked: it reads `GET /api/admin/flagged` (API contract v6) and, until the server has it, shows the detector's removed messages from `/api/admin/masked-texts`. AI calls, Detector, Channels, People, Slack sync and the detector scores of a question call admin endpoints of an earlier draft; some paths and fields differ from API contract v6 (`/api/admin/sources`, `/api/admin/people`, `/api/admin/requests/{id}` …) and are aligned in S5-07. Until the server answers, those parts say "not connected yet".
+The Security page (admins only) has its own side menu: overview, stopped requests, activity log, actions, AI calls and tokens, flagged messages, masked texts, detector, channels and projects, repositories, people, and sync. Every question has a detail page (time per step, AI call, detector scores). Charts are plain HTML/SVG in `src/Charts.jsx`.
 
-In the chat, when messages were removed as hidden instructions, the person sees who wrote them, in which channel and when (`removed_messages` of `/api/ask`), never their text.
+In the chat, when messages were held back as hidden instructions, the person sees who wrote them, where and when, and can open their masked text in a closed box. Links in it cannot be clicked.
 
 ## Preview without the server
 

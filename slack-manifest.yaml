@@ -1,20 +1,31 @@
-# Agent Stack Slack app: read-only permissions.
+# Agent Stack Slack app: reads the allowed channels, writes only what a signed-in person approved.
 # Setup: api.slack.com/apps -> Create New App -> From a manifest -> paste this file.
 display_information:
   name: agentstack-bot
-  description: Agent Stack demo bot (read only)
+  description: Agent Stack bot (reads allowed channels, sends approved messages)
 features:
   bot_user:
     display_name: agentstack-bot
     always_online: false
 oauth_config:
+  # "Connect Slack" returns here. Must be the same as SLACK_REDIRECT_URI in .env.
+  redirect_urls:
+    - http://localhost:8000/api/slack/callback
   scopes:
+    # "Connect Slack": only who the person is.
+    user:
+      - openid
+      - profile
     bot:
+      # Read (sync)
       - channels:read
       - channels:history
       - groups:read
       - groups:history
       - users:read
+      # Write (an approved message to a channel or to one person)
+      - chat:write
+      - im:write
 settings:
   org_deploy_enabled: false
   socket_mode_enabled: false
