@@ -1,19 +1,31 @@
 # Agent Stack
 
-Security-first AI assistant for company data (Slack). Permission checks, secret masking, prompt-injection defense and attack tests.
+Security-first AI assistant for company data. It connects Slack, Jira and GitHub: people ask questions in one place, and an assistant suggests tasks, messages and code fixes that happen only after someone approves them.
 
-An open source system that gives company data (Slack first) to an AI assistant safely. Core principle: **even if the AI is tricked, nothing leaks.** Security comes from the architecture, not from the model behaving well.
+Core principle: **even if the AI is tricked, nothing leaks.** Security comes from the architecture, not from the model behaving well.
 
-> Status: POC, in development (Sprint 2). Works only with fake data in the test Slack.
+> Status: proof of concept, shown in December 2026. Built for a single computer and used only with fake demo data.
+
+## What it does
+
+- **Ask** about a Slack channel (`#dev`), a Jira project (`@DEV`) or a repository (`repo:payments`). The answer comes with its sources.
+- **Only what you may see.** Every question checks again whether you can open that channel, project or repository. If not, the AI is never called.
+- **Secrets are masked first.** Known kinds of keys and passwords become `[REDACTED]` before anything is stored; names and personal details become labels and come back only on your screen.
+- **Hidden instructions are held back.** A local detector removes messages that try to steer the AI.
+- **Slack, Jira and GitHub tabs** to read, search and write without leaving the page.
+- **An assistant** that tells you about new tasks and mentions, and suggests a code fix for a bug report.
+- **Nothing is written without approval.** A Jira task, a Slack message or a pull request is first shown on a card. Code never goes straight to `main`.
+
+What it does not do yet: network firewall rules, database encryption and HTTPS are left to the installation, and replies inside Slack threads are not read.
 
 ## Folders
 
 | Folder | What is inside? |
 |---|---|
-| `server/` | Python (FastAPI) server: security gateway, Slack connector, AI connection, filters, audit log, database (SQLite). |
-| `web/` | React frontend: chat screen and security panel. It contains no keys. |
+| `server/` | Python (FastAPI) server: security gateway, Slack, Jira and GitHub connectors, assistant, approved actions, AI connection, filters, audit log, database (SQLite). |
+| `web/` | React frontend: chat, Slack / Jira / GitHub tabs, assistant and security pages. It contains no keys. |
 | `demo-data/` | Fake demo data: scenario document, secret catalog examples, seed data. Excluded from secret scanning. |
-| `slack-manifest.yaml` | Ready definition of the Slack app (read-only permissions). |
+| `slack-manifest.yaml` | Ready definition of the Slack app: reads channels, sends approved messages. |
 
 ## Single path rule
 
@@ -34,8 +46,8 @@ The tabs only read stored data (no AI call, no audit row). Writing (a Slack mess
 `/api/ask` command and **approval card** as in the chat; the tabs never write by themselves. See `docs/api-contract.md` section 9o.
 
 The **GitHub** tab (S6-27) sits next to them: the repositories the person may ask about with `repo:<name>` (the same rule as the
-question), and for each one the robot's repository map (a line per folder and file, plain text; files are never shown). Read only,
-no AI call, no audit row. See `docs/api-contract.md` section 9q.
+question), and for each one the repository map (a line per folder and file). A file opens with its line numbers, secrets masked. People with
+write permission can press **Edit** and **Propose change**: after approval it becomes a pull request on a new branch. See `docs/api-contract.md` section 9q.
 
 Each of the three tabs has a **search box** on top (S6-29): type at least 2 characters and press Search (or Enter) to find channels and messages, Jira tasks, or
 repository file names and file lines. It searches only what the person may open in that tab (the tab's own rule), never a message, task or file the security
