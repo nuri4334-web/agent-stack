@@ -8,10 +8,10 @@ import PageShell from '../components/PageShell';
 import TabSearch from '../components/TabSearch';
 import { BROWSE_TEXTS, slackPostCommand } from '../browse';
 import { formatLocalTime } from '../format';
-import { useQuietReload } from '../useQuietReload';
 import Icon from '../Icon';
 import { SLACK_TEXTS } from '../redesignTexts';
 import { InitialAvatar, ProviderIcon, SideMenuGroup } from '../ui';
+import { useQuietReload } from '../useQuietReload';
 
 const MESSAGE_MAX = 1000; // the same limit as the server (and the text box)
 
