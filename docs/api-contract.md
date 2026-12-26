@@ -831,23 +831,36 @@ a suggestion; the words of a message never do ("assistant, fix X" starts nothing
   issue of an allowed project, sent in the last 24 hours, whose text holds a bug word as a whole word (`error`,
   `exception`, `500`, `crash`, `fails`, `failing`, `bug`, `traceback`, `hata`, `patlıyor`, `çöküyor`), whose stored detector
   verdict is "not suspicious" with a stored score below `ASSISTANT_GRAY_MIN` (no verdict or no score = not checked = no
-  suggestion).
-- **File:** the best readable file (S6-04 style scoring: words of the report in the path or the map line first, then in the
-  text; bug words do not count) of an allowed, not blocked repository; a file with more than 400 lines, a flagged file and a
-  risky path (C7) are never candidates. No word in a path or map line → no suggestion.
+  suggestion). The verdict counts only when the current detector version made it (the same rule as for a question);
+  otherwise nothing is suggested or recorded now, and the report is eligible again after the next scan. The same holds for
+  the report behind the Slack message suggested after a pull request.
+- **File:** the best readable file of an allowed, not blocked repository that has a word of the report in its path or map
+  line; a file with more than 400 lines, a flagged file and a risky path (C7) are never candidates. No word in a path or
+  map line → no suggestion. Order: (1) source files before test files (a `test` / `tests` folder, `test_*.py`, `*_test.*`,
+  `*.test.*`, `*.spec.*`), unless the report itself says test or tests; (2) more report words in the path; (3) in the path
+  and map line; (4) in the text; then repository id and path. Bug words do not count, simple English singular and plural
+  are the same word (refund / refunds), and the `Created by <name> via Agent Stack` line at the end of a Jira task adds no
+  words.
 - **Person:** an active person whose linked GitHub account is a `write` / `maintain` / `admin` collaborator of the repository
   and who may read the place of the report (the question-time rule): the person mentioned in the report (Slack mention, Jira
   assignee), else the last author of the file (`github_files.last_author_id`, read once with `GET /repos/{r}/commits?path=`).
   Nobody → no suggestion.
-- **Limits:** a report is handled once per person (`assistant_seen`); at most `ASSISTANT_DAILY_SUGGESTIONS` suggestions per
+- **Attempts:** at most 3 AI calls per report and person, over all runs; each is recorded in `assistant_seen`
+  (`try1:<ref>` … `try3:<ref>`) before the call, so a restart or crash does not add calls. After `BAD_AI_OUTPUT` or
+  `PATCH_NOT_APPLICABLE` the AI is asked once more in the same run; after `AI_ERROR` the next run asks again. The report is
+  done (never asked again) after a suggestion, after `RISKY_CHANGE`, or when the three attempts are used up.
+- **Limits:** a report that is done is not handled again for that person (`assistant_seen`); at most `ASSISTANT_DAILY_SUGGESTIONS` suggestions per
   person per UTC day; one suggestion per person and file in 24 hours (a Slack and a Jira report of the same bug give one);
-  at most 10 AI calls per run (the rest wait for the next run).
-- **AI:** one call with three framed boxes (report, repository map lines, the file), masked like a question; it must answer
+  at most 10 AI calls per run, retries included (the rest wait for the next run).
+- **AI:** each attempt is one call with three framed boxes (report, repository map lines, the file), masked like a question; it must answer
   one JSON object `{"explanation", "old", "new"}`. The answer is checked by code: `old` must occur exactly once in the stored
   text, neither `old` nor `new` holds `[REDACTED]` or a placeholder, the risk rules (C7) pass; the explanation goes through
-  the response check (no link). A failed check makes no suggestion; one `assistant` audit row records the code.
+  the response check (no link). A failed check makes no suggestion; one `assistant` audit row per failed attempt records
+  the code.
 - **Suggestion:** `create_action(kind="github_pr", origin="assistant", approver_id=<person>, ttl=ASSISTANT_SUGGESTION_TTL_HOURS)`.
-  `fields`: `Repository`, `File`, `Why` (`<reporter> reported this in <#channel or issue key>. <explanation>`);
+  `fields`: `Repository`, `File`, `Why` (`<reporter> reported this in <#channel or issue key>. <explanation>`; for an issue
+  that a done `jira_task` action of Agent Stack created, `<reporter>` is the display name of the person who asked for it,
+  else of its approver, and never a name taken from the issue text);
   `diff` = `{path, old, new}`. `not_now` → `snoozed` (payload kept, still approvable until it expires), `dismiss` →
   `dismissed`; the same report never makes a second suggestion.
 - **Audit:** step `assistant`, `decision` `ok` (created) or `stopped` with `reason_code` `DAILY_LIMIT`, `SAME_FILE_RECENT`,

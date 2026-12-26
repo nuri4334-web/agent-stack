@@ -43,6 +43,7 @@ import pytest
 from app import ai, settings, sync_scheduler
 from app.actions import registry, store
 from app.database.schema import connect
+from app.filters import injection
 from app.github_connector.client import GitHubError, HttpxGitHubClient
 from tests import fake_github
 from tests.fake_github import FakeGitHub
@@ -176,8 +177,9 @@ def add_slack(text, *, at=None, channel=DEV, author=REPORTER_SLACK, score=0.1, s
     seq = rows("SELECT count(*) FROM messages WHERE channel_id = ?", (channel,))[0][0] + 1
     ts = f"{int(at.timestamp()):010d}.{seq:06d}"
     execute(
-        "INSERT INTO messages (channel_id, ts, author_id, sent_at, clean_text, is_suspicious, detector_score) "
-        "VALUES (?, ?, ?, ?, ?, ?, ?)", (channel, ts, author, at.isoformat(), text, suspicious, score))
+        "INSERT INTO messages (channel_id, ts, author_id, sent_at, clean_text, is_suspicious, detector_score, "
+        "detector_rule_hit, detector_version) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
+        (channel, ts, author, at.isoformat(), text, suspicious, score, injection.DETECTOR_VERSION))
     return f"slack:{channel}:{ts}"
 
 
@@ -185,8 +187,9 @@ def add_jira(text, *, key="DEV-90", project="10001", assignee=None, at=None, kin
     at = at or NOW - timedelta(minutes=5)
     execute(
         "INSERT INTO jira_items (project_id, item_key, kind, author_id, sent_at, clean_text, is_suspicious, "
-        "assignee_id, detector_score) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
-        (project, key, kind, "acc-mert", at.isoformat(), text, suspicious, assignee if kind == "issue" else None, score))
+        "assignee_id, detector_score, detector_rule_hit, detector_version) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)",
+        (project, key, kind, "acc-mert", at.isoformat(), text, suspicious, assignee if kind == "issue" else None, score,
+         injection.DETECTOR_VERSION))
     return f"jira:{project}:{key}"
 
 
@@ -449,8 +452,8 @@ def test_k1_default_fake_provider_answer_is_not_json_so_nothing_is_suggested(wor
     add_slack(BUG)
     ai.reset_fake_counter()
     run(gh)
-    assert ai.fake_call_count() == 1
-    assert actions() == [] and [e[:2] for e in events()] == [("stopped", "BAD_AI_OUTPUT")]
+    assert ai.fake_call_count() == 2  # asked, and asked once more
+    assert actions() == [] and [e[:2] for e in events()] == [("stopped", "BAD_AI_OUTPUT")] * 2
 
 
 # =====================================================================================================================
@@ -874,18 +877,20 @@ def test_k7_the_trigger_seen_row_is_written_before_the_ai_call_whatever_happens_
     ref = add_slack(BUG)
     fake_ai.answer = "this is not json"
     run(gh)
+    assert seen(ref) == [] and len(seen(f"try1:{ref}")) == 1 and len(seen(f"try2:{ref}")) == 1
+    run(gh)
     assert [(r[0], r[1]) for r in seen(ref)] == [(ref, person_id("ayse"))]
     run(gh)
-    assert len(fake_ai.calls) == 1  # the same trigger is never asked twice
+    assert len(fake_ai.calls) == 3  # the same trigger is asked three times at most
 
 
-def test_k7_an_ai_error_stops_with_ai_error_and_still_writes_the_seen_row(world, gh, fake_ai):
+def test_k7_an_ai_error_stops_with_ai_error_and_writes_only_the_attempt_row(world, gh, fake_ai):
     ref = add_slack(BUG)
     fake_ai.answer = ai.AIError("PROVIDER_ERROR", "down")
     result = run(gh)
     assert result.created == 0 and actions() == []
     assert events() == [("stopped", "AI_ERROR", person_id("ayse"), 1, DEV)]
-    assert len(seen(ref)) == 1
+    assert seen(ref) == [] and len(seen(f"try1:{ref}")) == 1
     calls = rows("SELECT result FROM ai_calls")
     assert len(calls) == 1 and calls[0][0] != "ok"
 
@@ -993,7 +998,7 @@ def test_k7_a_successful_suggestion_writes_the_trigger_and_the_file_seen_rows(wo
     ref = add_slack(BUG)
     run(gh)
     refs = {r[0] for r in seen()}
-    assert refs == {ref, f"file:{PAYMENTS}:{SERVICE}"}
+    assert refs == {ref, f"try1:{ref}", f"file:{PAYMENTS}:{SERVICE}"}
     assert {r[1] for r in seen()} == {person_id("ayse")}
 
 
@@ -1001,10 +1006,11 @@ def test_k7_a_failed_suggestion_writes_no_file_seen_row_so_a_new_report_is_asked
     add_slack(BUG, at=NOW - timedelta(minutes=20))
     fake_ai.answer = "not json"
     run(gh)
+    assert [r for r in seen() if r[0].startswith("file:")] == []
     fake_ai.answer = None
     add_slack(BUG, at=NOW - timedelta(minutes=10))
-    assert run(gh).created == 1
-    assert len(fake_ai.calls) == 2
+    assert run(gh).created == 1  # the older report's third attempt; the newer one is then the same file
+    assert len(fake_ai.calls) == 3
 
 
 def test_k7_the_ai_budget_of_a_run_is_kept_and_the_rest_waits_for_the_next_run(world, gh, fake_ai, monkeypatch):
@@ -1081,8 +1087,9 @@ def test_k7_a_snoozed_suggestion_can_still_be_approved(world, gh, fake_ai, clien
 # =====================================================================================================================
 
 def stop_code():
-    assert len(events()) == 1, events()
+    """The one stop code of a single run: a bad answer is asked once more, so it has two rows; a risky change one."""
     decision, code, person, count, channel = events()[0]
+    assert events() == [events()[0]] * (1 if code == "RISKY_CHANGE" else 2), events()
     assert (decision, person, count, channel) == ("stopped", person_id("ayse"), 1, DEV)
     return code
 
@@ -1351,9 +1358,10 @@ def test_k8_every_stop_writes_one_assistant_row_with_its_code(world, gh, fake_ai
         (ai.AIError("X", "y"), "AI_ERROR"),
     ]):
         fake_ai.answer = answer
+        execute("DELETE FROM messages")  # only the new report: an older one would be tried again
         add_slack(BUG, at=NOW - timedelta(minutes=40 - number))
         run(gh)
-        expected.append(code)
+        expected += [code] * (2 if code in ("BAD_AI_OUTPUT", "PATCH_NOT_APPLICABLE") else 1)
     assert [e[1] for e in events()] == expected
     assert all(e[0] == "stopped" and e[2] == person_id("ayse") and e[3] == 1 for e in events())
     assert actions() == []

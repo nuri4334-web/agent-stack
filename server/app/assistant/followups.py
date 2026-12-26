@@ -8,7 +8,8 @@ Two proposals, both by server rules, with no AI call at all:
   is open." from a fixed template.
 Both are ordinary actions (`origin = 'assistant'`): nothing is written anywhere until the person approves, and the
 approval runs the same recheck as every action (C5). They count toward ASSISTANT_DAILY_SUGGESTIONS. A report whose
-stored detector score is at least ASSISTANT_GRAY_MIN (or that is suspicious or has no verdict) starts no chain.
+stored detector score is at least ASSISTANT_GRAY_MIN (or that is suspicious or has no verdict of the current
+detector version) starts no chain.
 Nothing here logs or audits a text.
 """
 import re
@@ -18,6 +19,7 @@ from datetime import datetime, timedelta, timezone
 from .. import settings
 from ..actions import checks
 from ..actions import store as action_store
+from ..database.detector_scan import stored_verdict
 from . import risk
 
 JIRA_TITLE_MAX = 80
@@ -35,11 +37,13 @@ def _utc(moment: datetime) -> datetime:
     return moment.replace(tzinfo=timezone.utc) if moment.tzinfo is None else moment.astimezone(timezone.utc)
 
 
-def detector_clear(is_suspicious: object, score: object) -> bool:
-    """S6-K25: a stored verdict, not suspicious, and clearly below the grey zone. Anything else: no chain."""
+def detector_clear(is_suspicious: object, score: object, rule_hit: object, version: object) -> bool:
+    """S6-K25: a stored verdict of the current detector version (stored_verdict), not suspicious, and clearly below the
+    grey zone. Anything else: no chain."""
+    verdict = stored_verdict(is_suspicious, score, rule_hit, version)
     return (
-        is_suspicious == 0 and isinstance(score, (int, float)) and not isinstance(score, bool)
-        and score < settings.ASSISTANT_GRAY_MIN
+        verdict is not None and not verdict.suspicious and isinstance(verdict.score, (int, float))
+        and not isinstance(verdict.score, bool) and verdict.score < settings.ASSISTANT_GRAY_MIN
     )
 
 
@@ -148,9 +152,10 @@ def suggest_slack_dm_after_pr(
     if match is None or not isinstance(repo_name, str) or not repo_name:
         return False
     row = connection.execute(
-        "SELECT author_id, is_suspicious, detector_score FROM messages WHERE channel_id = ? AND ts = ?", match.groups(),
+        "SELECT author_id, is_suspicious, detector_score, detector_rule_hit, detector_version FROM messages "
+        "WHERE channel_id = ? AND ts = ?", match.groups(),
     ).fetchone()
-    if row is None or not detector_clear(row[1], row[2]):
+    if row is None or not detector_clear(*row[1:]):
         return False
     approver = checks.active_person(connection, person_id=action.approver_id)
     if approver is None or not approver.slack_user_id:

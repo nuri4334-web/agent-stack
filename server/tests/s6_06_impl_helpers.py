@@ -9,6 +9,7 @@ import sqlite3
 from datetime import datetime, timedelta, timezone
 
 from app import ai, settings
+from app.filters import injection
 from app.github_connector.client import HttpxGitHubClient
 from app.github_connector.writer import HttpxGitHubWriter
 from tests import fake_github
@@ -78,8 +79,9 @@ def write_world(monkeypatch, *, text=REPORT, score=0.1, suspicious=0, sent_at=No
 def add_message(*, text=REPORT, score=0.1, suspicious=0, sent_at=None, ts=TS, channel=DEV, mention=None):
     sent = (sent_at or NOW - timedelta(minutes=5)).isoformat()
     body = f"<@{mention}> {text}" if mention else text
-    execute("INSERT INTO messages (channel_id, ts, author_id, sent_at, clean_text, is_suspicious, detector_score) "
-            "VALUES (?, ?, ?, ?, ?, ?, ?)", (channel, ts, DENIZ_SLACK, sent, body, suspicious, score))
+    execute("INSERT INTO messages (channel_id, ts, author_id, sent_at, clean_text, is_suspicious, detector_score, "
+            "detector_rule_hit, detector_version) VALUES (?, ?, ?, ?, ?, ?, ?, 0, ?)",
+            (channel, ts, DENIZ_SLACK, sent, body, suspicious, score, injection.DETECTOR_VERSION))
 
 
 def github_client():

@@ -9,6 +9,7 @@ import pytest
 from app import ai, gateway, settings
 from app.assistant import code_fix
 from app.database.schema import connect
+from app.filters import injection
 from tests import fake_github
 from tests.s6_06_impl_helpers import (
     DEV, NEW, NOW, OLD, PATH, REPO, REPORT, SERVICE, FakeAI, add_message, execute, github_client, person_id, rows,
@@ -68,7 +69,8 @@ def test_demo_scenario(monkeypatch):
     assert audit() == [("assistant", "ok", None, person_id("ayse"), 1, DEV)]
     assert rows("SELECT result, messages_sent FROM ai_calls") == [("ok", 2)]
     seen = {r[0] for r in rows("SELECT ref FROM assistant_seen")}
-    assert seen == {f"slack:{DEV}:1712345678.000100", f"file:{REPO}:{PATH}"}
+    ref = f"slack:{DEV}:1712345678.000100"
+    assert seen == {ref, f"try1:{ref}", f"file:{REPO}:{PATH}"}
     assert rows("SELECT last_author_id FROM github_files") == [("7002",)]  # stored
 
 
@@ -215,9 +217,12 @@ def test_ai_answer_checks(monkeypatch, answer, code):
     if code is None:
         assert result.created == 1
         return
-    assert result.created == 0 and result.ai_calls == 1 and actions() == []
-    assert [a[:3] for a in audit()] == [("assistant", "stopped", code)]
-    assert len(rows("SELECT 1 FROM assistant_seen")) == 1  # the trigger is seen: no retry loop
+    calls = 1 if code == "RISKY_CHANGE" else 2  # a bad answer is asked once more in the same run
+    assert result.created == 0 and result.ai_calls == calls and actions() == []
+    assert [a[:3] for a in audit()] == [("assistant", "stopped", code)] * calls
+    refs = {r[0] for r in rows("SELECT ref FROM assistant_seen")}
+    ref = f"slack:{DEV}:1712345678.000100"
+    assert refs == ({ref, f"try1:{ref}"} if code == "RISKY_CHANGE" else {f"try1:{ref}", f"try2:{ref}"})
 
 
 def test_risky_file_is_never_a_candidate(monkeypatch):
@@ -234,10 +239,12 @@ def test_ai_error_stops_with_code_and_no_retry(monkeypatch):
     assert [a[2] for a in audit()] == ["AI_ERROR"]
     assert rows("SELECT result FROM ai_calls") == [("timeout",)]
     run(fake_ai, monkeypatch)
-    assert len(fake_ai.calls) == 1  # seen already
+    run(fake_ai, monkeypatch)
+    run(fake_ai, monkeypatch)
+    assert len(fake_ai.calls) == 3  # one per run, three at most
     execute("DELETE FROM assistant_seen")
     run(FakeAI(error=RuntimeError("x")), monkeypatch)
-    assert rows("SELECT result FROM ai_calls ORDER BY id") == [("timeout",), ("provider_error",)]
+    assert rows("SELECT result FROM ai_calls ORDER BY id") == [("timeout",)] * 3 + [("provider_error",)]
 
 
 def test_daily_limit(monkeypatch):
@@ -340,8 +347,9 @@ def test_jira_trigger(monkeypatch):
     write_world(monkeypatch, text="harmless message")
     execute("DELETE FROM messages")
     execute("INSERT INTO jira_items (project_id, item_key, kind, author_id, sent_at, clean_text, is_suspicious, "
-            "detector_score, assignee_id) VALUES ('10001', 'DEV-77', 'issue', 'acc-ali', ?, ?, 0, 0.2, 'acc-ayse')",
-            ((NOW - timedelta(hours=1)).isoformat(), REPORT))
+            "detector_score, assignee_id, detector_rule_hit, detector_version) "
+            "VALUES ('10001', 'DEV-77', 'issue', 'acc-ali', ?, ?, 0, 0.2, 'acc-ayse', 0, ?)",
+            ((NOW - timedelta(hours=1)).isoformat(), REPORT, injection.DETECTOR_VERSION))
     result = run(FakeAI(), monkeypatch)
     assert result.created == 1
     (_, _, _, _, approver, payload), = actions()
