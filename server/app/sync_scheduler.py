@@ -7,6 +7,8 @@
   tick still run.
 - Every step is one sync_runs row: "ok", "error" (+ error kind: a type or code name, never a message or a value) or
   "skipped" (no token / no Jira site / busy).
+- After an approved write (S7-03) the source it wrote to is synced at once by one follow-up thread; a request that
+  finds a sync running is remembered and runs when it ends (no duplicates per source).
 - Nothing here changes who may read what by itself: it runs the existing Slack sync and the Jira sync (S5-08).
 """
 import logging
@@ -399,6 +401,144 @@ def wait_idle(timeout: float = 30.0) -> bool:
         thread.join(timeout)
         return not thread.is_alive()
     return True
+
+
+# --- S7-03 follow-up sync after an approved action -------------------------------------------------------------
+
+_SOURCE_OF_KIND = {"jira_task": "jira", "jira_transition": "jira", "jira_comment": "jira", "slack_post": "slack"}
+FOLLOW_UPS_ENABLED = True  # the tests switch it off, except the ones of the follow-up itself
+FOLLOW_UP_RETRY_DELAYS = (3.0, 10.0, 25.0)  # seconds between the Jira retries for a new issue that search misses
+
+
+class _FollowUps:
+    """What still has to be synced, and the single daemon thread that does it (it ends when nothing is left)."""
+
+    def __init__(self) -> None:
+        self.condition = threading.Condition()
+        self.sources: set[str] = set()  # asked for now
+        self.issues: dict[str, tuple[int, float]] = {}  # new issue key -> (retries used, monotonic time it is due)
+        self.stopped = threading.Event()
+        self.thread: threading.Thread | None = None
+
+
+_follow_ups = _FollowUps()
+
+
+def follow_up_action(body: dict | None) -> None:
+    """Called with the body of a successful approval. Never waits and never raises: the answer stays as it is."""
+    try:
+        action = body["action"]
+        kind = action["kind"]
+        source = _SOURCE_OF_KIND.get(kind)
+        if source is None or not FOLLOW_UPS_ENABLED:
+            return
+        new_issue = (action.get("result") or {}).get("ref") if kind == "jira_task" else None
+        state = _follow_ups
+        with state.condition:
+            if new_issue:
+                state.issues[new_issue] = (0, time.monotonic())
+            else:
+                state.sources.add(source)
+            if state.thread is None:
+                state.stopped.clear()
+                thread = threading.Thread(
+                    target=_follow_up_loop, args=(state,), name="agentstack-follow-up", daemon=True)
+                thread.start()
+                state.thread = thread
+            state.condition.notify_all()
+    except Exception as error:
+        log.error("Follow-up sync was not started: %s", type(error).__name__)
+
+
+def _wait_for_work(state: _FollowUps) -> bool:
+    """Waits (without the sync lock) until something is due. False: stopped, or nothing left (the thread ends)."""
+    with state.condition:
+        while not state.stopped.is_set() and (state.sources or state.issues):
+            wait = 0.0 if state.sources else min(due for _, due in state.issues.values()) - time.monotonic()
+            if wait <= 0:
+                return True
+            state.condition.wait(wait)
+        state.thread = None
+        return False
+
+
+def _missing_issues(keys: list[str]) -> set[str]:
+    connection = connect(settings.DATABASE_PATH)
+    try:
+        return {
+            key for key in keys
+            if connection.execute(
+                "SELECT 1 FROM jira_items WHERE item_key = ? AND kind = 'issue'", (key,),
+            ).fetchone() is None
+        }
+    finally:
+        connection.close()
+
+
+def _follow_up_run(state: _FollowUps, now: Callable[[], datetime]) -> None:
+    """One round, with the sync lock held: Slack, then Jira, then the assistant."""
+    with state.condition:
+        sources, state.sources = state.sources, set()
+        due = {key: retries for key, (retries, at) in state.issues.items() if at <= time.monotonic()}
+    result = None
+    if "slack" in sources:
+        slack_step("command", now)
+    if "jira" in sources or due:
+        result = jira_step("command", now)
+    missing = _missing_issues(list(due)) if due and result != "skipped" else set()
+    with state.condition:
+        for key, retries in due.items():
+            if key not in state.issues:  # dropped by stop_follow_ups
+                continue
+            if key in missing and retries < len(FOLLOW_UP_RETRY_DELAYS):
+                state.issues[key] = (retries + 1, time.monotonic() + FOLLOW_UP_RETRY_DELAYS[retries])
+            else:
+                del state.issues[key]  # found, or given up: the automatic sync remains
+    # A retry that still does not find the issue has brought nothing new for the assistant.
+    if sources or 0 in due.values() or set(due) - missing:
+        assistant_step("command", now)
+
+
+def _follow_up_loop(state: _FollowUps) -> None:
+    try:
+        while _wait_for_work(state):
+            # Blocks until the running sync (tick, "Sync now", refresh, rebuild) releases the lock.
+            while not _lock.acquire(timeout=0.2):
+                if state.stopped.is_set():
+                    return
+            try:
+                if not state.stopped.is_set():
+                    _follow_up_run(state, _utc_now)
+            finally:
+                _lock.release()
+    except Exception as error:
+        log.error("Follow-up sync failed: %s", type(error).__name__)
+    finally:
+        with state.condition:
+            if state.thread is threading.current_thread():  # stopped or failed: forget what was left
+                state.thread = None
+                state.sources.clear()
+                state.issues.clear()
+
+
+def wait_follow_ups(timeout: float = 30.0) -> bool:
+    """Waits until the follow-up thread has nothing left to do (for tests). True if idle."""
+    thread = _follow_ups.thread
+    if thread is not None:
+        thread.join(timeout)
+        return not thread.is_alive()
+    return True
+
+
+def stop_follow_ups(timeout: float = 30.0) -> bool:
+    """Drops what is waiting and ends the follow-up thread (shutdown and tests). True if it has ended."""
+    state = _follow_ups
+    with state.condition:
+        state.stopped.set()
+        state.sources.clear()
+        state.issues.clear()
+        state.condition.notify_all()
+    return wait_follow_ups(timeout)
 
 
 class Scheduler:

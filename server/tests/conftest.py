@@ -3,7 +3,7 @@ from datetime import datetime, timezone
 
 import pytest
 
-from app import ai, settings
+from app import ai, settings, sync_scheduler
 from app.actions import registry as action_registry
 from app.data_selection import selection
 from app.filters import injection
@@ -94,6 +94,15 @@ def _action_registry(monkeypatch):
     A test that needs a fake executor registers it with registry.register; it is gone after the test.
     """
     monkeypatch.setattr(action_registry, "_executors", dict(action_registry._executors))
+
+
+@pytest.fixture(autouse=True)
+def _no_follow_up_syncs(monkeypatch):
+    """S7-03: an approval starts no background sync in tests (it would outlive the temporary database and could build a
+    real client). The follow-up's own tests switch it on with fakes. No follow-up thread survives any test."""
+    monkeypatch.setattr(sync_scheduler, "FOLLOW_UPS_ENABLED", False)
+    yield
+    assert sync_scheduler.stop_follow_ups(10), "a follow-up sync thread did not end"
 
 
 @pytest.fixture(autouse=True)

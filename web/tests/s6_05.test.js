@@ -538,7 +538,7 @@ function makeFetchResponse(status, body) {
 // S6-05 helpers: a fake browser (window, document, timers), a fake server, and mounting.
 // ---------------------------------------------------------------------------------------------------------------------
 
-const REFRESH_MS = 60000;
+const REFRESH_MS = 10000;
 
 const USER = {
   username: 'ali',
@@ -689,7 +689,7 @@ function installBrowserEnv({ pathname = '/' } = {}) {
     /** Runs the latest active refresh timer once (an interval stays; a timeout is used up). */
     async fireRefresh() {
       const active = timers.filter((t) => !t.cleared);
-      assert.ok(active.length > 0, 'expected an active refresh timer of 60000 ms');
+      assert.ok(active.length > 0, 'expected an active refresh timer of 10000 ms');
       const timer = active[active.length - 1];
       if (timer.kind === 'timeout') timer.cleared = true;
       await timer.fn(...timer.args);
@@ -862,9 +862,9 @@ function textOf(node) {
 
 describe('S6-05: assistant robot, notifications panel and suggestions (screen)', () => {
   describe('assistant.js helpers', () => {
-    it('test_helpers_refresh_every_60_seconds', async () => {
+    it('test_helpers_refresh_every_10_seconds', async () => {
       const mod = await loadSrcModule('assistant.js');
-      assert.equal(mod.FEED_REFRESH_MS, 60000);
+      assert.equal(mod.FEED_REFRESH_MS, 10000);
     });
 
     it('test_helpers_feed_count_adds_notifications_and_suggestions', async () => {
@@ -1205,8 +1205,8 @@ describe('S6-05: assistant robot, notifications panel and suggestions (screen)',
 
     it('test_k6_refreshes_every_60_seconds_while_the_tab_is_visible', async () => {
       const a = await mountAssistant({ feeds: [makeFeed(), makeFeed([makeNotification()])] });
-      assert.equal(a.env.activeTimers().length, 1, 'exactly one 60000 ms timer');
-      assert.equal(a.env.activeTimers()[0].ms, 60000);
+      assert.equal(a.env.activeTimers().length, 1, 'exactly one 10000 ms timer');
+      assert.equal(a.env.activeTimers()[0].ms, 10000);
       await a.env.fireRefresh();
       assert.equal(a.server.feedGets().length, 2);
       a.harness.rerender();

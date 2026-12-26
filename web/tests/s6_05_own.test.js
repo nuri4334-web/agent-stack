@@ -21,7 +21,7 @@ function read(rel) {
 describe('S6-05 helpers', () => {
   it('counts notifications and suggestions and formats the badge', async () => {
     const { FEED_REFRESH_MS, badgeText, feedCount } = await load('assistant.js');
-    assert.equal(FEED_REFRESH_MS, 60000);
+    assert.equal(FEED_REFRESH_MS, 10000);
     assert.equal(feedCount({ notifications: [1, 2], suggestions: [3] }), 3);
     assert.equal(feedCount({}), 0);
     assert.equal(feedCount(null), 0);

@@ -540,7 +540,7 @@ function makeFetchResponse(status, body) {
 // S6-05 helpers: a fake browser (window, document, timers), a fake server, and mounting.
 // ---------------------------------------------------------------------------------------------------------------------
 
-const REFRESH_MS = 60000;
+const REFRESH_MS = 10000;
 
 const USER = {
   username: 'ali',
@@ -691,7 +691,7 @@ function installBrowserEnv({ pathname = '/' } = {}) {
     /** Runs the latest active refresh timer once (an interval stays; a timeout is used up). */
     async fireRefresh() {
       const active = timers.filter((t) => !t.cleared);
-      assert.ok(active.length > 0, 'expected an active refresh timer of 60000 ms');
+      assert.ok(active.length > 0, 'expected an active refresh timer of 10000 ms');
       const timer = active[active.length - 1];
       if (timer.kind === 'timeout') timer.cleared = true;
       await timer.fn(...timer.args);

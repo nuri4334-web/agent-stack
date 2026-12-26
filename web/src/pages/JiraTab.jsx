@@ -12,6 +12,7 @@ import { formatLocalTime } from '../format';
 import Icon from '../Icon';
 import { countViews, filterItems, statusTone } from '../jiraView';
 import { JIRA_TEXTS } from '../redesignTexts';
+import { useQuietReload } from '../useQuietReload';
 import { InitialAvatar, ProviderIcon, SideMenuGroup, StatCard, StatusPill } from '../ui';
 
 function SuspiciousBadge() {
@@ -130,6 +131,24 @@ function JiraTabInner({ target: targetProp, jump, onJumpDone, onSelectTarget, on
   const [listTick, setListTick] = useState(0);
   const [pageTick, setPageTick] = useState(0);
 
+  // S7-03: after an approved change the project is read again until it shows.
+  const [reloadQuietly, stopReload] = useQuietReload({
+    view,
+    setView,
+    field: 'items',
+    load: () => getJiraItems(target),
+    keyOf: (item) => item.key,
+    timeOf: (item) => item.sent_at,
+    onError: (err) => {
+      if (err?.status === 404) setView({ phase: 'notFound', items: [], nextBefore: null });
+      return err?.status === 404 || lostSession(err);
+    },
+  });
+  const reloadAfterWrite = () => {
+    if (view.phase === 'ready') reloadQuietly();
+    else reload();
+  };
+
   useEffect(() => {
     let cancelled = false;
     getJiraProjects().then(
@@ -175,8 +194,9 @@ function JiraTabInner({ target: targetProp, jump, onJumpDone, onSelectTarget, on
     };
   }, [target, pageTick, lostSession]);
 
-  // A reload by the person (retry, or after an approved action): show "Loading…" first.
+  // A reload by the person (retry): show "Loading…" first.
   const reload = () => {
+    stopReload();
     setView({ phase: 'loading', items: [], nextBefore: null });
     setPageTick((tick) => tick + 1);
   };
@@ -261,7 +281,7 @@ function JiraTabInner({ target: targetProp, jump, onJumpDone, onSelectTarget, on
       } catch {
         // A limit (429) or an error is ignored: the list is reloaded anyway.
       }
-      reload();
+      reloadAfterWrite();
     }
     return result;
   };
@@ -450,7 +470,7 @@ function JiraTabInner({ target: targetProp, jump, onJumpDone, onSelectTarget, on
                       item={item}
                       projectKey={target}
                       onSessionLost={onSessionLost}
-                      onDone={() => setPageTick((tick) => tick + 1)}
+                      onDone={reloadAfterWrite}
                     />
                   )}
                 />

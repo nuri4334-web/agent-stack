@@ -70,6 +70,7 @@ async def lifespan(application: FastAPI):
         yield
     finally:
         scheduler.stop()
+        sync_scheduler.stop_follow_ups()  # S7-03
 
 
 app = FastAPI(title="Agent Stack", version="0.1.0", lifespan=lifespan)
@@ -803,7 +804,10 @@ def approve_action(
     _: None = Depends(read_empty_body),
 ):
     with _database() as connection:
-        return _outcome(action_api.approve(connection, action_id, person))
+        outcome = action_api.approve(connection, action_id, person)
+    if outcome.status_code == 200:
+        sync_scheduler.follow_up_action(outcome.body)  # S7-03: sync the written source now, in the background
+    return _outcome(outcome)
 
 
 @app.post(

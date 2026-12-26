@@ -11,6 +11,7 @@ import { formatLocalTime } from '../format';
 import Icon from '../Icon';
 import { SLACK_TEXTS } from '../redesignTexts';
 import { InitialAvatar, ProviderIcon, SideMenuGroup } from '../ui';
+import { useQuietReload } from '../useQuietReload';
 
 const MESSAGE_MAX = 1000; // the same limit as the server (and the text box)
 
@@ -72,6 +73,20 @@ function SlackTabInner({ target, onSelectTarget, onSessionLost, onAskQuestion })
   const [listTick, setListTick] = useState(0);
   const [pageTick, setPageTick] = useState(0);
 
+  // S7-03: after an approved post the channel is read again until the message is there.
+  const [reloadQuietly, stopReload] = useQuietReload({
+    view,
+    setView,
+    field: 'messages',
+    load: () => getSlackMessages(target),
+    keyOf: (message) => message.ts,
+    timeOf: (message) => message.ts,
+    onError: (err) => {
+      if (err?.status === 404) setView({ phase: 'notFound', messages: [], nextBefore: null });
+      return err?.status === 404 || lostSession(err);
+    },
+  });
+
   useEffect(() => {
     let cancelled = false;
     getChannels().then(
@@ -112,8 +127,9 @@ function SlackTabInner({ target, onSelectTarget, onSessionLost, onAskQuestion })
     };
   }, [target, pageTick, lostSession]);
 
-  // A reload by the person (retry, or after an approved action): show "Loading…" first.
+  // A reload by the person (retry, refresh): show "Loading…" first.
   const reload = () => {
+    stopReload();
     setView({ phase: 'loading', messages: [], nextBefore: null });
     setPageTick((tick) => tick + 1);
   };
@@ -167,7 +183,8 @@ function SlackTabInner({ target, onSelectTarget, onSessionLost, onAskQuestion })
       } catch {
         // A limit (429) or an error is ignored: the list is reloaded anyway.
       }
-      reload();
+      if (view.phase === 'ready') reloadQuietly();
+      else reload();
     }
     return result;
   };

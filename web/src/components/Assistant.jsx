@@ -4,10 +4,13 @@ import {
   FEED_REFRESH_MS,
   badgeText,
   feedCount,
+  keepOrder,
   notificationText,
   notificationTextIsLong,
+  withKeptCards,
 } from '../assistant';
 import Icon from '../Icon';
+import { onActionApproved } from '../actionEvents';
 import { ActionCard } from './ActionCard';
 import {
   ASSISTANT_DISMISS_ERROR,
@@ -72,11 +75,21 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost, b
     sessionLostRef.current = onSessionLost;
   }, [onSessionLost]);
 
-  const refresh = useCallback(async () => {
+  const openRef = useRef(open);
+  useEffect(() => {
+    openRef.current = open;
+  });
+  // S7-03: one feed request at a time; a change made meanwhile (approval, dismiss) asks for one more afterwards.
+  const loadingRef = useRef(false);
+  const againRef = useRef(false);
+
+  const readFeed = useCallback(async () => {
     try {
       const next = await getAssistantFeed();
       if (!mountedRef.current) return;
-      setFeed(next);
+      setFeed((current) =>
+        openRef.current ? { ...next, suggestions: keepOrder(current.suggestions, next.suggestions) } : next,
+      );
       setLoadError('');
       setLoaded(true);
     } catch (err) {
@@ -89,6 +102,27 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost, b
       setLoaded(true);
     }
   }, []);
+
+  const refresh = useCallback(
+    async ({ afterChange = false } = {}) => {
+      if (loadingRef.current) {
+        if (afterChange) againRef.current = true;
+        return;
+      }
+      loadingRef.current = true;
+      try {
+        do {
+          againRef.current = false;
+          await readFeed();
+        } while (againRef.current && mountedRef.current);
+      } finally {
+        loadingRef.current = false;
+      }
+    },
+    [readFeed],
+  );
+
+  useEffect(() => onActionApproved(() => refresh({ afterChange: true })), [refresh]);
 
   const username = currentUser?.username || '';
   useEffect(() => {
@@ -150,28 +184,29 @@ export default function Assistant({ currentUser, onAskQuestion, onSessionLost, b
       ...current,
       notifications: current.notifications.filter((n) => n.id !== notification.id),
     }));
-    refresh();
+    refresh({ afterChange: true });
+  };
+
+  // S7-03: a card is kept (at its place) from the click on, so a feed read while it works cannot remove it.
+  const keep = (action) => {
+    const index = shownSuggestions.findIndex((s) => s.id === action.id);
+    setKept((current) => ({ ...current, [action.id]: { action, index: Math.max(index, 0) } }));
   };
 
   const handleApprove = async (action) => {
-    const response = await approveAction(action.id);
-    setKept((current) => ({ ...current, [action.id]: action }));
-    refresh();
-    return response;
+    keep(action);
+    return approveAction(action.id); // a success is announced there and reads the feed again
   };
 
   const handleCancel = async (action, reason) => {
+    keep(action);
     await cancelAction(action.id, reason);
-    setKept((current) => ({ ...current, [action.id]: action }));
-    refresh();
+    refresh({ afterChange: true });
   };
 
   const notifications = Array.isArray(feed.notifications) ? feed.notifications : [];
   const suggestions = Array.isArray(feed.suggestions) ? feed.suggestions : [];
-  const shownSuggestions = [...suggestions];
-  for (const [id, action] of Object.entries(kept)) {
-    if (!shownSuggestions.some((s) => s.id === id)) shownSuggestions.push(action);
-  }
+  const shownSuggestions = withKeptCards(suggestions, kept);
   const count = feedCount(feed);
   const badge = badgeText(count);
   const empty = notifications.length === 0 && shownSuggestions.length === 0;

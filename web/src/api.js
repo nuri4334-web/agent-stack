@@ -1,3 +1,5 @@
+import { announceActionApproved } from './actionEvents.js';
+
 export const API_URL =
   (import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:8000';
 
@@ -951,6 +953,7 @@ export async function approveAction(actionId) {
     throw new ApiError(response.status, code, message, null, reason);
   }
 
+  announceActionApproved(); // S7-03: the assistant reads its feed at once
   return data;
 }
 
