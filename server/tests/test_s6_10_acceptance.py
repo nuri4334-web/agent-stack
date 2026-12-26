@@ -1210,8 +1210,8 @@ def test_transform_puts_the_status_only_on_issues():
 # =====================================================================================================================
 
 def test_the_schema_version_is_17_and_a_new_database_has_the_column_last():
-    assert SCHEMA_VERSION == 17
-    assert rows("PRAGMA user_version") == [(17,)]
+    assert SCHEMA_VERSION == 18
+    assert rows("PRAGMA user_version") == [(18,)]
     info = rows("PRAGMA table_info(jira_items)")
     assert info[-1][1] == "status" and info[-1][2] == "TEXT" and info[-1][3] == 0 and info[-1][4] is None
 
@@ -1291,7 +1291,7 @@ def _jira_items_snapshot(connection) -> list[tuple]:
 
 @pytest.mark.parametrize("version", [16, 15])
 def test_an_old_database_is_moved_in_place_and_keeps_every_row(fixture_accounts, version):
-    assert SCHEMA_VERSION == 17
+    assert SCHEMA_VERSION == 18
     fresh = [tuple(r) for r in rows("PRAGMA table_info(jira_items)")]
     before = sqlite3.connect(settings.DATABASE_PATH)
     try:
@@ -1309,7 +1309,7 @@ def test_an_old_database_is_moved_in_place_and_keeps_every_row(fixture_accounts,
     connection = connect(settings.DATABASE_PATH)
     try:
         create_tables(connection)
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 17
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 18
         assert _jira_items_snapshot(connection) == items_before
         assert connection.execute("SELECT count(*) FROM jira_items WHERE status IS NOT NULL").fetchone() == (0,)
         assert [tuple(r) for r in connection.execute("PRAGMA table_info(jira_items)")] == fresh
@@ -1317,7 +1317,7 @@ def test_an_old_database_is_moved_in_place_and_keeps_every_row(fixture_accounts,
         if version == 15:
             assert "caution_count" in [r[1] for r in connection.execute("PRAGMA table_info(audit_events)")]
         create_tables(connection)  # a second run changes nothing
-        assert connection.execute("PRAGMA user_version").fetchone()[0] == 17
+        assert connection.execute("PRAGMA user_version").fetchone()[0] == 18
     finally:
         connection.close()
 
@@ -1367,7 +1367,7 @@ def test_a_moved_database_runs_the_whole_flow(client_as, jira):
 def test_the_documents_describe_the_new_column_commands_codes_and_endpoint():
     model = (ROOT / "docs" / "data-model.md").read_text(encoding="utf-8")
     contract = (ROOT / "docs" / "api-contract.md").read_text(encoding="utf-8")
-    assert "**17**" in model and "jira_items.status" in model
+    assert "**18**" in model and "jira_items.status" in model
     assert re.search(r"^## 9p\. Jira status and comment", contract, re.M)
     for word in ("jira_transition", "jira_comment", "UNKNOWN_TRANSITION", "ISSUE_NOT_FOUND",
                  "/api/jira/issues/{key}/transitions", "Change this Jira task?", "Add this comment in Jira?"):

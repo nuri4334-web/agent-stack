@@ -320,13 +320,13 @@ SCHEMA_12_COLUMNS = {
     "github_collaborators": 3, "github_files": 9, "github_repos": 9, "github_users": 2, "invitations": 7,
     "jira_items": 14,  # S6-10: + status
      "jira_project_access": 3, "jira_projects": 4, "jira_users": 3, "linked_accounts": 6,
-    "masked_texts": 4, "messages": 11, "oauth_states": 7, "people": 7, "repo_map": 6, "repo_map_updates": 9,
+    "masked_texts": 4, "messages": 12, "oauth_states": 7, "people": 7, "repo_map": 6, "repo_map_updates": 9,
     "sessions": 6, "slack_users": 4, "suspicious_messages": 7, "sync_runs": 9,
 }
 
 
 def test_schema_version_is_13_and_the_database_carries_it():
-    assert SCHEMA_VERSION == 17  # S6-10 17; S6-18 made it 14, S6-04 15, S6-26 16 (01-ORTAK-KURALLAR §3)
+    assert SCHEMA_VERSION == 18  # S7-04 18; S6-10 17; S6-18 made it 14, S6-04 15, S6-26 16 (01-ORTAK-KURALLAR §3)
     assert rows("PRAGMA user_version") == [(SCHEMA_VERSION,)]
 
 

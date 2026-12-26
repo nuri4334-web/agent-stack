@@ -548,7 +548,7 @@ def test_no_message_text_reaches_the_logs_or_the_event_rows(client_as, sent_to_a
 # =====================================================================================================================
 
 def test_the_schema_version_is_16():
-    assert SCHEMA_VERSION == 17  # S6-10 (approved): was 16
+    assert SCHEMA_VERSION == 18  # S7-04 18; S6-10 (approved): was 16
     assert rows("PRAGMA user_version") == [(SCHEMA_VERSION,)]
 
 

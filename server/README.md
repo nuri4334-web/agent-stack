@@ -199,10 +199,13 @@ Inside `server/`, with the venv:
 ```
 
 `--days` default is 30; the demo messages were written on 22 October 2026, so to get them in a real sync after about 21 November, increase `--days` or use the seed.
-The schema version is 9 (S5-01: invitations, OAuth states, the Jira tables, `sync_runs` and the detector tables;
-version 8: `suspicious_messages`; version 7: `masked_texts`). If you have an older local database, the
+The schema version is 18 (S7-04: `messages.from_slack`). A database of version 15, 16 or 17 is moved in place and keeps
+its rows. If you have an older local database, the
 server does not start: delete `server/agentstack.db`, run `seed load` again and create the demo accounts again (see "Accounts").
-Sync and `seed load` mask secrets before writing (`[REDACTED]`). At question time the gateway masks the question and the
+A message deleted in Slack is deleted here at the next sync (inside the `--days` window; a failed fetch deletes
+nothing; seed loaded messages are never deleted); the channel line of the summary ends with `· N deleted`.
+Sync and `seed load` mask secrets before writing (`[REDACTED]`; this includes Stripe secret, restricted and webhook
+keys, `stripe_key`; the public `pk_live_…` keys are not secrets). At question time the gateway masks the question and the
 selected messages again before the AI (sanitization step, S3-08). Personal data and people names go to the AI as
 placeholders (`EMAIL_1`, `PERSON_1`) and are restored in the answer and the sources for the asking person (S3-12);
 `[REDACTED]` is never restored. To prove that the database keeps no raw secret in messages and masked texts
@@ -600,6 +603,10 @@ audit log: it goes to the separate `masked_texts` table (S3-14), one row per que
 so it can later be proven what the AI saw. The real values (the Vault mapping) are never written. No row is written when
 nothing goes to the AI (no access, no messages). If the row cannot be written, the question stops with 500
 `SERVER_ERROR` and the AI is not called, like the audit events. Details: `docs/data-model.md` (section 10).
+
+**Text retention (S7-04):** rows of `masked_texts` and `suspicious_messages` older than `TEXT_RETENTION_DAYS` days
+(default 7, 1–365) are deleted at server start and with every automatic or admin sync, also when no source is set up.
+Audit rows and counts stay.
 
 ## Demo 1 setup
 

@@ -73,7 +73,8 @@ function FlaggedCard({ item, index, onOpenRequest }) {
         </p>
       ) : (
         <p className="flagged-text flagged-text-gone">
-          The masked text was deleted after 7 days; only the counts are kept.
+          No copy of this text is stored here. Stored texts are deleted after 7 days by default; only the
+          counts stay.
         </p>
       )}
       <div className="flagged-foot">
@@ -147,7 +148,7 @@ export function FlaggedTab({
     <div className="tab-panel">
       <PageHead
         title="Flagged messages"
-        lead="Secrets are always shown hidden. The real values are never stored."
+        lead="Secrets are always shown hidden. The real values are never stored. Masked prompts and removed messages are deleted after 7 days by default; the counts stay."
       />
       {fallback && (
         <VerdictCard

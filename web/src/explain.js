@@ -426,6 +426,7 @@ const KIND_INFO = {
   google_key: { label: 'Google API key', group: 'secret' },
   openai_key: { label: 'OpenAI key', group: 'secret' },
   anthropic_key: { label: 'Anthropic key', group: 'secret' },
+  stripe_key: { label: 'Stripe key', group: 'secret' },
   private_key: { label: 'Private key', group: 'secret' },
   env_secret: { label: '.env secret', group: 'secret' },
   db_password: { label: 'Database password', group: 'secret' },

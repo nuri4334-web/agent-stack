@@ -20,6 +20,7 @@ from datetime import datetime, timezone
 from . import settings
 from .data_selection.rules import author_name
 from .database.rules import ALLOWED, blocked_list_error as slack_blocked_list_error, channel_ids
+from .database.retention import purge_old_texts
 from .database.schema import connect, create_tables
 from .github_connector import sync as github_sync
 from .github_connector.client import GitHubClient, HttpxGitHubClient
@@ -252,6 +253,7 @@ def assistant_step(trigger: str, now: Callable[[], datetime], *, client: GitHubC
 
 def _run_steps(trigger: str, now: Callable[[], datetime], slack_client, jira_client, github_client=None) -> None:
     """Slack first, then Jira, then GitHub, then the assistant. A step that fails never stops the other ones."""
+    purge_old_texts(now())  # S7-04: with every automatic and admin sync, with or without a configured source
     for name, step, client in (
         ("Slack", slack_step, slack_client), ("Jira", jira_step, jira_client), ("GitHub", github_step, github_client),
         ("Assistant", assistant_step, github_client),

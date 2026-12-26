@@ -20,7 +20,7 @@ def db():
 
 
 def test_version_and_tables(db):
-    assert schema.SCHEMA_VERSION == 17  # S6-10 17; S6-18 made it 14, S6-04 15, S6-26 16 (01-ORTAK-KURALLAR §3)
+    assert schema.SCHEMA_VERSION == 18  # S7-04 18; S6-10 17; S6-18 made it 14, S6-04 15, S6-26 16 (01-ORTAK-KURALLAR §3)
     assert db.execute("PRAGMA user_version").fetchone()[0] == schema.SCHEMA_VERSION
     names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type = 'table'")}
     assert set(NEW_TABLES) <= names

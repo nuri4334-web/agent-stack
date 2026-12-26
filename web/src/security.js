@@ -107,6 +107,8 @@ const wholeMatchRules = [
   /(?<![A-Za-z0-9_-])sk-(?:(?:proj|svcacct|admin)-)?[A-Za-z0-9_-]{20,256}T3BlbkFJ[A-Za-z0-9_-]{20,256}(?![A-Za-z0-9_-])/g,
   /(?<![A-Za-z0-9_-])sk-(?:proj|svcacct|admin)-[A-Za-z0-9_-]{32,512}(?![A-Za-z0-9_-])/g,
   /(?<![A-Za-z0-9_-])sk-ant-(?:api|admin)\d{2}-[A-Za-z0-9_-]{80,256}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])(?:sk|rk)[-_](?:live|test)[-_][A-Za-z0-9]{16,512}(?![A-Za-z0-9_-])/g,
+  /(?<![A-Za-z0-9_-])whsec_[A-Za-z0-9+/]{16,512}={0,2}(?![A-Za-z0-9_-])/g,
   /-----BEGIN [A-Z0-9 ]{0,40}PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]{0,40}PRIVATE KEY-----|(?![\s\S]))/g,
   /(?<![A-Za-z0-9_-])eyJ[A-Za-z0-9_-]{8,4096}\.eyJ[A-Za-z0-9_-]{8,4096}\.[A-Za-z0-9_-]{0,4096}(?![A-Za-z0-9_-])/g,
 ];

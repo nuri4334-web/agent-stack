@@ -12,6 +12,9 @@ Run (inside server/): .venv/Scripts/python -m app.slack_connector.sync [--days 3
 - S6-11: a message whose text changed in Slack (edited) gets the new (masked) text and loses its detector verdict; at
   the end every message without a current verdict is checked by the hidden instruction detector once
   (database/detector_scan.py). The first sync after the detector changes can take long.
+- S7-04: a message deleted in Slack is deleted here. Only after all pages of a channel were fetched and filtered:
+  a stored message that a sync once returned (from_slack = 1), newer than the fetch's "oldest", and no longer returned
+  as a plain message is deleted. Seed loaded messages (from_slack = 0) are never touched.
 """
 import argparse
 import logging
@@ -33,7 +36,7 @@ from ..database.rules import (
 from ..database.detector_scan import scan_pending
 from ..database.schema import connect, create_tables
 from . import sanitize
-from .transform import channel_row, oldest_ts, skip_reason, ts_to_iso, user_row
+from .transform import channel_row, is_valid_ts, oldest_ts, skip_reason, ts_to_iso, user_row
 from .client import HttpxSlackClient, SlackError, SlackClient, paginate
 
 STEP = "slack_sync"
@@ -182,7 +185,7 @@ def _sync_channel(connection, client, row, bot_member, allowed, blocked, *, olde
             raise SlackError("invalid_response")
         messages = paginate(
             client, "conversations.history",
-            {"channel": channel_id, "oldest": oldest, "limit": PAGE_SIZE}, "messages",
+            {"channel": channel_id, "oldest": oldest, "limit": PAGE_SIZE}, "messages", complete=True,
         )
     except SlackError as e:
         return error("CHANNEL_FETCH_FAILED", _error_detail(e))
@@ -210,6 +213,9 @@ def _sync_channel(connection, client, row, bot_member, allowed, blocked, *, olde
     member_set = set(members)
     new = 0
     edited = 0
+    deleted = 0
+    returned = {m["ts"] for m in messages if isinstance(m, dict) and is_valid_ts(m.get("ts"))}
+    kept = {m["ts"] for m in to_keep}
     try:
         with connection:
             # For an unknown member or author, first a user row with empty names.
@@ -249,11 +255,26 @@ def _sync_channel(connection, client, row, bot_member, allowed, blocked, *, olde
                         "WHERE channel_id = ? AND ts = ? AND clean_text IS NOT ?",
                         (clean_text, secret_counts, channel_id, m["ts"], clean_text),
                     ).rowcount
+            # S7-04: every row Slack returned is a Slack message; a Slack message it no longer returns as a plain
+            # message (deleted, or left as a "tombstone") is deleted. "oldest" itself is outside the fetch.
+            connection.executemany(
+                "UPDATE messages SET from_slack = 1 WHERE channel_id = ? AND ts = ?",
+                [(channel_id, ts) for ts in returned],
+            )
+            gone = [
+                ts for (ts,) in connection.execute(
+                    "SELECT ts FROM messages WHERE channel_id = ? AND from_slack = 1 AND ts > ?", (channel_id, oldest),
+                ).fetchall() if ts not in kept
+            ]
+            deleted = connection.executemany(
+                "DELETE FROM messages WHERE channel_id = ? AND ts = ?", [(channel_id, ts) for ts in gone],
+            ).rowcount if gone else 0
     except sqlite3.Error as e:
         return error("CHANNEL_WRITE_FAILED", _error_detail(e))
 
     result.new_messages = new
     result.edited_messages = edited
+    result.deleted_messages = deleted
     result.fetched_messages = len(messages)
     result.skipped = skipped
     result.member_count = len(member_set)
@@ -356,8 +377,9 @@ def _channel_line(r: ChannelResult, width: int) -> str:
     if skipped:
         ordered = sorted(r.skipped.items(), key=lambda x: (-x[1], x[0]))
         breakdown = ": " + ", ".join(f"{reason} {count}" for reason, count in ordered)
+    removed = f" · {r.deleted_messages} deleted" if r.deleted_messages else ""  # S7-04: gone from Slack
     return (f"{name} ok        {r.new_messages} new / {r.fetched_messages} fetched / "
-            f"{skipped} skipped{breakdown} · {r.member_count} members")
+            f"{skipped} skipped{breakdown} · {r.member_count} members{removed}")
 
 
 def print_summary(summary: SyncSummary, write: Callable[[str], None]) -> None:

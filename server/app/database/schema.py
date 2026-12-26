@@ -23,7 +23,8 @@ S6-04 (schema 15): suspicious_messages.source and detector_scores.source may be 
 S6-26 (schema 16): audit_events.caution_count: messages sent to the AI with the caution note (a number, never a text).
 S6-10 (schema 17): jira_items.status (the issue's status name; NULL for comments and unknown) and the action kinds
 'jira_transition' and 'jira_comment'.
-A schema 15 or 16 database is moved in place (ALTER TABLE; the actions table is rebuilt once for its kind list);
+S7-04 (schema 18): messages.from_slack: 1 for a message a Slack sync returned (0 for seed loaded messages).
+A schema 15, 16 or 17 database is moved in place (ALTER TABLE; the actions table is rebuilt once for its kind list);
 any other older version must be set up again.
 Details: docs/data-model.md
 """
@@ -34,7 +35,7 @@ from pathlib import Path
 from .. import settings
 
 # Schema version in the code (PRAGMA user_version).
-SCHEMA_VERSION = 17
+SCHEMA_VERSION = 18
 
 # Lowest SQLite version: STRICT tables (3.37) and the built-in JSON functions of the secret_counts check (3.38).
 MIN_SQLITE_VERSION = (3, 38, 0)
@@ -123,6 +124,7 @@ CREATE TABLE IF NOT EXISTS messages (
     detector_score    REAL CHECK (detector_score IS NULL OR (detector_score >= 0 AND detector_score <= 1)),
     detector_rule_hit INTEGER CHECK (detector_rule_hit IS NULL OR detector_rule_hit IN (0, 1)),
     detector_version  TEXT CHECK (detector_version IS NULL OR length(detector_version) BETWEEN 1 AND 100),
+    from_slack     INTEGER NOT NULL DEFAULT 0 CHECK (from_slack IN (0, 1)),
     UNIQUE (channel_id, ts)
 ) STRICT;
 CREATE INDEX IF NOT EXISTS messages_channel_sent_at ON messages (channel_id, sent_at);
@@ -446,6 +448,8 @@ INSERT INTO actions SELECT * FROM actions_old;
 DROP TABLE actions_old;
 CREATE INDEX IF NOT EXISTS actions_approver_status ON actions (approver_id, status);
 """,
+    # S7-04: which messages a Slack sync returned (only those are deleted when Slack no longer returns them).
+    17: "ALTER TABLE messages ADD COLUMN from_slack INTEGER NOT NULL DEFAULT 0 CHECK (from_slack IN (0, 1));",
 }
 
 

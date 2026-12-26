@@ -192,6 +192,9 @@ def github_configured() -> bool:
     return bool(GITHUB_TOKEN)
 
 
+# S7-04: masked texts and removed messages older than this many days are deleted (database/retention.py).
+TEXT_RETENTION_DAYS = _int_or_default("TEXT_RETENTION_DAYS", os.getenv("TEXT_RETENTION_DAYS"), 7, 1, 365)
+
 # --- Sprint 6 (S6-18): detector hardening ---
 # A rule hit counts only with a model score of at least RULE_MIN_SCORE (0-1). Each source may have its own model
 # threshold (0-1; empty: the detector's THRESHOLD). An invalid value stops the server at start. The detector gets the

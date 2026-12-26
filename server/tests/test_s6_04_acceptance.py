@@ -1040,7 +1040,7 @@ def test_audit_rows_and_the_log_carry_no_file_text_or_path(world, sent_to_ai, ca
 # =====================================================================================================================
 
 def test_schema_version_is_15_and_the_database_carries_it():
-    assert SCHEMA_VERSION == 17  # S6-10 17; S6-26 made it 16
+    assert SCHEMA_VERSION == 18  # S7-04 18; S6-10 17; S6-26 made it 16
     assert rows("PRAGMA user_version") == [(SCHEMA_VERSION,)]
 
 
