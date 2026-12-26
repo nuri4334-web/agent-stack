@@ -241,7 +241,6 @@ body {
 
 .profile-role {
   display: flex;
-  flex-wrap: wrap;
   align-items: center;
   gap: 2px 6px;
   font-size: 12px;
@@ -337,6 +336,24 @@ body {
   background-color: var(--surface-card);
   border: 1px solid var(--border-soft);
   box-shadow: var(--shadow-pop);
+}
+
+/* Three badges must stay on one line, or the bar gets taller: first the role word goes, then the badges (both are also
+   in the menu that the pill opens). */
+@media (max-width: 1360px) {
+  .profile-role > span:first-child:not(:last-child) {
+    display: none;
+  }
+}
+
+@media (max-width: 1240px) {
+  .profile-role > span:first-child:not(:last-child) {
+    display: inline;
+  }
+
+  .profile-link-badge {
+    display: none;
+  }
 }
 
 @media (max-width: 900px) {
