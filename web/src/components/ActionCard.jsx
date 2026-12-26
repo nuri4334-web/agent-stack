@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react';
-import { approveAction, cancelAction } from '../api';
+import { approveAction, cancelAction, getActions } from '../api';
 import Icon from '../Icon';
 import Button from './Button';
 import {
@@ -8,6 +8,7 @@ import {
   ACTION_WORKING_LABEL,
   approveButtonLabel,
   defaultActionTitle,
+  explainActionFailure,
   explainActionWarning,
   formatActionApproveError,
   formatActionDoneSummary,
@@ -154,8 +155,27 @@ export function ActionCard({
         errorMessage: formatted.message,
         errorDetail: formatted.detail,
       });
+      if (err?.code === 'TARGET_ERROR') showFailureReason(actionIdentity, action.id);
     } finally {
       inFlightRef.current = false;
+    }
+  };
+
+  // The approve answer is a generic TARGET_ERROR; why it failed is stored with the person's own closed action.
+  const showFailureReason = async (identity, actionId) => {
+    try {
+      const list = await getActions('all');
+      const stored = list.find((item) => item?.id === actionId);
+      const reason = explainActionFailure(stored?.error_code);
+      if (reason) {
+        setLocalState((current) =>
+          current.identity === identity && current.phase === 'error'
+            ? { ...current, errorDetail: reason }
+            : current,
+        );
+      }
+    } catch {
+      // The generic sentence stays.
     }
   };
 
@@ -204,6 +224,10 @@ export function ActionCard({
       inFlightRef.current = false;
     }
   };
+
+  // A failed action that came from the list already carries its error code.
+  const errorDetail =
+    activeLocal.errorDetail || (action.status === 'failed' ? explainActionFailure(action.error_code) : '');
 
   const showButtonRow = !isDone && !isError && !isDecidedCancel;
   const showCancelControls =
@@ -299,7 +323,7 @@ export function ActionCard({
               className="action-result-link"
               data-testid="action-result-link"
             >
-              {doneRef ? `Open ${doneRef}` : 'Open link'}
+              {doneRef && !kind.startsWith('slack_') ? `Open ${doneRef}` : 'Open link'}
             </a>
           )}
         </div>
@@ -312,9 +336,7 @@ export function ActionCard({
             <p className="action-error-text">
               {activeLocal.errorMessage || ACTION_TARGET_FAILED_MESSAGE}
             </p>
-            {activeLocal.errorDetail && (
-              <p className="action-error-detail">{activeLocal.errorDetail}</p>
-            )}
+            {errorDetail && <p className="action-error-detail">{errorDetail}</p>}
           </div>
         </div>
       )}

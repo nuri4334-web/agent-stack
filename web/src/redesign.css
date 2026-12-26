@@ -385,6 +385,18 @@ body {
   .topbar .brand-name {
     display: none;
   }
+
+  /* Every page name must be visible: icon above a small label, equal shares of the width (S7-02). */
+  .topbar-nav .segment {
+    flex: 1 1 0;
+    flex-direction: column;
+    gap: 2px;
+    min-width: 0;
+    min-height: 48px;
+    padding: 6px 2px;
+    border-radius: 14px;
+    font-size: 12px;
+  }
 }
 
 /* ---- Page shell: side menu, main column, right panel -------------------------------------- */
@@ -1142,6 +1154,7 @@ body {
 }
 
 .composer-source-btn {
+  white-space: nowrap;
   display: inline-flex;
   align-items: center;
   gap: 8px;

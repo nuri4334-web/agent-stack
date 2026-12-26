@@ -130,12 +130,22 @@ export function formatActionDoneSummary(kind, ref) {
     return cleanRef ? `Comment added to ${cleanRef}` : 'Comment added';
   }
   if (kind === 'slack_dm' || kind === 'slack_post') {
-    return cleanRef ? `Message sent (${cleanRef})` : 'Message sent';
+    return 'Message sent'; // the ref is Slack's raw timestamp: nothing to show a person
   }
   if (kind === 'github_pr') {
     return cleanRef ? `${cleanRef} opened` : 'Pull request opened';
   }
   return cleanRef ? `${cleanRef} completed` : 'Action completed';
+}
+
+/**
+ * The reason under "The action could not be completed" for a stored `error_code` of a failed action.
+ * An unknown or missing code gives '' (only the generic sentence is shown).
+ */
+export function explainActionFailure(errorCode) {
+  if (!isKnownActionWarning(errorCode)) return '';
+  const advice = errorCode === 'ISSUE_TYPE_MISSING' ? ' Ask your administrator to check the Jira task type.' : '';
+  return `${explainActionWarning(errorCode)}${advice}`;
 }
 
 /**

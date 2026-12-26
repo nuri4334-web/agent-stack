@@ -310,7 +310,10 @@ describe('S6-27 GitHubTab (fake server)', () => {
     const { requests, harness } = await mount('acme-payments');
     assert.ok(html(harness).includes('github-map'));
     assert.ok(requests.every((r) => r.method === 'GET'));
-    assert.ok(!html(harness).includes('<textarea') && !html(harness).includes('<form'));
+    // The only text box on the tab is the growing "Ask the repo" box (S7-02); nothing to edit, no form.
+    const boxes = html(harness).match(/<textarea[^>]*>/g) || [];
+    assert.ok(boxes.every((box) => box.includes('data-testid="github-ask-input"')));
+    assert.ok(!html(harness).includes('<form'));
   });
 });
 

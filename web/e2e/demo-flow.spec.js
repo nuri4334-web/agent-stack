@@ -333,4 +333,153 @@ test.describe('Agent Stack demo flow (S6-23)', () => {
       expect(pending.actions).toEqual([]);
     });
   });
+
+  test('9. the question box grows with a long question; Shift+Enter is a new line, Enter sends', async ({
+    page,
+  }) => {
+    await signInThroughUi(page, 'ali');
+    const input = questionTextbox(page);
+    const oneLine = (await input.boundingBox()).height;
+
+    await input.fill(`#dev ${'please summarise everything about the release '.repeat(6)}`);
+    const grown = (await input.boundingBox()).height;
+    expect(grown).toBeGreaterThan(oneLine * 1.5);
+    // Nothing is hidden: the whole text fits in the box without scrolling.
+    expect(await input.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeLessThanOrEqual(1);
+
+    // The counter shows near the limit, and nothing gets wider than a small phone.
+    await page.setViewportSize({ width: 345, height: 740 });
+    await input.fill('x '.repeat(1100));
+    await expect(page.getByTestId('question-count')).toHaveText('2000 / 2000');
+    const widest = await page
+      .locator('form.input-row')
+      .evaluate((form) => form.getBoundingClientRect().right);
+    expect(widest).toBeLessThanOrEqual(345);
+    await page.setViewportSize({ width: 1280, height: 800 });
+
+    await input.fill('#dev first line');
+    await input.press('Shift+Enter');
+    await input.pressSequentially('second line');
+    await expect(input).toHaveValue('#dev first line\nsecond line');
+    await expect(page.locator('.question-bubble')).toHaveCount(0);
+
+    await input.press('Enter');
+    await expect(page.locator('.question-bubble')).toHaveText('#dev first line\nsecond line', {
+      useInnerText: true,
+    });
+    await expect(input).toHaveValue('');
+    expect((await input.boundingBox()).height).toBeCloseTo(oneLine, 0);
+  });
+
+  test('10. the coloured layer stays exactly under the text on every line, also when scrolled', async ({
+    page,
+  }) => {
+    const channelsLoaded = page.waitForResponse((res) => res.url().includes('/api/channels'));
+    await signInThroughUi(page, 'ali');
+    await channelsLoaded;
+    const input = questionTextbox(page);
+    await input.fill(`${'compare #dev with @DEV and then tell me what is still open. '.repeat(20)}#dev`);
+    expect(await input.evaluate((el) => el.scrollHeight - el.clientHeight)).toBeGreaterThan(20); // at its cap
+
+    for (const where of ['top', 'end']) {
+      await input.evaluate((el, to) => {
+        el.scrollTop = to === 'top' ? 0 : el.scrollHeight;
+      }, where);
+      // For each coloured word that is visible: the character under it in the box is the same character.
+      const result = await input.evaluate(async (box) => {
+        box.scrollIntoView({ block: 'center', behavior: 'instant' });
+        await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+        const layer = box.parentElement.querySelector('[data-testid="question-highlight"]');
+        const view = box.getBoundingClientRect();
+        let offset = 0;
+        const wrong = [];
+        let checked = 0;
+        for (const span of layer.children) {
+          const text = span.textContent;
+          if (span.dataset.color) {
+            const range = document.createRange();
+            range.setStart(span.firstChild, 0);
+            range.setEnd(span.firstChild, 1);
+            const rect = range.getBoundingClientRect();
+            if (rect.top >= view.top && rect.bottom <= view.bottom) {
+              const hit = document.caretPositionFromPoint(rect.left + 1, rect.top + rect.height / 2);
+              checked += 1;
+              if (hit?.offset !== offset) wrong.push({ text, expected: offset, found: hit?.offset });
+            }
+          }
+          offset += text.length;
+        }
+        return { checked, wrong, scroll: [box.scrollTop, layer.scrollTop] };
+      });
+      expect(result.checked).toBeGreaterThan(2);
+      expect(result.wrong).toEqual([]);
+      expect(result.scroll[1]).toBe(result.scroll[0]);
+    }
+  });
+
+  test('11. every page of the top menu is visible and tappable on a phone (admin)', async ({ page }) => {
+    await signInThroughUi(page, 'admin');
+    for (const width of [360, 390]) {
+      await page.setViewportSize({ width, height: 800 });
+      const buttons = page.getByRole('navigation', { name: 'Pages', exact: true }).getByRole('button');
+      await expect(buttons).toHaveText(['Chat', 'Slack', 'Jira', 'GitHub', 'Security']);
+      for (const button of await buttons.all()) {
+        const box = await button.boundingBox();
+        expect(box.x).toBeGreaterThanOrEqual(0);
+        expect(box.x + box.width).toBeLessThanOrEqual(width);
+        expect(box.height).toBeGreaterThanOrEqual(40);
+        expect(await button.evaluate((el) => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0);
+      }
+      expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
+    }
+  });
+
+  test('12. a narrow approval card shows OLD above NEW, and a failed approval says why', async ({ page }) => {
+    const action = {
+      id: 'e2e-diff',
+      kind: 'github_pr',
+      status: 'pending',
+      title: 'Open this pull request?',
+      fields: [{ label: 'Repository', value: 'payments' }],
+      diff: {
+        path: 'src/refunds/limits.py',
+        old: `LIMIT = 100  # ${'a long explanation '.repeat(12)}`,
+        new: `LIMIT = 200  # ${'a long explanation '.repeat(12)}`,
+      },
+      warnings: [],
+      can_approve: true,
+    };
+    const headers = {
+      'access-control-allow-origin': process.env.E2E_WEB_ORIGIN,
+      'access-control-allow-credentials': 'true',
+    };
+    await page.route('**/api/ask', (route) =>
+      route.fulfill({ headers, json: { request_id: 'e2e-diff-ask', status: 'action_proposed', answer: '', action, sources: [] } }),
+    );
+    await page.route('**/api/actions/e2e-diff/approve', (route) =>
+      route.fulfill({ status: 502, headers, json: { error: { code: 'TARGET_ERROR', message: 'Not confirmed.' } } }),
+    );
+    await page.route('**/api/actions?status=all', (route) =>
+      route.fulfill({ headers, json: { actions: [{ ...action, status: 'failed', error_code: 'ISSUE_TYPE_MISSING' }] } }),
+    );
+    await signInThroughUi(page, 'ali');
+    await page.setViewportSize({ width: 390, height: 800 });
+    await askInChat(page, 'change the refund limit in repo:payments');
+
+    const oldBox = await page.getByTestId('action-diff-old').boundingBox();
+    const newBox = await page.getByTestId('action-diff-new').boundingBox();
+    expect(newBox.y).toBeGreaterThanOrEqual(oldBox.y + oldBox.height - 1);
+    const code = page.getByTestId('action-diff-old').locator('pre');
+    const reach = await code.evaluate((el) => {
+      el.scrollLeft = el.scrollWidth;
+      return { hidden: el.scrollWidth - el.clientWidth, scrolled: el.scrollLeft };
+    });
+    expect(reach.hidden).toBeGreaterThan(0);
+    expect(reach.scrolled).toBeGreaterThanOrEqual(reach.hidden - 1);
+
+    await page.getByTestId('action-approve-btn').click();
+    const error = page.getByTestId('action-card-error');
+    await expect(error).toContainText('The action could not be completed. Nothing was changed.');
+    await expect(error).toContainText('Ask your administrator to check the Jira task type.');
+  });
 });
