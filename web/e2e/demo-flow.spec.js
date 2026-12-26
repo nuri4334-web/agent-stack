@@ -466,9 +466,13 @@ test.describe('Agent Stack demo flow (S6-23)', () => {
     await page.setViewportSize({ width: 390, height: 800 });
     await askInChat(page, 'change the refund limit in repo:payments');
 
-    const oldBox = await page.getByTestId('action-diff-old').boundingBox();
-    const newBox = await page.getByTestId('action-diff-new').boundingBox();
-    expect(newBox.y).toBeGreaterThanOrEqual(oldBox.y + oldBox.height - 1);
+    // Both boxes are measured in the same moment: the card slides in, so two separate calls could disagree.
+    await expect(page.getByTestId('action-diff-new')).toBeVisible();
+    const gap = await page.evaluate(() => {
+      const box = (id) => document.querySelector(`[data-testid="${id}"]`).getBoundingClientRect();
+      return box('action-diff-new').top - box('action-diff-old').bottom;
+    });
+    expect(gap).toBeGreaterThanOrEqual(-1);
     const code = page.getByTestId('action-diff-old').locator('pre');
     const reach = await code.evaluate((el) => {
       el.scrollLeft = el.scrollWidth;
