@@ -943,6 +943,15 @@ Never returned: ids, e-mail addresses, scores, secret counts, unmasked text. A p
 - `202 {"started": true}` when a sync of that source (trigger `command`) was started in the background, `{"started": false}`
   when another sync is running (it covers the request).
 
+**After an approved write** (S7-03, `POST /api/actions/{id}/approve` answered `200`) the server syncs the written source
+itself, in the background: `jira_task`, `jira_transition`, `jira_comment` → Jira, then the assistant step;
+`slack_post` → Slack, then the assistant step; `slack_dm`, `github_pr` → nothing. The approve answer does not wait for it
+and does not change. If another sync is running, the request is kept (once per source) and runs when that one ends. For
+`jira_task`, while the new issue is not stored yet (Jira's search can lag), the Jira step is repeated after about 3, 10
+and 25 seconds; after that the automatic sync remains. The `sync_runs` rows have trigger `command`. While it runs,
+`POST /api/admin/sync` answers `409 SYNC_RUNNING` and a refresh answers `{"started": false}`. The tabs reload their list a
+few times after an approved write, and the assistant feed is read every 10 seconds and right after an approval.
+
 The tabs write only through `/api/ask` commands (`post to #dev: …`, `add a task for +ali in @DEV: …`) and the approval card (9l).
 
 ## 9p. Jira status and comment (v7 F3, S6-10)
