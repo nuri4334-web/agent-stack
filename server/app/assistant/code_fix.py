@@ -29,7 +29,6 @@ from ..data_selection import github as github_selection
 from ..data_selection.jira import jira_people_names, question_time_projects
 from ..data_selection.rules import author_name, decide_access, resolve_slack_mentions
 from ..data_selection.selection import member_channel_ids, people_names, question_time_channels
-from ..database.detector_scan import stored_verdict
 from ..database.rules import ALLOWED
 from ..filters.api import Vault, mask_secrets
 from ..filters.names import turkish_lower
