@@ -17,6 +17,7 @@ from app.actions.jira_task import JiraTaskExecutor
 from app.actions.slack_dm import SlackDmExecutor
 from app.assistant import code_fix, followups
 from app.database.schema import connect
+from app.filters import injection
 from app.jira_connector.client import HttpxJiraClient
 from app.slack_connector.client import HttpxSlackClient
 from tests import fake_github, fake_jira
@@ -184,8 +185,9 @@ def test_k1_a_similar_task_in_another_project_does_not_count(world):
 def test_k1_a_jira_issue_as_trigger_makes_no_task(world):
     execute("DELETE FROM messages")
     execute("INSERT INTO jira_items (project_id, item_key, kind, author_id, sent_at, clean_text, is_suspicious, "
-            "detector_score, assignee_id) VALUES ('10001', 'DEV-50', 'issue', 'acc-mert', ?, ?, 0, 0.1, 'acc-ayse')",
-            ((NOW - timedelta(minutes=5)).isoformat(), REPORT))
+            "detector_score, assignee_id, detector_rule_hit, detector_version) "
+            "VALUES ('10001', 'DEV-50', 'issue', 'acc-mert', ?, ?, 0, 0.1, 'acc-ayse', 0, ?)",
+            ((NOW - timedelta(minutes=5)).isoformat(), REPORT, injection.DETECTOR_VERSION))
     result = run()
     assert result.tasks == 0 and jira_tasks() == []
 

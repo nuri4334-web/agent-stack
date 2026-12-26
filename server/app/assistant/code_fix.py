@@ -5,6 +5,7 @@ nothing): an allowed Slack message or Jira issue of the last 24 hours that holds
 checked and passed, is a trigger. Then, in order: the best file (S6-04 style scoring), the person who may be asked
 (a write collaborator of the repository who may also read the place of the report), the limits, one AI call with masked
 and framed texts, the checks of the answer, the risk rules, and one `github_pr` action for that person to approve.
+A failed answer is asked again: at most MAX_ATTEMPTS_PER_REPORT AI calls per report and person (S7-01).
 
 The AI has no tools: it gets texts in boxes and returns one JSON object. Its answer is checked by code; a text it
 invents never reaches GitHub without the person's approval and the executor's recheck.
@@ -28,6 +29,7 @@ from ..data_selection import github as github_selection
 from ..data_selection.jira import jira_people_names, question_time_projects
 from ..data_selection.rules import author_name, decide_access, resolve_slack_mentions
 from ..data_selection.selection import member_channel_ids, people_names, question_time_channels
+from ..database.detector_scan import stored_verdict
 from ..database.rules import ALLOWED
 from ..filters.api import Vault, mask_secrets
 from ..filters.names import turkish_lower
@@ -42,6 +44,8 @@ TRIGGER_WINDOW_HOURS = 24
 SAME_FILE_HOURS = 24
 FIX_FILE_MAX_LINES = 400
 MAX_AI_CALLS_PER_RUN = 10
+MAX_ATTEMPTS_PER_REPORT = 3  # AI calls per report and person, over all runs
+CALLS_PER_REPORT_PER_RUN = 2  # the first one and, after a bad answer, one immediate retry
 EXPLANATION_MAX_CHARS = 1000
 
 # Stop codes (the `reason_code` of an `assistant` audit row).
@@ -67,6 +71,9 @@ CODE_FIX_INSTRUCTION = (
 )
 
 _BUG_WORD_PATTERNS = tuple(re.compile(rf"(?<!\w){re.escape(word)}(?!\w)") for word in BUG_WORDS)
+_TEST_FOLDERS = frozenset({"test", "tests"})
+_TEST_NAME = re.compile(r"\Atest_.*\.py\Z|_test\.[^.]+\Z|\.(?:test|spec)\.", re.IGNORECASE)
+_TASK_TRAILER = re.compile(r"^[ \t]*Created by [^\n]{1,200} via Agent Stack\.?\s*\Z", re.IGNORECASE | re.MULTILINE)
 _FENCE = re.compile(r"\A```(?:json)?[ \t]*\r?\n?(.*?)\r?\n?```\Z", re.DOTALL | re.IGNORECASE)
 
 
@@ -148,12 +155,15 @@ def is_bug_report(text: str) -> bool:
 
 # --- 1. triggers -------------------------------------------------------------------------------------------------
 
-def _detector_passed(is_suspicious: object, score: object) -> bool:
-    """S6-K25: checked (a stored verdict), not suspicious, and clearly below the grey zone. Anything else: no."""
-    return (
-        is_suspicious == 0 and isinstance(score, (int, float)) and not isinstance(score, bool)
-        and score < settings.ASSISTANT_GRAY_MIN
-    )
+def _task_asker(connection: sqlite3.Connection, issue_key: str) -> str | None:
+    """The person who asked for this issue, when a done `jira_task` action of ours created it. In Jira the reporter of
+    such an issue is the owner of the API key. The name never comes from the issue text, which anyone can write."""
+    row = connection.execute(
+        "SELECT p.display_name FROM actions a JOIN people p ON p.id = COALESCE(a.requested_by, a.approver_id) "
+        "WHERE a.kind = 'jira_task' AND a.status = 'done' AND a.result_ref = ? ORDER BY a.created_at DESC LIMIT 1",
+        (issue_key,),
+    ).fetchone()
+    return row[0].strip() if row else None
 
 
 def collect_triggers(connection: sqlite3.Connection, now: datetime) -> list[Trigger]:
@@ -173,14 +183,14 @@ def collect_triggers(connection: sqlite3.Connection, now: datetime) -> list[Trig
         for slack_id, real, display in connection.execute("SELECT slack_id, real_name, display_name FROM slack_users")
     }
     channel_names = {slack_id: name for slack_id, name, _ in channels}
-    for channel_id, ts, sent_at, text, suspicious, score, author_id in connection.execute(
-        "SELECT channel_id, ts, sent_at, clean_text, is_suspicious, detector_score, author_id FROM messages "
-        "WHERE julianday(sent_at) >= julianday(?)", (cutoff,),
+    for channel_id, ts, sent_at, text, suspicious, score, rule_hit, version, author_id in connection.execute(
+        "SELECT channel_id, ts, sent_at, clean_text, is_suspicious, detector_score, detector_rule_hit, "
+        "detector_version, author_id FROM messages WHERE julianday(sent_at) >= julianday(?)", (cutoff,),
     ).fetchall():
         moment = _parse_time(sent_at)
         if (
             channel_id not in open_channels or moment is None or moment < now - timedelta(hours=TRIGGER_WINDOW_HOURS)
-            or not _detector_passed(suspicious, score) or not is_bug_report(text)
+            or not followups.detector_clear(suspicious, score, rule_hit, version) or not is_bug_report(text)
         ):
             continue
         triggers.append(Trigger(
@@ -193,21 +203,23 @@ def collect_triggers(connection: sqlite3.Connection, now: datetime) -> list[Trig
     projects = {
         jira_id: key for jira_id, key, _, status in question_time_projects(connection) if status == ALLOWED
     }
-    for project_id, item_key, sent_at, text, suspicious, score, assignee, reporter in connection.execute(
-        "SELECT i.project_id, i.item_key, i.sent_at, i.clean_text, i.is_suspicious, i.detector_score, i.assignee_id, "
+    issues = connection.execute(
+        "SELECT i.project_id, i.item_key, i.sent_at, i.clean_text, i.is_suspicious, i.detector_score, "
+        "i.detector_rule_hit, i.detector_version, i.assignee_id, "
         "u.display_name FROM jira_items i JOIN jira_users u ON u.account_id = i.author_id "
         "WHERE i.kind = 'issue' AND julianday(i.sent_at) >= julianday(?)", (cutoff,),
-    ).fetchall():
+    ).fetchall()
+    for project_id, item_key, sent_at, text, suspicious, score, rule_hit, version, assignee, reporter in issues:
         moment = _parse_time(sent_at)
         if (
             project_id not in projects or moment is None or moment < now - timedelta(hours=TRIGGER_WINDOW_HOURS)
-            or not _detector_passed(suspicious, score) or not is_bug_report(text)
+            or not followups.detector_clear(suspicious, score, rule_hit, version) or not is_bug_report(text)
         ):
             continue
         triggers.append(Trigger(
             source="jira", ref=f"jira:{project_id}:{item_key}", text=text, readable_text=text, sent_at=moment,
-            reporter=reporter.strip() or "Someone", place=item_key, project_id=project_id,
-            project_key=projects[project_id], assignee_id=assignee,
+            reporter=_task_asker(connection, item_key) or reporter.strip() or "Someone", place=item_key,
+            project_id=project_id, project_key=projects[project_id], assignee_id=assignee,
         ))
     triggers.sort(key=lambda t: (t.sent_at, 0 if t.source == "slack" else 1, t.ref))
     return triggers
@@ -215,17 +227,58 @@ def collect_triggers(connection: sqlite3.Connection, now: datetime) -> list[Trig
 
 # --- 2. the file -------------------------------------------------------------------------------------------------
 
+def _is_test_path(path: str) -> bool:
+    *folders, name = path.split("/")
+    return any(folder.lower() in _TEST_FOLDERS for folder in folders) or _TEST_NAME.search(name) is not None
+
+
+def _is_plural(plural: str, single: str) -> bool:
+    """Simple English plurals only: refunds, matches, queries."""
+    return (
+        plural == f"{single}s"
+        or (plural == f"{single}es" and single.endswith(("s", "x", "z", "ch", "sh")))
+        or (single.endswith("y") and plural == f"{single[:-1]}ies")
+    )
+
+
+def _same_word(first: str, second: str) -> bool:
+    return first == second or _is_plural(first, second) or _is_plural(second, first)
+
+
+def _singular_forms(word: str) -> set[str]:
+    """The word and what it may be the plural of, for the search in a text (a plural holds its singular)."""
+    forms = {word}
+    for cut, add in (("s", ""), ("es", ""), ("ies", "y")):
+        single = word[: -len(cut)] + add
+        if word.endswith(cut) and len(single) >= 3 and _is_plural(word, single):
+            forms.add(single)
+    return forms
+
+
+def _report_words(text: str) -> list[str]:
+    """The words of a report that may choose a file: no bug words, "refund" and "refunds" once, and nothing of the
+    "Created by <name> via Agent Stack" line that ends a Jira task of ours."""
+    words: list[str] = []
+    for word in github_selection.question_words(_TASK_TRAILER.sub("", text)):
+        if word not in BUG_WORDS and not any(_same_word(word, other) for other in words):
+            words.append(word)
+    return words
+
+
 def find_file(connection: sqlite3.Connection, text: str) -> FileMatch | None:
     """The best file for a bug report, or None (GitHub off, no word of the report in a path or map line, no candidate).
 
     Candidates: files of allowed, not blocked repositories that are readable text, passed the detector, are not risky
-    by path and have at most FIX_FILE_MAX_LINES lines. Deterministic: the same data gives the same file.
+    by path and have at most FIX_FILE_MAX_LINES lines. Order: source files before test files (unless the report says
+    test or tests), then more report words in the path, in the path and map line, in the text, then repository id and
+    path. Deterministic: the same data gives the same file.
     """
     if not settings.GITHUB_TOKEN:
         return None
-    words = [w for w in github_selection.question_words(text) if w not in BUG_WORDS]
+    words = _report_words(text)
     if not words:
         return None
+    about_tests = any(word in _TEST_FOLDERS for word in words)
     repos = {
         repo_id: (name, full_name, branch)
         for repo_id, name, full_name, branch in connection.execute(
@@ -248,15 +301,18 @@ def find_file(connection: sqlite3.Connection, text: str) -> FileMatch | None:
             lines = github_selection._file_lines(clean_text)
             if not lines or len(lines) > FIX_FILE_MAX_LINES or risk.path_is_risky(path):
                 continue
-            file_words = github_selection._path_words(path)
+            path_words = github_selection._path_words(path)
+            file_words = set(path_words)
             if map_lines.get(path):
                 file_words |= {w.lower() for w in github_selection._WORD.findall(map_lines[path])}
-            in_words = sum(1 for w in words if w in file_words)
+            in_words = sum(1 for w in words if any(_same_word(w, other) for other in file_words))
             if in_words < 1:
                 continue
+            in_path = sum(1 for w in words if any(_same_word(w, other) for other in path_words))
             lower_text = clean_text.lower()
-            in_text = sum(1 for w in words if w in lower_text)
-            key = (-in_words, -in_text, repo_id, path)
+            in_text = sum(1 for w in words if any(form in lower_text for form in _singular_forms(w)))
+            test_last = not about_tests and _is_test_path(path)
+            key = (test_last, -in_path, -in_words, -in_text, repo_id, path)
             if best is None or key < best[0]:
                 best = (key, FileMatch(repo_id, name, full_name, branch, path, blob_sha, clean_text,
                                        (in_words, in_text)))
@@ -400,6 +456,19 @@ def _write_seen(connection: sqlite3.Connection, ref: str, person_id: int, now: d
         )
 
 
+def _try_refs(ref: str) -> list[str]:
+    return [f"try{number}:{ref}" for number in range(1, MAX_ATTEMPTS_PER_REPORT + 1)]
+
+
+def _attempts(connection: sqlite3.Connection, ref: str, person_id: int) -> int:
+    """How many AI calls this report already had for this person (`assistant_seen` rows, so a restart keeps them)."""
+    refs = _try_refs(ref)
+    return connection.execute(
+        f"SELECT count(*) FROM assistant_seen WHERE person_id = ? AND ref IN ({','.join('?' * len(refs))})",
+        (person_id, *refs),
+    ).fetchone()[0]
+
+
 def _daily_count(connection: sqlite3.Connection, person_id: int, now: datetime) -> int:
     return connection.execute(
         "SELECT count(*) FROM actions WHERE approver_id = ? AND origin = 'assistant' AND date(created_at) = ?",
@@ -508,8 +577,10 @@ class _Run:
         if _was_seen(connection, trigger.ref, person_id) is not False:
             return  # this report was handled for this person: silently
         now = self.now()
-        started = time.perf_counter()
-        request_id = _new_request_id()
+        used = _attempts(connection, trigger.ref, person_id)
+        if used >= MAX_ATTEMPTS_PER_REPORT:  # the run of the last attempt ended before it could say so
+            _write_seen(connection, trigger.ref, person_id, now, refresh=False)
+            return
 
         def stop(code: str) -> None:
             if code == DAILY_LIMIT and connection.execute(
@@ -517,7 +588,7 @@ class _Run:
                 "AND date(created_at) = ? LIMIT 1", (DAILY_LIMIT, person_id, now.date().isoformat()),
             ).fetchone():
                 return  # one DAILY_LIMIT row per person per UTC day
-            _audit(connection, self.now(), request_id, trigger, person_id, "stopped", code, started)
+            _audit(connection, self.now(), _new_request_id(), trigger, person_id, "stopped", code, time.perf_counter())
 
         if _daily_count(connection, person_id, now) >= settings.ASSISTANT_DAILY_SUGGESTIONS:
             stop(DAILY_LIMIT)  # no seen row: tomorrow it may run
@@ -528,16 +599,33 @@ class _Run:
             _write_seen(connection, trigger.ref, person_id, now, refresh=False)
             stop(SAME_FILE_RECENT)
             return
-        if self.ai_calls >= MAX_AI_CALLS_PER_RUN:
-            return  # the free quota: the next run goes on
-        _write_seen(connection, trigger.ref, person_id, now, refresh=False)  # before the call, whatever follows
 
+        for attempt_ref in _try_refs(trigger.ref)[used:][:CALLS_PER_REPORT_PER_RUN]:
+            if self.ai_calls >= MAX_AI_CALLS_PER_RUN:
+                return  # the free quota: the next run goes on
+            _write_seen(connection, attempt_ref, person_id, self.now(), refresh=False)  # before the call
+            used += 1
+            code = self._attempt(trigger, match, person_id)
+            if code is None:
+                return  # suggested; the seen row is written
+            if code == RISKY_CHANGE:
+                used = MAX_ATTEMPTS_PER_REPORT  # never asked again
+            if code in (RISKY_CHANGE, AI_ERROR):
+                break  # AI_ERROR (quota, timeout, outage): the next run tries again
+        if used >= MAX_ATTEMPTS_PER_REPORT:
+            _write_seen(connection, trigger.ref, person_id, self.now(), refresh=False)
+
+    def _attempt(self, trigger: Trigger, match: FileMatch, person_id: int) -> str | None:
+        """One AI call and its checks: None when a suggestion was made, else the stop code (already audited)."""
+        started = time.perf_counter()
+        request_id = _new_request_id()
         asked = self._ask(trigger, match, request_id, person_id, started)
-        if asked is not None:
-            self._suggest(trigger, match, person_id, request_id, started, *asked)
+        if isinstance(asked, str):
+            return asked
+        return self._suggest(trigger, match, person_id, request_id, started, *asked)
 
     def _ask(self, trigger, match, request_id, person_id, started):
-        """The AI call. (FixAnswer, Vault) or None after the stop was written."""
+        """The AI call. (FixAnswer, Vault), or the stop code after it was written."""
         connection = self.connection
         people = people_names(connection) + jira_people_names(connection)
         vault = Vault()
@@ -553,7 +641,7 @@ class _Run:
         framed = _frame(boxes, request_id)
         if framed is None:
             _audit(connection, self.now(), request_id, trigger, person_id, "stopped", AI_ERROR, started)
-            return None
+            return AI_ERROR
         data, tag = framed
         call_started = time.perf_counter()
         self.ai_calls += 1
@@ -564,21 +652,21 @@ class _Run:
                         result="timeout" if error.code == "TIMEOUT" else "provider_error", boxes=len(boxes),
                         started=call_started)
             _audit(connection, self.now(), request_id, trigger, person_id, "stopped", AI_ERROR, started)
-            return None
+            return AI_ERROR
         except Exception:
             _write_call(connection, self.now(), request_id, model=gateway._error_model_name(),
                         result="provider_error", boxes=len(boxes), started=call_started)
             _audit(connection, self.now(), request_id, trigger, person_id, "stopped", AI_ERROR, started)
-            return None
+            return AI_ERROR
         _write_call(connection, self.now(), request_id, model=str(response.model), result="ok", boxes=len(boxes),
                     started=call_started, input_tokens=response.input_tokens, output_tokens=response.output_tokens)
         fix = parse_fix_answer(response.answer, tag)
         if fix is None:
             _audit(connection, self.now(), request_id, trigger, person_id, "stopped", BAD_AI_OUTPUT, started)
-            return None
+            return BAD_AI_OUTPUT
         return fix, vault
 
-    def _suggest(self, trigger, match, person_id, request_id, started, fix: FixAnswer, vault: Vault) -> None:
+    def _suggest(self, trigger, match, person_id, request_id, started, fix: FixAnswer, vault: Vault) -> str | None:
         connection = self.connection
         reason = None
         if risk.has_placeholder(fix.old) or risk.has_placeholder(fix.new):
@@ -589,7 +677,7 @@ class _Run:
             reason = RISKY_CHANGE
         if reason:
             _audit(connection, self.now(), request_id, trigger, person_id, "stopped", reason, started)
-            return
+            return reason
         masked_explanation = clean_answer(fix.explanation).text[:EXPLANATION_MAX_CHARS]
         shown = vault.restore(masked_explanation)
         ttl = min(settings.ASSISTANT_SUGGESTION_TTL_HOURS * 60, action_store.TTL_MAX_MINUTES)
@@ -598,9 +686,11 @@ class _Run:
             payload=_payload(match, trigger, fix, masked_explanation, shown), ttl_minutes=max(1, ttl),
         )
         now = self.now()
+        _write_seen(connection, trigger.ref, person_id, now, refresh=False)
         _write_seen(connection, f"file:{match.repo_id}:{match.path}", person_id, now, refresh=True)
         _audit(connection, now, request_id, trigger, person_id, "ok", None, started)
         self.created += 1
+        return None
 
 
 def run_code_fix_suggestions(

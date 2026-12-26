@@ -12,7 +12,7 @@ Python (FastAPI) server. All logic is here; the frontend has no keys.
 | `settings.py` | Reads settings from the `.env` file. | Nuri |
 | `slack_connector/` | Fetching channels, users, memberships and messages from Slack. | Nuri |
 | `github_connector/` | GitHub: the read-only client (S6-01), sync (S6-02), reading repository files (S6-03), the writes of an approved pull request (`writer.py`, S6-06). | Nuri |
-| `assistant/` | The assistant (S6-06): the risk rules and the code fix suggestions (a server rule picks a bug report, a file and a person, asks the AI once, checks the answer, and proposes a `github_pr` action). | Nuri |
+| `assistant/` | The assistant (S6-06): the risk rules and the code fix suggestions (a server rule picks a bug report, a file and a person, asks the AI (at most 3 times per report), checks the answer, and proposes a `github_pr` action). | Nuri |
 | `repo_map/` | The repo map (S6-03): the AI-written line per file, folder and repository, automatic updates, admin edit and rebuild. | Nuri |
 | `ai/` | AI connection: Gemini and fake provider. | Boran |
 | `filters/` | Secret and name masking, hidden instruction detection. | Musa |
@@ -483,7 +483,7 @@ author). The AI has no tools and its answer is checked by code (one JSON object,
 placeholder, no risky change); nothing happens on GitHub until that person approves the card. Approving opens a branch
 `agent-stack/fix-<id>`, changes the one file and opens a pull request to the default branch (never merged, never pushed to
 the default branch). The machine account's token needs **Contents** and **Pull requests**: Read and write. Limits:
-`ASSISTANT_DAILY_SUGGESTIONS` per person per day, one suggestion per person and file per 24 hours, 10 AI calls per run.
+`ASSISTANT_DAILY_SUGGESTIONS` per person per day, one suggestion per person and file per 24 hours, 10 AI calls per run, at most 3 AI attempts per report and person (S7-01).
 The audit log gets one `assistant` row per handled report (codes and counts only: never a text, a path or code).
 
 ## GitHub setup (S6-01)
