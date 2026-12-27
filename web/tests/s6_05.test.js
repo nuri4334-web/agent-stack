@@ -358,7 +358,7 @@ function createComponentHarness(Component, initialProps = {}) {
     }
 
     if (typeof type === 'string') {
-      if (type === 'input' && props?.['aria-label'] === 'Your question') {
+      if (type === 'textarea' && props?.['aria-label'] === 'Your question') {
         if (typeof props.value === 'string') {
           inputDom.value = props.value;
         }
@@ -443,7 +443,7 @@ function createComponentHarness(Component, initialProps = {}) {
 
   function typeAndSubmitQuestion(questionText) {
     const inputs = findAll(
-      (n) => n.type === 'input' && n.props?.['aria-label'] === 'Your question',
+      (n) => n.type === 'textarea' && n.props?.['aria-label'] === 'Your question',
     );
     assert.equal(inputs.length, 1, 'Expected Chat question input');
     inputDom.value = questionText;
@@ -1363,7 +1363,7 @@ describe('S6-05: assistant robot, notifications panel and suggestions (screen)',
       app.harness.rerender();
       await flushAsync(40);
       app.harness.rerender();
-      const inputs = app.harness.findAll((n) => n.type === 'input' && n.props?.['aria-label'] === 'Your question');
+      const inputs = app.harness.findAll((n) => n.type === 'textarea' && n.props?.['aria-label'] === 'Your question');
       assert.equal(inputs.length, 1);
       assert.equal(inputs[0].props.value, '#dev What did Deniz Test ask me?');
       assert.equal(app.server.requests.filter((r) => r.pathname === '/api/ask').length, 0, 'the question is never sent by the click');
@@ -1372,7 +1372,7 @@ describe('S6-05: assistant robot, notifications panel and suggestions (screen)',
     it('test_k6_from_another_page_the_app_goes_to_the_chat_first', async () => {
       const app = await mountApp({ pathname: '/security', me: ADMIN });
       assert.ok(byTestId(app.harness, 'assistant-robot').length === 1, 'the robot is on every page for a signed in person');
-      assert.equal(app.harness.findAll((n) => n.type === 'input' && n.props?.['aria-label'] === 'Your question').length, 0);
+      assert.equal(app.harness.findAll((n) => n.type === 'textarea' && n.props?.['aria-label'] === 'Your question').length, 0);
       byTestId(app.harness, 'assistant-robot')[0].props.onClick(clickEvent());
       app.harness.rerender();
       const item = byTestId(app.harness, 'assistant-notification-7')[0];
@@ -1386,7 +1386,7 @@ describe('S6-05: assistant robot, notifications panel and suggestions (screen)',
         await flushAsync(40);
         app.harness.rerender();
       }
-      const inputs = app.harness.findAll((n) => n.type === 'input' && n.props?.['aria-label'] === 'Your question');
+      const inputs = app.harness.findAll((n) => n.type === 'textarea' && n.props?.['aria-label'] === 'Your question');
       assert.equal(inputs.length, 1, 'the chat page is shown');
       assert.equal(inputs[0].props.value, '#dev What did Deniz Test ask me?');
     });
@@ -1407,7 +1407,7 @@ describe('S6-05: assistant robot, notifications panel and suggestions (screen)',
     }
 
     function questionInput(harness) {
-      const inputs = harness.findAll((n) => n.type === 'input' && n.props?.['aria-label'] === 'Your question');
+      const inputs = harness.findAll((n) => n.type === 'textarea' && n.props?.['aria-label'] === 'Your question');
       assert.equal(inputs.length, 1);
       return inputs[0];
     }

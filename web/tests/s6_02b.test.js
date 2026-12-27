@@ -17,7 +17,7 @@ const SAMPLE_USER = {
 
 const NEW_HINT =
   'Pick a Slack channel with #, a Jira project with @, a repository with repo: or a person with +.';
-const NEW_PLACEHOLDER = 'Type your question… (e.g. #dev, @DEV or repo:payments)';
+const NEW_PLACEHOLDER = 'Ask with #, @ or repo:…';
 const REPOS_EMPTY = 'No repositories you can ask about. Use Connect GitHub on your profile first.';
 
 const moduleCache = new Map();
@@ -279,7 +279,7 @@ function createComponentHarness(Component, initialProps = {}) {
     }
 
     if (typeof type === 'string') {
-      if (type === 'input' && props?.['aria-label'] === 'Your question') {
+      if (type === 'textarea' && props?.['aria-label'] === 'Your question') {
         if (typeof props.value === 'string') {
           inputDom.value = props.value;
         }
@@ -343,9 +343,9 @@ function createComponentHarness(Component, initialProps = {}) {
 
   function getQuestionInput() {
     const matches = findAll(
-      (n) => n.type === 'input' && n.props?.['aria-label'] === 'Your question',
+      (n) => n.type === 'textarea' && n.props?.['aria-label'] === 'Your question',
     );
-    assert.equal(matches.length, 1, 'Expected Chat to render the question <input>');
+    assert.equal(matches.length, 1, 'Expected Chat to render the question <textarea>');
     return matches[0];
   }
 

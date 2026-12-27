@@ -360,7 +360,7 @@ function createComponentHarness(Component, initialProps = {}) {
     }
 
     if (typeof type === 'string') {
-      if (type === 'input' && props?.['aria-label'] === 'Your question') {
+      if (type === 'textarea' && props?.['aria-label'] === 'Your question') {
         if (typeof props.value === 'string') {
           inputDom.value = props.value;
         }
@@ -445,7 +445,7 @@ function createComponentHarness(Component, initialProps = {}) {
 
   function typeAndSubmitQuestion(questionText) {
     const inputs = findAll(
-      (n) => n.type === 'input' && n.props?.['aria-label'] === 'Your question',
+      (n) => n.type === 'textarea' && n.props?.['aria-label'] === 'Your question',
     );
     assert.equal(inputs.length, 1, 'Expected Chat question input');
     inputDom.value = questionText;

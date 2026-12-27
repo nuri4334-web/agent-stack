@@ -737,8 +737,9 @@ a {
   padding: 12px 18px;
   border-radius: 22px 22px 6px 22px;
   font-size: 16px;
+  min-width: 0;
   white-space: pre-wrap;
-  word-break: break-word;
+  overflow-wrap: anywhere;
 }
 
 .question-bubble .placeholder {
@@ -1315,10 +1316,62 @@ a {
   font-size: 16px;
   line-height: 1.5;
   color: var(--ink);
-  white-space: pre;
   overflow: hidden;
   pointer-events: none;
   z-index: 0;
+}
+
+/* The box and its coloured layer must wrap every line at the same place. */
+.question-input-wrapper .text-input,
+.question-highlight-layer {
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  word-break: normal;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+}
+
+/* A final line break also needs its (empty) line in the layer. */
+.question-highlight-layer::after {
+  content: '\200b';
+}
+
+/* Bold would make a word wider than it is in the box, so the weight is only drawn. */
+.question-highlight-layer .target-token,
+.question-highlight-layer [data-color] {
+  font-weight: inherit;
+  -webkit-text-stroke: 0.3px currentColor;
+}
+
+/* ---- Text boxes that grow with their text (S7-02) ---------------------------------------- */
+
+.growing-textarea {
+  --grow-lines: 8;
+  --grow-extra: 30px; /* vertical padding and border of the box */
+  display: block;
+  resize: none;
+  line-height: 1.5;
+  overflow-y: auto;
+  max-height: calc(var(--grow-lines) * 1.5em + var(--grow-extra));
+}
+
+@media (max-width: 640px) {
+  .growing-textarea {
+    --grow-lines: 6;
+  }
+}
+
+.question-count {
+  padding-bottom: 4px;
+  font-size: 13px;
+  color: var(--muted);
+  text-align: right;
+}
+
+textarea.browse-input.growing-textarea {
+  --grow-extra: 22px;
+  min-height: 0;
+  resize: none;
 }
 
 .channel-token-blue {
@@ -4619,6 +4672,7 @@ button.tile-interactive.tile-warn.tile-selected {
 
 .action-diff {
   --action-diff-max-lines: 15; /* S6-07: a long code box scrolls inside each pane after this many lines */
+  container-type: inline-size;
   display: grid;
   gap: 8px;
   border-radius: var(--radius-lg);
@@ -4683,6 +4737,35 @@ button.tile-interactive.tile-warn.tile-selected {
   /* 15 lines of code + the vertical padding (2 x 12px) */
   max-height: calc(var(--action-diff-max-lines) * 1.55em + 24px);
   overflow: auto;
+}
+
+/* A visible scrollbar, so a cut line can be seen to continue (not every phone browser shows one). */
+.action-diff-code::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+.action-diff-code::-webkit-scrollbar-thumb {
+  border: 2px solid transparent;
+  border-radius: 999px;
+  background-color: var(--muted);
+  background-clip: content-box;
+}
+
+.action-diff-code::-webkit-scrollbar-track {
+  background-color: var(--fog);
+}
+
+/* Narrow card (robot panel, phone): OLD above NEW. 520px of diff is a card of about 560px. */
+@container (max-width: 520px) {
+  .action-diff-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .action-diff-old {
+    border-right: none;
+    border-bottom: 1px solid var(--line);
+  }
 }
 
 .action-card-warnings {
@@ -4803,15 +4886,6 @@ button.tile-interactive.tile-warn.tile-selected {
   .action-field-row {
     grid-template-columns: minmax(0, 1fr);
     gap: 2px;
-  }
-
-  .action-diff-grid {
-    grid-template-columns: minmax(0, 1fr);
-  }
-
-  .action-diff-old {
-    border-right: none;
-    border-bottom: 1px solid var(--line);
   }
 }
 

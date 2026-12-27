@@ -1553,7 +1553,7 @@ describe('JiraTab (fake server)', () => {
     await click(harness, 'jira-new-task');
     const html = rawHtml(harness);
     const title = elementByTestId(html, 'jira-task-title');
-    assert.ok(/^<input/.test(title) && title.includes(BROWSE_TEXTS.taskTitlePlaceholder));
+    assert.ok(/^<textarea/.test(title) && title.includes(BROWSE_TEXTS.taskTitlePlaceholder));
     const select = elementByTestId(html, 'jira-task-assignee');
     assert.ok(/^<select/.test(select) && select.includes('ali') && select.includes('ayse'));
     assert.ok(requests.some((r) => r.pathname === '/api/people/handles'));
