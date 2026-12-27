@@ -45,6 +45,10 @@ check held back, and shows the same masked text. Clear returns to the normal vie
 
 After setting up the Python server environment and running `npm install` in `web/`, install the headless browser once with `npx playwright install chromium` and run the full demo browser suite from `web/` with `npm run e2e`. Playwright automatically starts and stops both the Vite frontend and an isolated local server backed by `AI_PROVIDER=fake` and a temporary seeded SQLite database (deleted when the run finishes, without touching `.env`), verifies that every browser request stays on `localhost`, and writes failure traces and screenshots to `web/e2e-results/`.
 
+## Desktop app (Windows)
+
+Double-click `Setup Agent Stack.cmd` once, then start **Agent Stack** from the desktop: one window, a tray icon and notifications, no terminals. See [`desktop/README.md`](desktop/README.md).
+
 ## Security rules
 
 - A real key, password or personal information never goes into the repo.

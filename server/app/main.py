@@ -1334,3 +1334,9 @@ def github_search(
         return limited
     with _database() as connection:
         return browse_search.github_search(connection, person, query)
+
+
+# --- S7-06 serve web ---
+from . import serve_web  # noqa: E402  (last block: it answers only what no route above matched)
+
+serve_web.install(app)

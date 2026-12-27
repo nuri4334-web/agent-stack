@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; base-uri 'none'; form-action 'none'">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Agent Stack</title>
+  <link rel="stylesheet" href="status.css">
+</head>
+<body>
+  <main>
+    <img src="../assets/icon.png" alt="" width="72" height="72">
+    <h1 id="title">Starting Agent Stack…</h1>
+    <p id="text"></p>
+    <div id="buttons" hidden>
+      <button type="button" id="retry">Try again</button>
+      <button type="button" id="log" class="second">Open log</button>
+      <button type="button" id="exit" class="second">Exit</button>
+    </div>
+  </main>
+  <script src="status.js"></script>
+</body>
+</html>

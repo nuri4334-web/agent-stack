@@ -223,3 +223,9 @@ def sent_to_ai(monkeypatch):
     monkeypatch.setattr(ai, "ask", spy)
     ai.reset_fake_counter()
     return captured
+
+
+@pytest.fixture(autouse=True)
+def _sprint7_serve_web(monkeypatch):
+    """The screen is not served in tests unless a test turns it on, whatever the developer's .env says."""
+    monkeypatch.setattr(settings, "SERVE_WEB", False)
