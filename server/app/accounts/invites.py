@@ -120,7 +120,8 @@ def reset_invite_attempts() -> None:
 
 # --- the access log must never show a token (the token is in the URL path) ---
 
-_TOKEN_IN_PATH = re.compile(r"(/api/invites/)[^/?#\s\"]+")
+# /invite/{token} is the screen's own address: with SERVE_WEB this server serves it too.
+_TOKEN_IN_PATH = re.compile(r"(/(?:api/invites|invite)/)[^/?#\s\"]+", re.IGNORECASE)
 
 # Connect Slack / Jira / GitHub (S5-03, S6-02): the callback address carries a one-time code and state in its query.
 # Only those two values are hidden; the rest of the line and the other parameters (error=access_denied) stay.

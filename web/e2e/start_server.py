@@ -109,6 +109,7 @@ def configure_isolated_env(db_path: Path, host: str, api_port: int, web_origin: 
         "THRESHOLD_JIRA": "",
         "THRESHOLD_REPO": "",
         "CAUTION_MIN": "0.95",
+        "SERVE_WEB": os.environ.get("SERVE_WEB") or "false",
     }
     for key, value in locked_defaults.items():
         os.environ[key] = value

@@ -1,5 +1,6 @@
 export const API_URL =
-  (import.meta.env && import.meta.env.VITE_API_URL) || 'http://localhost:8000';
+  // A production build without VITE_API_URL is served by the API server itself: its own address ('') (S7-06).
+  (import.meta.env && import.meta.env.VITE_API_URL) || (import.meta.env && import.meta.env.PROD ? '' : 'http://localhost:8000');
 
 export class ApiError extends Error {
   constructor(status, code, message, retryAfterSeconds = null, reason = null) {

@@ -208,3 +208,7 @@ CAUTION_MIN = parse_float_setting("CAUTION_MIN", os.getenv("CAUTION_MIN"), 0.95,
 from .filters import injection as _injection  # noqa: E402
 
 _injection.configure(RULE_MIN_SCORE, {"slack": THRESHOLD_SLACK, "jira": THRESHOLD_JIRA, "repo": THRESHOLD_REPO})
+
+# --- S7-06 ---
+# true: the server also serves the built screen (web/dist) at its own address. The desktop app turns it on.
+SERVE_WEB = parse_bool_setting("SERVE_WEB", os.getenv("SERVE_WEB", "false"))
