@@ -1366,3 +1366,10 @@ body {
     transition: none;
   }
 }
+
+/* On phones the bell in the top bar opens the same panel; the robot button would lie under the theme button. */
+@media (max-width: 640px) {
+  .assistant-bell .assistant-robot {
+    display: none;
+  }
+}

@@ -432,6 +432,10 @@ test.describe('Agent Stack demo flow (S6-23)', () => {
       }
       expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width);
     }
+    // The bell opens the assistant; the floating robot must not lie under the other top bar buttons.
+    await expect(page.getByTestId('assistant-robot')).toBeHidden();
+    await page.getByTestId('topbar-bell').click();
+    await expect(page.getByTestId('assistant-panel')).toBeVisible();
   });
 
   test('12. a narrow approval card shows OLD above NEW, and a failed approval says why', async ({ page }) => {
